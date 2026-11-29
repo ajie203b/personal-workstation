@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { sanitizeHtml } from '@/lib/sanitizeHtml'
 import { buildArticleMarkdown, formatCapturedAt } from './articleMarkdown'
+import { extractArticle } from './articleParse'
 
 const CONTENT_HTML = `
   <h2>小节标题</h2>
@@ -68,6 +70,57 @@ describe('buildArticleMarkdown', () => {
       contentHtml: '<p>看图</p><img src="data:image/png;base64,iVBORw0KGgo=" alt="图">',
     })
     expect(md).toContain('![图](data:image/png;base64,iVBORw0KGgo=)')
+  })
+
+  it('抓取微信文章时保留各视频的链接和原位置，跳过普通 iframe', () => {
+    const sourceUrl = 'https://mp.weixin.qq.com/s/video-article'
+    const player = 'https://mp.weixin.qq.com/mp/readtemplate?t=pages/video_player_tmpl&action=mpvideo&auto=0&vid=wxv_12345'
+    const article = extractArticle(`
+      <div id="js_content">
+        <p>第一节：晶振模块教程</p>
+        <iframe class="video_iframe rich_pages" src="about:blank" data-src="${player.replaceAll('&', '&amp;')}"></iframe>
+        <p>第二节：电源模块教程</p>
+        <iframe src="//v.qq.com/txp/iframe/player.html?vid=sample123"></iframe>
+        <p>第三节：视频号内容</p>
+        <mp-common-videosnap data-id="export/sample"></mp-common-videosnap>
+        <iframe src="https://example.test/widget"></iframe>
+      </div>
+    `, sourceUrl)
+    const md = buildArticleMarkdown({
+      ...article,
+      sourceUrl,
+      capturedAt: CAPTURED_AT,
+      contentHtml: sanitizeHtml(article.contentHtml),
+    })
+    const sectionsAndLinks = md.split('\n').filter(line => /^(第[一二三]节|\[)/.test(line))
+    expect(sectionsAndLinks).toEqual([
+      '第一节：晶振模块教程',
+      `[观看视频](${player}) · [打开微信原文](${sourceUrl})`,
+      '第二节：电源模块教程',
+      '[观看视频](https://v.qq.com/x/page/sample123.html)',
+      '第三节：视频号内容',
+      `[到微信原文观看视频](${sourceUrl})`,
+    ])
+    expect(md).not.toContain('https://example.test/widget')
+  })
+
+  it('微信文章只有视频时也能抓取，仅有视频标识时保留播放入口', () => {
+    const sourceUrl = 'https://mp.weixin.qq.com/s/video-only'
+    const article = extractArticle('<div id="js_content"><mpvideo data-mpvid="wxv_12345"></mpvideo></div>', sourceUrl)
+    const md = buildArticleMarkdown({
+      ...article,
+      sourceUrl,
+      capturedAt: CAPTURED_AT,
+      contentHtml: sanitizeHtml(article.contentHtml),
+    })
+    expect(article.hint).toBeUndefined()
+    expect(md).toContain('action=mpvideo&auto=0&vid=wxv_12345)')
+  })
+
+  it('视频地址不可用时跳回微信原文', () => {
+    const sourceUrl = 'https://mp.weixin.qq.com/s/video-fallback'
+    const article = extractArticle('<div id="js_content"><video src="blob:https://mp.weixin.qq.com/local"></video></div>', sourceUrl)
+    expect(article.contentHtml).toContain(`<a href="${sourceUrl}">到微信原文观看视频</a>`)
   })
 
   it('去除正文开头与文章标题重复的 H1/H2 并保留代码块语言', () => {

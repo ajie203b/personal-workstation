@@ -150,6 +150,65 @@ function metaContent(doc: Document, key: string): string {
   return (el?.getAttribute('content') ?? '').trim()
 }
 
+function httpVideoUrl(raw: string | null | undefined, articleUrl: string): URL | undefined {
+  const value = raw?.trim()
+  if (!value || value.startsWith('#')) return
+  try {
+    const url = new URL(value, articleUrl)
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password) return url
+  } catch {
+    // 无效播放器地址回退到原文。
+  }
+}
+
+function isWechatPlayer(url: URL): boolean {
+  return url.hostname === 'mp.weixin.qq.com' && (
+    url.pathname === '/mp/videoplayer'
+    || (url.pathname === '/mp/readtemplate' && url.searchParams.get('action') === 'mpvideo')
+  )
+}
+
+/** 在清洗移除播放器之前，将可识别的微信视频换成普通外链。 */
+function replaceWechatVideos(content: Element, articleUrl: string): boolean {
+  let hasVideo = false
+  const doc = content.ownerDocument
+  for (const embed of content.querySelectorAll('iframe, video, mpvideo, mp-common-video, mp-common-videosnap')) {
+    if (!content.contains(embed)) continue
+    const mpvid = embed.getAttribute('data-mpvid')?.trim()
+    let player = httpVideoUrl(embed.getAttribute('data-src'), articleUrl)
+      ?? httpVideoUrl(embed.getAttribute('src'), articleUrl)
+      ?? httpVideoUrl(embed.querySelector('source[src]')?.getAttribute('src'), articleUrl)
+    const isTencentPlayer = player?.hostname === 'v.qq.com'
+      && (player.pathname === '/iframe/player.html' || player.pathname === '/txp/iframe/player.html')
+    if (embed.localName === 'iframe' && !mpvid && !embed.matches('.video_iframe, .wx_video_iframe')
+      && !isTencentPlayer && !(player && isWechatPlayer(player))) continue
+
+    if (isTencentPlayer && player) {
+      const vid = player.searchParams.get('vid')
+      if (vid && /^[\w-]+$/.test(vid)) player = new URL(`https://v.qq.com/x/page/${vid}.html`)
+    }
+    if (!player && mpvid && /^[\w-]+$/.test(mpvid)) {
+      player = new URL('https://mp.weixin.qq.com/mp/readtemplate?t=pages/video_player_tmpl&action=mpvideo&auto=0')
+      player.searchParams.set('vid', mpvid)
+    }
+
+    const line = doc.createElement('div')
+    const link = doc.createElement('a')
+    link.href = player?.href ?? articleUrl
+    link.textContent = player ? '观看视频' : '到微信原文观看视频'
+    line.append(link)
+    if (player && isWechatPlayer(player)) {
+      const original = doc.createElement('a')
+      original.href = articleUrl
+      original.textContent = '打开微信原文'
+      line.append(' · ', original)
+    }
+    embed.replaceWith(line)
+    hasVideo = true
+  }
+  return hasVideo
+}
+
 /** 去掉站点拼在标题后面的尾巴（「xxx_微信公众号」「xxx - CSDN博客」「xxx - 掘金」等） */
 export function cleanPageTitle(title: string): string {
   return (
@@ -445,6 +504,8 @@ const MIN_CHARS = 20
 export function extractArticle(html: string, url: string): ParsedArticle {
   const doc = parseDocument(html, url)
   const adapter = applySiteAdapter(doc, url)
+  const hasWechatVideo = adapter.site === 'wechat' && adapter.content != null
+    && replaceWechatVideos(adapter.content, url)
   promoteLazyImages(doc)
   const body = doc.body ?? doc.documentElement
   absolutizeUris(body, url)
@@ -460,7 +521,7 @@ export function extractArticle(html: string, url: string): ParsedArticle {
   // 精确站点正文容器（如微信公众号 #js_content / CSDN #content_views / 掘金等）直接采纳，不被 Readability 误裁
   if (adapter.exact && adapter.content) {
     const candidate = adapter.content.innerHTML
-    if (countChars(extractVisibleText(candidate)) >= MIN_CHARS) {
+    if (hasWechatVideo || countChars(extractVisibleText(candidate)) >= MIN_CHARS) {
       contentHtml = candidate
     }
   }
@@ -505,7 +566,7 @@ export function extractArticle(html: string, url: string): ParsedArticle {
   const textContent = extractVisibleText(contentHtml)
   const charCount = countChars(textContent)
 
-  if (charCount < MIN_CHARS) {
+  if (charCount < MIN_CHARS && !hasWechatVideo) {
     return {
       title,
       byline,

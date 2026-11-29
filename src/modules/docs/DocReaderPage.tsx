@@ -590,9 +590,10 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
         )}
 
         <div className="flex-1 min-w-0 relative min-h-0 bg-surface">
-          {!content && !loadFail ? (
+          {!content && !loadFail && (
             <TopProgressLine active label="正在加载文档" />
-          ) : (
+          )}
+          {content && (content.kind !== 'pdf' || numPages > 0) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px]" aria-hidden>
               <div
                 className="h-full origin-left bg-primary/70 transition-transform duration-200 ease-out"

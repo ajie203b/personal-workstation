@@ -21,7 +21,7 @@ import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { useUi } from '@/stores/ui'
 import { fetchTextSmart } from '@/lib/netFetch'
 import { sanitizeHtml } from '@/lib/sanitizeHtml'
-import { openExternal } from '@/lib/links'
+import { handleDocLink, openExternal } from '@/lib/links'
 import { isSaveCancelled, openSavedAction, saveBlob } from '@/lib/saveFile'
 import { importDoc, saveMarkdownDoc } from '@/db/docs'
 import { db, type Doc } from '@/db/db'
@@ -404,6 +404,10 @@ export function ArticleToolPage() {
             <div
               className="article-preview md-body text-[15px] leading-[1.82]
                 [&_div]:max-w-full [&_section]:max-w-full [&_table]:w-full"
+              onClick={(e) => {
+                const link = (e.target as Element).closest('a[href]')
+                handleDocLink(e, link?.getAttribute('href'))
+              }}
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
           </section>
