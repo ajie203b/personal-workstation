@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T09:32:52.241Z",
+  "generatedAt": "2026-11-30T08:36:21.096Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -287,6 +287,11 @@
       "name": "Muse Wonder (High)",
       "score": 40.5,
       "creator": "Meta"
+    },
+    {
+      "name": "Step 5",
+      "score": 40.4,
+      "creator": "StepFun"
     },
     {
       "name": "Claude Fable 5.1 (Low)",
@@ -677,6 +682,11 @@
       "name": "K2 Horizon 7B",
       "score": 10.6,
       "creator": "Institute of Foundation Models"
+    },
+    {
+      "name": "Mi:dm K 3.0 Pro",
+      "score": 10.6,
+      "creator": "Korea Telecom"
     },
     {
       "name": "Qwen3.8 27B (Non-reasoning)",
