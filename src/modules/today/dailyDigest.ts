@@ -1,5 +1,6 @@
 import type { Annotation, Doc, FocusSession, Task } from '@/db/db'
 import { annotationAnchor } from '@/lib/docLocator'
+import { docPath } from '@/shared/DeepLink'
 import { quotaExpiry, type QuotaEntry, type QuotaRecord } from '@/modules/stats/aiQuota'
 
 export const DISMISSED_QUOTA_ALERTS_KEY = 'kairos:dismissed-quota-alerts-v1'
@@ -81,76 +82,99 @@ export function findExpiringQuotas(
   return out.sort((a, b) => a.daysLeft - b.daysLeft)
 }
 
-/**
- * 一键生成「今日日报」Markdown：汇总今日已完成任务、专注时长、新增阅读批注与待续事项。
- */
-export function buildDailyDigestMarkdown(opts: {
+interface DailyDigestInput {
   day: string
   doneTasks: readonly Task[]
   pendingTasks: readonly Task[]
   focusSessions: readonly FocusSession[]
   annotations: readonly Annotation[]
   docs: readonly Doc[]
-}): string {
+}
+
+export function buildDailyDigest(opts: DailyDigestInput) {
   const focusMinutes = opts.focusSessions.reduce((sum, s) => sum + s.minutes, 0)
   const docByHash = new Map(opts.docs.map((d) => [d.hash, d]))
   const taskById = new Map([...opts.doneTasks, ...opts.pendingTasks].map((t) => [t.id, t]))
+  const byTask = new Map<string, number>()
+  for (const session of opts.focusSessions) {
+    const label = (session.taskId && taskById.get(session.taskId)?.title) || '自由专注'
+    byTask.set(label, (byTask.get(label) ?? 0) + session.minutes)
+  }
+  const notes = opts.annotations.slice(0, 15).map(a => {
+    const doc = docByHash.get(a.docHash)
+    return {
+      id: a.id,
+      text: a.text.trim(),
+      comment: a.comment?.trim(),
+      title: doc?.title,
+      to: doc && docPath({ docId: doc.id, anchor: annotationAnchor(doc, a) }, a.id),
+    }
+  })
+  return {
+    day: opts.day,
+    doneTasks: opts.doneTasks,
+    focusMinutes,
+    sessionCount: opts.focusSessions.length,
+    focusByTask: [...byTask.entries()].sort((a, b) => b[1] - a[1]),
+    annotationCount: opts.annotations.length,
+    notes,
+    pendingCount: opts.pendingTasks.length,
+    pendingTasks: opts.pendingTasks.slice(0, 10),
+  }
+}
 
+export type DailyDigest = ReturnType<typeof buildDailyDigest>
+
+export function buildDailyDigestMarkdown(input: DailyDigestInput | DailyDigest): string {
+  const digest = 'focusSessions' in input ? buildDailyDigest(input) : input
   const lines: string[] = [
-    `# 今日日报 · ${opts.day}`,
+    `# 今日日报 · ${digest.day}`,
     '',
-    `> 完成 **${opts.doneTasks.length}** 项任务 · 专注 **${focusMinutes}** 分钟（${opts.focusSessions.length} 个番茄）· 新增 **${opts.annotations.length}** 条阅读批注`,
+    `> 完成 **${digest.doneTasks.length}** 项任务 · 专注 **${digest.focusMinutes}** 分钟（${digest.sessionCount} 个番茄）· 新增 **${digest.annotationCount}** 条阅读批注`,
     '',
   ]
 
   lines.push('## 已完成任务', '')
-  if (opts.doneTasks.length === 0) {
+  if (digest.doneTasks.length === 0) {
     lines.push('- 今日暂无已完成任务', '')
   } else {
-    for (const t of opts.doneTasks) {
+    for (const t of digest.doneTasks) {
       const tags = t.tags.length ? ` ${t.tags.map((tag) => `#${tag}`).join(' ')}` : ''
       lines.push(`- [x] ${t.title}${tags}`)
     }
     lines.push('')
   }
 
-  if (opts.focusSessions.length > 0) {
+  if (digest.focusByTask.length > 0) {
     lines.push('## 专注投入', '')
-    const byTask = new Map<string, number>()
-    for (const s of opts.focusSessions) {
-      const label = (s.taskId && taskById.get(s.taskId)?.title) || '自由专注'
-      byTask.set(label, (byTask.get(label) ?? 0) + s.minutes)
-    }
-    for (const [label, mins] of [...byTask.entries()].sort((a, b) => b[1] - a[1])) {
+    for (const [label, mins] of digest.focusByTask) {
       lines.push(`- ${label}：**${mins}** 分钟`)
     }
     lines.push('')
   }
 
-  if (opts.annotations.length > 0) {
+  if (digest.notes.length > 0) {
     lines.push('## 今日阅读批注', '')
-    for (const a of opts.annotations.slice(0, 15)) {
-      const doc = docByHash.get(a.docHash)
-      const snippet = a.text.replace(/\r?\n/g, ' ').trim()
-      if (doc) {
-        const link = `#/docs/${doc.id}?p=${encodeURIComponent(annotationAnchor(doc, a))}&hl=${encodeURIComponent(a.id)}`
-        lines.push(`- 《${doc.title}》：${snippet} · [原文](${link})`)
+    for (const note of digest.notes) {
+      const snippet = note.text.replace(/\r?\n/g, ' ')
+      if (note.to) {
+        lines.push(`- 《${note.title}》：${snippet} · [原文](#${note.to})`)
       } else {
         lines.push(`- ${snippet}`)
       }
-      if (a.comment?.trim()) lines.push(`  - 思考：${a.comment.trim()}`)
+      if (note.comment) lines.push(`  - 思考：${note.comment}`)
     }
     lines.push('')
   }
 
-  if (opts.pendingTasks.length > 0) {
+  if (digest.pendingTasks.length > 0) {
     lines.push('## 待推进事项', '')
-    for (const t of opts.pendingTasks.slice(0, 10)) {
+    for (const t of digest.pendingTasks) {
       lines.push(`- [ ] ${t.title}`)
     }
     lines.push('')
   }
 
-  lines.push(`> 生成自 Kairos 个人工作站 · ${opts.day}`, '')
+  lines.push(`> 生成自 Kairos 个人工作站 · ${digest.day}`, '')
   return lines.join('\n')
 }

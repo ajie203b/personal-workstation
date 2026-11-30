@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Annotation, Doc, FocusSession, Task } from '@/db/db'
 import type { QuotaRecord } from '@/modules/stats/aiQuota'
 import { filterTasks, TASK_TEMPLATES } from '@/modules/tasks/taskTemplates'
-import { buildDailyDigestMarkdown, dismissQuotaAlerts, findExpiringQuotas, loadDismissedQuotaAlerts, quotaAlertKey } from './dailyDigest'
+import { buildDailyDigest, buildDailyDigestMarkdown, dismissQuotaAlerts, findExpiringQuotas, loadDismissedQuotaAlerts, quotaAlertKey } from './dailyDigest'
 
 describe('dailyDigest & quota expiry alerts', () => {
   it('汇总今日完成任务、番茄时长、阅读批注与待推进事项为 Markdown 日报', () => {
@@ -23,15 +23,17 @@ describe('dailyDigest & quota expiry alerts', () => {
       { id: 'a1', docHash: 'h1', page: 4, text: '消融实验证实模块有效', comment: '写进第4节', color: 'yellow', createdAt: 50 },
     ]
 
-    const md = buildDailyDigestMarkdown({
+    const input = {
       day: '2026-11-28',
       doneTasks,
       pendingTasks,
       focusSessions,
       annotations,
       docs,
-    })
+    }
 
+    const md = buildDailyDigestMarkdown(input)
+    expect(buildDailyDigestMarkdown(buildDailyDigest(input))).toBe(md)
     expect(md).toContain('# 今日日报 · 2026-11-28')
     expect(md).toContain('完成 **1** 项任务 · 专注 **45** 分钟（2 个番茄）· 新增 **1** 条阅读批注')
     expect(md).toContain('- [x] 完成论文实验 #科研')

@@ -80,6 +80,7 @@ export function Dialog({
   description,
   children,
   widthClass = 'w-[min(400px,92vw)]',
+  bodyClassName,
   mobileSheet = false,
   initialFocus,
 }: {
@@ -90,6 +91,7 @@ export function Dialog({
   children: ReactNode
   /** 默认 400px；宽短弹窗传 w-[min(620px,92vw)] */
   widthClass?: string
+  bodyClassName?: string
   mobileSheet?: boolean
   initialFocus?: RefObject<HTMLElement>
 }) {
@@ -138,7 +140,7 @@ export function Dialog({
               {description}
             </RadixDialog.Description>
           )}
-          <div className="mt-4">{children}</div>
+          <div className={cn('mt-4', bodyClassName)}>{children}</div>
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

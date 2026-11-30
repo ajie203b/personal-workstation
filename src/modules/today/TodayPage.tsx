@@ -16,7 +16,9 @@ import { Button } from '@/shared/ui/Button'
 import { Dialog } from '@/shared/ui/Sheet'
 import { FocusTimer } from '@/modules/focus/FocusTimer'
 import { GettingStarted } from './GettingStarted'
+import { DailyDigestPreview } from './DailyDigestPreview'
 import {
+  buildDailyDigest,
   buildDailyDigestMarkdown,
   dismissQuotaAlerts,
   findExpiringQuotas,
@@ -145,9 +147,9 @@ export function TodayPage() {
     }
   }
 
-  const digestMarkdown = useMemo(() => {
-    if (!digestOpen || !digestData) return ''
-    return buildDailyDigestMarkdown({
+  const digest = useMemo(() => {
+    if (!digestOpen || !digestData) return null
+    return buildDailyDigest({
       day: today,
       doneTasks: todayDone,
       pendingTasks: todayTasks,
@@ -176,9 +178,9 @@ export function TodayPage() {
   }
 
   const saveDigestToDocs = async () => {
-    if (!digestMarkdown) return
+    if (!digest) return
     try {
-      const file = new File([digestMarkdown], `今日日报-${today}.md`, { type: 'text/markdown' })
+      const file = new File([buildDailyDigestMarkdown(digest)], `今日日报-${digest.day}.md`, { type: 'text/markdown' })
       const { doc } = await importDoc(file)
       setDigestOpen(false)
       toast('今日日报已存入文档库', {
@@ -374,30 +376,27 @@ export function TodayPage() {
         open={digestOpen}
         onOpenChange={setDigestOpen}
         title={`今日日报 · ${today}`}
-        description="汇总今日完成任务、专注时长、阅读批注与待续事项"
-        widthClass="w-[min(640px,92vw)]"
+        widthClass="w-[min(660px,94vw)]"
+        bodyClassName="mt-2 flex min-h-0 flex-col"
       >
-        <div className="flex flex-col gap-3">
-          <pre className="rounded-[12px] border border-outline bg-surface-2 p-3.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words font-mono max-h-[52dvh] overflow-y-auto select-all">
-            {digestMarkdown || '正在汇总今日数据…'}
-          </pre>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button variant="ghost" onClick={() => setDigestOpen(false)}>关闭</Button>
-            <Button
-              variant="outline"
-              disabled={!digestMarkdown}
-              onClick={() => {
-                void navigator.clipboard.writeText(digestMarkdown)
-                  .then(() => toast('已复制今日日报 Markdown'))
-                  .catch(() => toast('复制失败，请重试'))
-              }}
-            >
-              <Copy size={14} /> 复制 Markdown
-            </Button>
-            <Button variant="primary" disabled={!digestMarkdown} onClick={() => void saveDigestToDocs()}>
-              <FileText size={14} /> 存入文档库
-            </Button>
-          </div>
+        {digest ? <DailyDigestPreview digest={digest} /> : <p role="status" className="py-4 text-sm text-on-surface-2">正在汇总今日数据…</p>}
+        <div className="mt-4 grid shrink-0 grid-cols-2 gap-2 border-t border-outline pt-3 sm:flex sm:justify-end">
+          <Button
+            variant="outline"
+            className="px-2 sm:px-4"
+            disabled={!digest}
+            onClick={() => {
+              if (!digest) return
+              void navigator.clipboard.writeText(buildDailyDigestMarkdown(digest))
+                .then(() => toast('已复制今日日报 Markdown'))
+                .catch(() => toast('复制失败，请重试'))
+            }}
+          >
+            <Copy size={14} /> 复制 Markdown
+          </Button>
+          <Button variant="primary" className="px-2 sm:px-4" disabled={!digest} onClick={() => void saveDigestToDocs()}>
+            <FileText size={14} /> 存入文档库
+          </Button>
         </div>
       </Dialog>
 
