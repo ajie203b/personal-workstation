@@ -15,27 +15,55 @@ const fixture = {
   'D:/notes/课件/第2章 示例.pdf': { markdown: '', base64: await pdf.saveAsBase64(), version: '1' },
   'D:/notes/示例.docx': { markdown: '', base64: word.toString('base64'), version: '1' },
   'D:/notes/说明.html': { markdown: '<h1>本地网页预览</h1><script>window.unsafePreview = true</script>' + '<p>安全显示</p>'.repeat(30) + '<h2 id="target">链接目标</h2>', version: '1' },
+  'D:/小说/第2章.txt': { markdown: '本地章节', version: '1' },
+  'D:/小说/第10章.md': { markdown: '# 第十章', version: '1' },
 }
 const browser = await chromium.launch({ headless: true, executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' })
 try {
   const context = await browser.newContext({ viewport: { width: 1200, height: 760 } })
   await context.addInitScript(files => {
     window.testNativeCalls = []
+    const diskFile = path => JSON.parse(localStorage.getItem('test-disk:' + path)) ?? files[path]
+    const callbacks = []
+    const folder = path => {
+      const directory = path.replace(/\/$/, '') || '/'
+      const entries = Object.keys(files).filter(file => file.slice(0, file.lastIndexOf('/')) === directory)
+        .map(path => ({ name: path.split('/').at(-1), path, directory: false }))
+      if (directory === 'D:') entries.push({ name: '小说', path: 'D:/小说', directory: true })
+      return { directory, entries, parent: directory === 'D:' ? null : 'D:/', canLink: directory === 'D:/小说', linked: localStorage.testLinked === directory }
+    }
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'md-test' }, currentWebview: { label: 'md-test' } },
-      transformCallback: () => 1,
+      transformCallback: cb => callbacks.push(cb) - 1,
       invoke: async (command, args) => {
         window.testNativeCalls.push({ command, args })
+        if (command === 'plugin:event|listen' && args.event === 'kairos-open-original') {
+          window.testReopen = payload => callbacks[args.handler]({ event: args.event, payload })
+          return 1
+        }
         if (command === 'local_markdown_read') {
-          const doc = files[args.path]
+          const doc = diskFile(args.path)
           if (!doc) throw new Error('路径不可访问')
           return args.knownVersion === doc.version ? null : { path: args.path, ...doc }
         }
-        if (command === 'local_markdown_list') return { directory: 'D:/notes', parent: 'D:/', entries: Object.keys(files).map(path => ({ name: path.split('/').at(-1), path, directory: false })) }
+        if (command === 'local_markdown_list') return folder(args.directory)
+        if (command === 'local_markdown_navigate') return folder(args.target)
+        if (command === 'local_markdown_linked_folders') return localStorage.testLinked ? [localStorage.testLinked] : []
+        if (command === 'local_markdown_set_linked') {
+          if (args.linked) localStorage.testLinked = args.directory
+          else localStorage.removeItem('testLinked')
+          return true
+        }
+        if (command === 'local_markdown_open_linked') {
+          if (localStorage.testLinked !== args.directory) throw new Error('关联已解除')
+          return folder(args.directory)
+        }
         if (command === 'local_markdown_write') {
-          const version = String(Number(files[args.path].version) + 1)
-          files[args.path] = { markdown: args.markdown, version }
-          return { path: args.path, ...files[args.path] }
+          const original = diskFile(args.path)
+          if (args.expectedVersion && args.expectedVersion !== original.version) throw new Error('文件已被外部修改，请刷新后重试')
+          const version = String(Number(original.version) + 1)
+          localStorage.setItem('test-disk:' + args.path, JSON.stringify({ markdown: args.markdown, version }))
+          return { path: args.path, markdown: args.markdown, version }
         }
         return 1
       },
@@ -56,6 +84,7 @@ try {
   })
   const topGap = async () => heading.evaluate(el => el.getBoundingClientRect().top - el.closest('.overflow-y-auto').getBoundingClientRect().top)
   const originalGap = await topGap()
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="阅读进度"]')?.getAttribute('aria-valuenow')) > 0)
   await edit.click()
   await page.locator('.tiptap').waitFor()
   await page.waitForFunction(() => {
@@ -113,8 +142,42 @@ try {
   assert.equal(await page.evaluate(() => window.unsafePreview), undefined)
   await page.getByRole('button', { name: '示例.docx', exact: true }).click()
   await page.getByText('本地 Word 文件预览', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '上一级', exact: true }).click()
+  await page.getByRole('button', { name: '小说', exact: true }).click()
+  await page.getByText('本地 Word 文件预览', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '关联到文档工作站' }).click()
+  const linked = page.getByRole('region', { name: '关联的本地文件夹' })
+  await linked.getByRole('button', { name: '第2章.txt' }).waitFor()
+  assert.deepEqual(await linked.getByRole('listitem').allTextContents(), ['第2章.txt', '第10章.md'])
+  await page.reload()
+  await linked.getByRole('button', { name: '第2章.txt' }).click()
+  await page.getByText('本地章节', { exact: true }).waitFor()
+  await edit.click()
+  await page.getByRole('textbox', { name: '编辑文件原文' }).fill('从工作站写入同一章节')
+  await page.getByRole('button', { name: '完成编辑' }).click()
+  const explorer = await context.newPage()
+  await explorer.goto('http://127.0.0.1:5174/#/local-markdown?file=D%3A%2F小说%2F第2章.txt')
+  await explorer.getByText('从工作站写入同一章节', { exact: true }).waitFor()
+  assert(await page.evaluate(() => window.testNativeCalls.some(call => call.command === 'local_markdown_write' && call.args.path === 'D:/小说/第2章.txt')))
+  await edit.click()
+  await explorer.getByRole('button', { name: '编辑文档' }).click()
+  await explorer.getByRole('textbox', { name: '编辑文件原文' }).fill('从资源管理器窗口修改')
+  await explorer.getByRole('button', { name: '完成编辑' }).click()
+  await explorer.getByText('从资源管理器窗口修改', { exact: true }).waitFor()
+  await page.getByRole('textbox', { name: '编辑文件原文' }).fill('旧版本上的草稿')
+  await page.getByRole('button', { name: '完成编辑' }).click()
+  await page.getByRole('button', { name: '重新加载外部版本' }).click()
+  assert.equal(await page.getByRole('textbox', { name: '编辑文件原文' }).inputValue(), '从资源管理器窗口修改')
+  await page.getByRole('button', { name: '完成编辑' }).click()
+  await page.getByRole('button', { name: '返回文档工作站' }).click()
+  await linked.getByRole('button', { name: '解除关联' }).click()
+  await linked.waitFor({ state: 'detached' })
+  await page.evaluate(() => window.testReopen('D:/notes/a.md'))
+  await heading.waitFor()
+  await explorer.reload()
+  await explorer.getByText('从资源管理器窗口修改', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
-  console.log('Local file history, scroll position, full editor, TXT write-back, and PDF, Word and HTML previews passed.')
+  console.log('Local reading progress, linked folders, shared originals, navigation, editing and previews passed.')
 } finally {
   await browser.close()
 }

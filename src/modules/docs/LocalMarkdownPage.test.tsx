@@ -6,15 +6,15 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LocalFolder } from '@/lib/localMarkdown'
 
-const { read, list, pick, write, win, closeHandler } = vi.hoisted(() => ({
-  read: vi.fn(), list: vi.fn(), pick: vi.fn(), write: vi.fn(),
+const { read, list, pick, write, adjacent, win, closeHandler } = vi.hoisted(() => ({
+  read: vi.fn(), list: vi.fn(), pick: vi.fn(), write: vi.fn(), adjacent: vi.fn(),
   win: { setTitle: vi.fn(async () => {}), destroy: vi.fn(async () => {}), onCloseRequested: vi.fn() },
   closeHandler: { current: null as null | ((event: { preventDefault: () => void }) => void) },
 }))
 vi.mock('@/lib/native', () => ({ isTauri: () => true }))
 vi.mock('@/shared/theme', () => ({ useThemeEffect: () => {} }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }))
-vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, defaults: vi.fn() } }))
+vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, navigate: adjacent, linkedFolders: async () => [], defaults: vi.fn() } }))
 import { LocalMarkdownPage } from './LocalMarkdownPage'
 
 win.onCloseRequested.mockImplementation(async (handler: NonNullable<typeof closeHandler.current>) => { closeHandler.current = handler; return () => { closeHandler.current = null } })
@@ -106,6 +106,24 @@ it('编辑原文件：Ctrl+S 写回磁盘，完成后回到阅读视图', async 
   expect(host.querySelector('.md-body h1')?.textContent).toBe('修改后的正文')
 })
 
+it('取消上一级授权后保留目录和草稿，再次点击可在侧栏进入父目录', async () => {
+  list.mockResolvedValue({ ...notesFolder, parent: 'D:/' })
+  read.mockResolvedValue({ path: 'D:/notes/a.md', version: '1', markdown: '正文' })
+  adjacent.mockResolvedValueOnce(null).mockResolvedValueOnce({ directory: 'D:/', parent: null, entries: [] })
+  const host = await renderPage()
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="编辑文档"]')!.click())
+  await enterSource(host)
+  await act(async () => typeDraft(host, '编辑中的章节'))
+  const up = [...host.querySelectorAll('button')].find(button => button.textContent === '上一级')!
+  await act(async () => up.click())
+  expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('a.md')
+  await act(async () => up.click())
+  expect(adjacent).toHaveBeenCalledWith('D:/notes', 'D:/')
+  expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('此目录没有支持的文档')
+  expect(host.querySelector('textarea')?.value).toBe('编辑中的章节')
+  expect(pick).not.toHaveBeenCalled()
+})
+
 it('外部修改冲突时暂停保存，可覆盖保存我的修改', async () => {
   list.mockResolvedValue(notesFolder)
   read.mockResolvedValue({ path: 'D:/notes/a.md', version: '1', markdown: '# 原始正文' })
@@ -193,6 +211,10 @@ it('本地非 Markdown 文档（如 TXT/HTML）同样开放阅读排版设置面
   cleanup = () => { act(() => root.unmount()); host.remove() }
   await act(async () => root.render(<MemoryRouter initialEntries={['/local-markdown?file=D%3A%2Fnotes%2Freadme.txt']}><LocalMarkdownPage /></MemoryRouter>))
   const settingsBtn = host.querySelector<HTMLButtonElement>('[aria-label="阅读设置"]')
+  const viewport = host.querySelector('pre')!.closest('.overflow-auto')!
+  Object.defineProperties(viewport, { scrollTop: { value: 150 }, scrollHeight: { value: 500 }, clientHeight: { value: 200 } })
+  await act(async () => viewport.dispatchEvent(new Event('scroll')))
+  expect(host.querySelector('[aria-label="阅读进度"]')?.getAttribute('aria-valuenow')).toBe('50')
   expect(settingsBtn).not.toBeNull()
   await act(async () => settingsBtn!.click())
   expect(document.querySelector('[role="dialog"][aria-label="排版设置"]')).not.toBeNull()

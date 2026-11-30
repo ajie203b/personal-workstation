@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { Copy, ListPlus, MessageSquareText } from 'lucide-react'
 import type { Doc } from '@/db/db'
 import { db } from '@/db/db'
@@ -8,6 +8,7 @@ import { useAnnotations, useDocBacklinks } from '@/db/hooks'
 import { useUi } from '@/stores/ui'
 import type { LocalDocument } from '@/lib/localMarkdown'
 import { Sheet } from '@/shared/ui/Sheet'
+import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { MdReader, type MdSelectionInfo } from './MdReader'
 import { linkLocalMarkdown } from './localMarkdownLibrary'
 import { DEFAULT_SETTINGS, useReadingPosition, type JumpTarget } from './reader/useReadingPosition'
@@ -31,6 +32,7 @@ export function LocalReadingPane({ document, onLink, renderImage, jump, scrollRe
   onOpenAnnotations: () => void
 }) {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const toast = useUi(s => s.toast)
   const [linked, setLinked] = useState<Doc>()
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -38,7 +40,7 @@ export function LocalReadingPane({ document, onLink, renderImage, jump, scrollRe
   const localHash = useMemo(() => mdContentHash('local-position', document.path), [document.path])
   const annotations = useAnnotations(linked?.hash)
   const backlinks = useDocBacklinks(linked?.id)
-  const reading = useReadingPosition({ docHash: linked?.hash ?? localHash, paramP: null, paramHl: undefined })
+  const reading = useReadingPosition({ docHash: linked?.hash ?? localHash, paramP: params.get('p'), paramHl: params.get('hl') ?? undefined })
   useEffect(() => {
     let alive = true
     void linkLocalMarkdown(document.path, document.markdown).then(doc => { if (alive) setLinked(doc ?? undefined) }).catch(() => { if (alive) toast('关联文档更新失败，请重试') })
@@ -58,8 +60,10 @@ export function LocalReadingPane({ document, onLink, renderImage, jump, scrollRe
   const initialTarget = !restorePosition && reading.initialTarget && 'blockIdx' in reading.initialTarget ? reading.initialTarget : null
   const restore = useCallback(() => {}, [])
   const closeSettings = onCloseSettings
-  const onProgress = useCallback((_blockIdx: number, pct: number) => reading.setProgressPct(pct), [reading])
+  const { setProgressPct } = reading
+  const onProgress = useCallback((_blockIdx: number, pct: number) => setProgressPct(pct), [setProgressPct])
   return <>
+    <TopProgressLine active progress={reading.progressPct} minFill={0} label="阅读进度" />
     <MdReader hash={linked?.hash ?? localHash} md={document.markdown} settings={reading.settings} annotations={annotations} jump={jump ?? reading.jump} onSelection={onSelection} onProgress={onProgress} onRestored={restore} scrollRef={scrollRef} initialTarget={initialTarget} onLink={onLink} renderImage={renderImage} />
     {selection && <div className="sel-popover" style={{ left: Math.min(Math.max(selection.popover.left, 110), window.innerWidth - 110), top: Math.max(selection.popover.y, 8), transform: selection.popover.below ? 'translate(-50%, 10px)' : 'translate(-50%, -100%)' }}>
       {HL_COLORS.map(color => <button key={color} aria-label={`高亮-${color}`} title="高亮并保存到文档工作站" onMouseDown={e => e.preventDefault()} onClick={() => void actions.create(color).catch(() => toast('高亮保存失败，请重试'))} className={`w-7 h-7 rounded-full hl-${color} border border-outline/60 hover:scale-110 transition-transform`} />)}

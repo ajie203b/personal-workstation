@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import { liveQuery } from 'dexie'
 import { AppShell } from './app/AppShell'
@@ -20,7 +20,8 @@ import { maybeAutoSync } from '@/lib/sync'
 import { initTaskWidgetActions, syncTaskWidget } from '@/lib/taskWidget'
 import { AppUpdateHost } from '@/shared/AppUpdate'
 import { FocusGlobalSettlement } from '@/shared/FocusMiniBar'
-import { isMainWindow, isNative } from '@/lib/native'
+import { isMainWindow, isNative, isTauri } from '@/lib/native'
+import { guardNavigation } from '@/lib/unsavedGuard'
 
 // 重资源页面按路由分包：任务多视图/文档渲染库/编辑器/工具页仅在访问对应页面或弹窗时加载
 const TasksPage = lazy(() => import('@/modules/tasks/TasksPage').then((m) => ({ default: m.TasksPage })))
@@ -46,6 +47,25 @@ const NjustReportPage = lazy(() => import('@/modules/tools/njust/NjustReportPage
 
 const RouteLoader = <PageSkeleton />
 
+function LinkedDocRoute({ id, children }: { id: string; children: ReactNode }) {
+  const { search } = useLocation()
+  const [target, setTarget] = useState<string | null>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    void import('@/modules/docs/localMarkdownLibrary').then(m => m.linkedReadingTarget(id)).then(source => {
+      if (!active) return
+      const params = new URLSearchParams(search)
+      if (source) { params.set('file', source.file); params.set('linked', source.linked) }
+      if (!source && id.startsWith('md-local-position-')) setError('原文件尚未关联，请在文档工作站重新选择文件夹。')
+      else setTarget(source ? '/local-markdown?' + params : null)
+    }).catch(e => { if (active) setError(String(e)) })
+    return () => { active = false }
+  }, [id, search])
+  if (error) return <p role="alert" className="p-5">{error} <a className="text-primary" href="#/docs">返回文档工作站</a></p>
+  return target === undefined ? RouteLoader : target ? <Navigate to={target} replace /> : children
+}
+
 /**
  * 按文档重挂载阅读器 / 编辑器。
  * 同一路由换 :docId 时 React 会复用组件实例，而 PdfReader 的 numPages / ratios / center /
@@ -55,14 +75,16 @@ const RouteLoader = <PageSkeleton />
  */
 function DocReaderRoute() {
   const { docId } = useParams()
-  return <DocReaderPage key={docId} />
+  const reader = <DocReaderPage key={docId} />
+  return docId && isTauri() ? <LinkedDocRoute key={docId} id={docId}>{reader}</LinkedDocRoute> : reader
 }
 
 function MdEditorRoute() {
   const { docId } = useParams()
   const { state } = useLocation()
   const sessionKey = state?.createdDocId === docId ? 'new' : docId ?? 'new'
-  return <MdEditorPage key={sessionKey} />
+  const editor = <MdEditorPage key={sessionKey} />
+  return docId && state?.createdDocId !== docId && isTauri() ? <LinkedDocRoute key={docId} id={docId}>{editor}</LinkedDocRoute> : editor
 }
 
 /**
@@ -124,6 +146,21 @@ function CommandPaletteHost() {
 
 export default function App() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const currentRoute = useRef({ location, navigate })
+  currentRoute.current = { location, navigate }
+  useEffect(() => {
+    if (!isTauri() || isMainWindow()) return
+    let alive = true
+    const listener = import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
+      getCurrentWindow().listen<string>('kairos-open-original', ({ payload }) => {
+        if (!alive || typeof payload !== 'string') return
+        const { location, navigate } = currentRoute.current
+        if (location.pathname === '/local-markdown' && new URLSearchParams(location.search).get('file') === payload) return
+        guardNavigation(() => navigate('/local-markdown?' + new URLSearchParams({ file: payload }), { replace: true }))
+      })).catch(() => undefined)
+    return () => { alive = false; void listener.then(stop => stop?.()) }
+  }, [])
   // 桌面快捷方式 / 通知点击 / 小组件勾选 / 冷启动深链（原生壳内才有）
   // 独立文档窗口不跑这些全局副作用，避免和主窗口重复同步、抢深链
   useEffect(() => {

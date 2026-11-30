@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { ArrowLeft, ArrowUp, Check, ExternalLink, FileText, Folder, FolderOpen, ListTree, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, RefreshCw, Settings2 } from 'lucide-react'
+import { ArrowLeft, ArrowUp, Check, ExternalLink, FileText, Folder, FolderOpen, FolderInput, ListTree, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, RefreshCw, Settings2 } from 'lucide-react'
 import { isTauri } from '@/lib/native'
 import { fileName, parentPath, localFileKind, localLink, localMarkdown, type LocalDocument, type LocalFolder } from '@/lib/localMarkdown'
 import { openExternal } from '@/lib/links'
@@ -8,6 +8,7 @@ import { cn } from '@/lib/cn'
 import { useUi } from '@/stores/ui'
 import { useThemeEffect } from '@/shared/theme'
 import { useDocumentPrintTitle } from '@/lib/printDocument'
+import { registerUnsavedGuard } from '@/lib/unsavedGuard'
 import { LocalReadingPane } from './LocalReadingPane'
 import { LocalRichEditor } from './LocalRichEditor'
 import { LocalFilePreview, LocalTextEditor } from './LocalFilePreview'
@@ -41,6 +42,7 @@ export function LocalMarkdownPage() {
   const [params, setParams] = useSearchParams()
   const file = params.get('file') ?? ''
   const initialFolder = params.get('folder') ?? ''
+  const linkedDirectory = params.get('linked') ?? ''
   const [folder, setFolder] = useState<LocalFolder | null>(null)
   const [doc, setDoc] = useState<LocalDocument | null>(null)
   const kind = doc ? localFileKind(doc.path) : undefined
@@ -65,6 +67,8 @@ export function LocalMarkdownPage() {
   const editPosition = useRef<LocalScrollPosition>()
   const current = useRef<LocalDocument | null>(null)
   const viewDir = useRef('')
+  const folderRequest = useRef(0)
+  const choosingFolder = useRef(false)
   const pendingAnchor = useRef('')
   const toast = useUi(s => s.toast)
 
@@ -122,6 +126,15 @@ export function LocalMarkdownPage() {
     saveChain.current = run.catch(() => false)
     return run
   }, [toast, updateSaveState])
+
+  useEffect(() => {
+    if (!editing) return
+    return registerUnsavedGuard(proceed => {
+      if (saveStateRef.current === 'saved') return false
+      void saveDraft().then(saved => { if (saved) proceed() })
+      return true
+    }, navigate)
+  }, [editing, navigate, saveDraft])
 
   const startEditing = () => {
     if (!doc) return
@@ -235,22 +248,41 @@ export function LocalMarkdownPage() {
     setEditing(false)
     setParams({ file: path }, { replace: true })
   }, [setParams, file, saveDraft, goToAnchor, params, capturePosition])
-  const browse = useCallback(async (path: string) => {
-    try { const next = await localMarkdown.list(path); viewDir.current = next.directory; setFolder(next); setError('') }
-    catch (e) { setError(String(e)) }
-  }, [])
-  const pick = async (directory: boolean) => {
-    if (picking) return
-    setPicking(true)
+  const browse = useCallback(async (path: string, from?: string) => {
+    const request = ++folderRequest.current
     try {
-      const path = await localMarkdown.pick(directory)
-      if (path) { setError(''); if (directory) { setParams({ folder: path }); setDoc(null); current.current = null; await browse(path) } else void goFile(path) }
-    } catch (e) { setError(String(e)); toast('打开失败：' + String(e)) }
-    finally { setPicking(false) }
+      const next = from ? await localMarkdown.navigate(from, path) : await localMarkdown.list(path)
+      if (!next || request !== folderRequest.current) return
+      viewDir.current = next.directory; setFolder(next); setError('')
+    } catch (e) { if (request === folderRequest.current) setError(String(e)) }
+  }, [])
+  const folderAction = async (action: () => Promise<void>) => {
+    if (choosingFolder.current) return
+    choosingFolder.current = true
+    setPicking(true)
+    try { await action() } catch (e) { setError(String(e)) }
+    finally { choosingFolder.current = false; setPicking(false) }
   }
+  const pick = async (directory: boolean) => {
+    await folderAction(async () => {
+      const path = await localMarkdown.pick(directory)
+      if (!path) return
+      if (!directory) await goFile(path)
+      else if (file) await browse(path)
+      else setParams({ folder: path })
+    })
+  }
+  const browseAdjacent = (target: string) => folder && folderAction(() => browse(target, folder.directory))
+  const linkFolder = () => folder && folderAction(async () => {
+    if (folder.linked || await localMarkdown.setLinked(folder.directory, true)) {
+      if (editingRef.current && !(await saveDraft())) return
+      navigate('/docs?' + new URLSearchParams({ local: folder.directory }))
+    }
+  })
 
   useEffect(() => {
     if (!isTauri()) return
+    ++folderRequest.current
     // 资源管理器又递进来一个新文件：先落盘正在编辑的草稿，再切换
     if (editingRef.current) void saveDraft(false, current.current ?? undefined)
     editingRef.current = false
@@ -264,8 +296,14 @@ export function LocalMarkdownPage() {
     }
     let alive = true
     setLoading(true); setError(''); setDoc(null); current.current = null
+    setFolder(null); viewDir.current = ''
     // 先验证文件在已选目录内，链接本身不能扩大读写范围。
     void (async () => {
+      if (linkedDirectory) {
+        const linked = await localMarkdown.openLinked(linkedDirectory)
+        if (!linked.entries.some(entry => !entry.directory && entry.path === file)) throw new Error('原文件已移动或不可访问，请在文档工作站重新选择。')
+        return { next: await localMarkdown.read(file), list: linked }
+      }
       const next = await localMarkdown.read(file)
       const list = await localMarkdown.list(parentPath(next?.path ?? file))
       return { next, list }
@@ -279,7 +317,7 @@ export function LocalMarkdownPage() {
       viewDir.current = list.directory
     }).catch(e => { if (alive) setError(String(e)) }).finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [file, initialFolder, browse, saveDraft, updateSaveState, setParams])
+  }, [file, initialFolder, linkedDirectory, browse, saveDraft, updateSaveState, setParams])
 
   // Compare metadata in native code; unchanged files return without loading their contents.
   useEffect(() => {
@@ -296,7 +334,7 @@ export function LocalMarkdownPage() {
       finally { checking = false }
     }
     const timer = window.setInterval(() => void check(), 3000)
-    const focus = () => { void check(); void browse(viewDir.current || parentPath(file)) }
+    const focus = () => { void check(); if (!choosingFolder.current && viewDir.current) void browse(viewDir.current) }
     const onVis = () => { if (document.visibilityState === 'visible') focus() }
     window.addEventListener('focus', focus)
     document.addEventListener('visibilitychange', onVis)
@@ -337,7 +375,7 @@ export function LocalMarkdownPage() {
           updateSaveState('saved')
           setConflict(false)
         }
-        if (nextFolder) setFolder(nextFolder)
+        if (nextFolder && nextFolder.directory === viewDir.current) setFolder(nextFolder)
         setImageRefresh(v => v + 1)
         setError('')
         toast(changed ? '文档已更新' : '已刷新，当前内容是最新的')
@@ -348,7 +386,7 @@ export function LocalMarkdownPage() {
   const leavePage = async () => {
     if (editingRef.current && !(await saveDraft())) return
     const previous = trail.at(-1)
-    if (!previous) { navigate('/docs'); return }
+    if (!previous) { navigate(linkedDirectory ? '/docs?' + new URLSearchParams({ local: linkedDirectory }) : '/docs'); return }
     editingRef.current = false
     setEditing(false)
     pendingAnchor.current = ''
@@ -410,18 +448,20 @@ export function LocalMarkdownPage() {
         <div className="flex-1 overflow-y-auto py-2" role="tabpanel">
           {tab === 'files' ? <>
             <p className="truncate px-4 py-2 text-xs text-on-surface-2" title={folder?.directory}>{folder ? fileName(folder.directory) : '尚未打开文件夹'}</p>
-            {folder?.parent
-              ? <button className="flex w-full items-center gap-2 px-4 py-2 text-[13px] hover:bg-surface-2" onClick={() => void browse(folder.parent!)}><ArrowUp size={14} />上一级</button>
-              : folder && <button className="flex w-full items-center gap-2 px-4 py-2 text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={14} />切换文件夹</button>}
-            {folder?.entries.map(entry => <button key={entry.path} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-[13px] hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browse(entry.path) : void goFile(entry.path)}>
+            {folder && <div className="flex gap-1 px-2">
+              {folder.parent && <button className={cn(iconButton, 'w-auto px-2 gap-1 flex text-[13px]')} disabled={picking} onClick={() => void browseAdjacent(folder.parent!)}><ArrowUp size={14} />上一级</button>}
+              <button className={iconButton} title="切换文件夹" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={15} /></button>
+            </div>}
+            {folder?.entries.map(entry => <button key={entry.path} disabled={picking} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-[13px] hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browseAdjacent(entry.path) : void goFile(entry.path)}>
               {entry.directory ? <Folder size={14} className="shrink-0 text-on-surface-2" /> : <FileText size={14} className="shrink-0 text-on-surface-2" />}<span className="truncate">{entry.name}</span>
             </button>)}
             {folder && !folder.entries.length && <p className="px-4 py-3 text-xs text-on-surface-2">此目录没有支持的文档</p>}
           </> : headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
         </div>
+        {tab === 'files' && (folder?.canLink || folder?.linked) && <button disabled={picking} className="flex shrink-0 items-center gap-2 border-t border-outline px-4 py-3 text-left text-[13px] text-primary hover:bg-primary-soft" onClick={() => void linkFolder()}><FolderInput size={15} />{folder.linked ? '在文档工作站查看' : '关联到文档工作站'}</button>}
         <button className="shrink-0 border-t border-outline px-4 py-3 text-left text-xs text-on-surface-2 hover:text-primary" onClick={() => void localMarkdown.defaults().catch(e => toast(String(e)))}>默认应用设置</button>
       </aside>}
-      <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+      <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
         {error && !conflict && <div role="alert" className="mx-6 mt-4 rounded-lg bg-danger/10 px-4 py-3 text-sm text-danger">{error}</div>}
         {conflict && editing && <div role="alert" className="mx-6 mt-4 flex flex-wrap items-center gap-2 rounded-lg bg-danger/10 px-4 py-3 text-sm text-danger">
           <span className="flex-1 min-w-40">文件已被其他程序修改，自动保存已暂停。</span>

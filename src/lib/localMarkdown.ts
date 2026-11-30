@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export interface LocalEntry { name: string; path: string; directory: boolean }
-export interface LocalFolder { directory: string; parent: string | null; entries: LocalEntry[] }
+export interface LocalFolder { directory: string; parent: string | null; entries: LocalEntry[]; canLink?: boolean; linked?: boolean }
 export interface LocalDocument { path: string; markdown: string; version: string; base64?: string }
 
 export function localFileKind(path: string) {
@@ -20,6 +20,10 @@ export function localFileKind(path: string) {
 export const localMarkdown = {
   pick: (folder: boolean) => invoke<string | null>('local_markdown_pick', { folder }),
   list: (directory: string) => invoke<LocalFolder>('local_markdown_list', { directory }),
+  navigate: (directory: string, target: string) => invoke<LocalFolder | null>('local_markdown_navigate', { directory, target }),
+  linkedFolders: () => invoke<string[]>('local_markdown_linked_folders'),
+  setLinked: (directory: string, linked: boolean) => invoke<boolean>('local_markdown_set_linked', { directory, linked }),
+  openLinked: (directory: string) => invoke<LocalFolder>('local_markdown_open_linked', { directory }),
   read: (path: string, knownVersion?: string) => invoke<LocalDocument | null>('local_markdown_read', { path, knownVersion }),
   write: (path: string, markdown: string, expectedVersion?: string) => invoke<LocalDocument>('local_markdown_write', { path, markdown, expectedVersion }),
   image: (path: string) => invoke<string>('local_markdown_image', { path }),

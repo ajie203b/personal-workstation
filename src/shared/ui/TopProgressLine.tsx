@@ -12,6 +12,7 @@ export function TopProgressLine({
   label,
   tone = 'primary',
   placement = 'absolute',
+  minFill = 0.03,
   className,
 }: {
   active: boolean
@@ -20,11 +21,12 @@ export function TopProgressLine({
   label?: string
   tone?: 'primary' | 'danger' | 'ok'
   placement?: 'absolute' | 'sticky' | 'fixed'
+  minFill?: number
   className?: string
 }) {
   if (!active) return null
   const determinate = typeof progress === 'number' && Number.isFinite(progress) && progress >= 0
-  const clamped = determinate ? Math.max(0.03, Math.min(1, progress)) : 0
+  const clamped = determinate ? Math.min(1, Math.max(0, minFill, progress)) : 0
   const pct = determinate ? Math.round(Math.max(0, Math.min(1, progress)) * 100) : undefined
   const barColor = tone === 'danger' ? 'bg-danger' : tone === 'ok' ? 'bg-ok' : 'bg-primary'
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type RefObject, type MutableRefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject, type MutableRefObject } from 'react'
 import type { DocKind } from '@/db/db'
 import { sanitizeHtml } from '@/lib/sanitizeHtml'
 import { HtmlPreview } from './HtmlPreview'
@@ -9,6 +9,7 @@ import { FlowReader } from './FlowReader'
 import { DEFAULT_SETTINGS, useReadingPosition, type JumpTarget } from './reader/useReadingPosition'
 import { ReaderSettingsPanel } from './reader/ReaderSettingsPanel'
 import { MarkdownWordCount } from './MarkdownWordCount'
+import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { restoreLocalPosition, type LocalScrollPosition } from './localScrollPosition'
 
 const noop = () => {}
@@ -31,6 +32,9 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
   const [flow, setFlow] = useState<FlowDoc>()
   const [error, setError] = useState('')
   const [interactive, setInteractive] = useState(false)
+  const { setProgressPct } = reading
+  const onProgress = useCallback((_index: number, pct: number) => setProgressPct(pct), [setProgressPct])
+  const progressLine = <TopProgressLine active={!interactive} progress={reading.progressPct} minFill={0} label="阅读进度" />
   const html = useMemo(() => kind === 'html' ? sanitizeHtml(doc.markdown) : '', [kind, doc.markdown])
   useEffect(() => {
     if (!blob || (kind !== 'docx' && kind !== 'pptx' && kind !== 'epub')) return
@@ -61,6 +65,7 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
 
   if (error) return <p role="alert" className="p-6 text-danger">{error}</p>
   if (kind === 'pdf') return <>
+    {progressLine}
     <Suspense fallback={<p role="status" className="p-6 text-on-surface-2">正在打开 PDF…</p>}>
       <PdfReader
         hash={hash}
@@ -70,11 +75,11 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
         annotations={[]}
         jump={jump ?? reading.jump}
         onSelection={noop}
-        onProgress={noop}
+        onProgress={onProgress}
         onRestored={noop}
         onLoaded={noop}
         scrollRef={scrollRef}
-        initialTarget={null}
+        initialTarget={!position && reading.initialTarget && 'page' in reading.initialTarget ? reading.initialTarget : null}
         onZoom={(z) => reading.updateSettings({ zoom: z })}
       />
     </Suspense>
@@ -82,6 +87,7 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
   </>
   if (kind === 'docx' || kind === 'pptx' || kind === 'epub') {
     return <>
+      {flow && progressLine}
       {flow ? (
         <FlowReader
           hash={hash}
@@ -90,11 +96,11 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
           annotations={[]}
           jump={jump ?? reading.jump}
           onSelection={noop}
-          onProgress={noop}
+          onProgress={onProgress}
           onRestored={noop}
           onLoaded={noop}
           scrollRef={scrollRef}
-          initialTarget={null}
+          initialTarget={!position && reading.initialTarget && 'segIdx' in reading.initialTarget ? reading.initialTarget : null}
           onFontSizeChange={(px) => reading.updateSettings({ fontSize: px })}
         />
       ) : (
@@ -104,11 +110,15 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
     </>
   }
   return <>
+    {progressLine}
     {kind === 'html' && <button type="button" aria-pressed={interactive}
       className="self-end mx-3 my-1 rounded-lg px-3 py-2 text-sm text-primary chrome-button"
-      onClick={() => setInteractive(value => !value)}>{interactive ? '返回阅读模式' : '交互预览'}</button>}
+      onClick={() => { setInteractive(value => !value); setProgressPct(0) }}>{interactive ? '返回阅读模式' : '交互预览'}</button>}
     {kind === 'html' && interactive ? <HtmlPreview source={doc.markdown} title={doc.path.split(/[\\/]/).pop() || 'HTML'} /> :
-    <div ref={scrollRef} className={`flex-1 min-h-0 overflow-auto theme-${reading.settings.theme}`}>
+    <div ref={scrollRef} className={`flex-1 min-h-0 overflow-auto theme-${reading.settings.theme}`} onScroll={event => {
+      const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+      setProgressPct(Math.max(0, scrollTop) / Math.max(1, scrollHeight - clientHeight))
+    }}>
       <div
         className="reader-prose mx-auto py-8 min-w-0"
         style={{

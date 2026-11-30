@@ -1,6 +1,6 @@
 import { db, type Doc } from '@/db/db'
 import { mdContentHash, saveMarkdownDoc } from '@/db/docs'
-import { fileName, localLink, localMarkdown } from '@/lib/localMarkdown'
+import { fileName, localLink, localMarkdown, parentPath } from '@/lib/localMarkdown'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import type { Root, RootContent } from 'mdast'
@@ -8,6 +8,27 @@ import type { Root, RootContent } from 'mdast'
 export const LOCAL_MARKDOWN_LINKS = 'localMarkdownLinks'
 const pending = new Map<string, Promise<Doc | null>>()
 type Link = string | { id: string; sourceHash: string }
+
+async function linkedDirectory(path: string) {
+  const parent = parentPath(path).replace(/[\\/]+$/, '')
+  return (await localMarkdown.linkedFolders()).find(dir => dir.replace(/[\\/]+$/, '') === parent)
+}
+
+async function remember(path: string, link: Link) {
+  await db.transaction('rw', db.settings, async () => {
+    const current = (await db.settings.get(LOCAL_MARKDOWN_LINKS))?.value as Record<string, Link> | undefined
+    await db.settings.put({ key: LOCAL_MARKDOWN_LINKS, value: { ...current, [path]: link } })
+  })
+}
+
+/** Existing snapshot IDs and task backlinks open the original when its folder is linked on this device. */
+export async function linkedReadingTarget(id: string) {
+  const links = (await db.settings.get(LOCAL_MARKDOWN_LINKS))?.value as Record<string, Link> | undefined
+  const path = Object.entries(links ?? {}).find(([, link]) => (typeof link === 'string' ? link : link.id) === id)?.[0]
+  if (!path) return null
+  const directory = await linkedDirectory(path)
+  return directory ? { file: path, linked: directory } : null
+}
 
 /** Inline local Markdown images in the library snapshot so task backlinks also work on other devices. */
 async function snapshotMarkdown(path: string, markdown: string): Promise<string> {
@@ -40,15 +61,18 @@ export async function linkLocalMarkdown(path: string, markdown: string, create =
     const link = map?.[path]
     const linked = link ? await db.docs.get(typeof link === 'string' ? link : link.id) : undefined
     const existing = linked?.deletedAt ? undefined : linked
+    if (await linkedDirectory(path)) {
+      if (existing) return existing
+      const hash = mdContentHash('local-position', path)
+      if (create && link !== hash) await remember(path, hash)
+      return { id: hash, hash, kind: 'md' as const, title: fileName(path), size: new Blob([markdown]).size, addedAt: 0 }
+    }
     if (!existing && !create) return null
     const sourceHash = mdContentHash('local-source', markdown)
     if (existing && typeof link === 'object' && link.sourceHash === sourceHash) return existing
     const snapshot = await snapshotMarkdown(path, markdown)
     const saved = await saveMarkdownDoc({ doc: existing ?? null, title: fileName(path).replace(/\.(md|markdown)$/i, ''), markdown: snapshot })
-    await db.transaction('rw', db.settings, async () => {
-      const current = (await db.settings.get(LOCAL_MARKDOWN_LINKS))?.value as Record<string, Link> | undefined
-      await db.settings.put({ key: LOCAL_MARKDOWN_LINKS, value: { ...current, [path]: { id: saved.id, sourceHash } } })
-    })
+    await remember(path, { id: saved.id, sourceHash })
     return saved
   })
   pending.set(path, run)

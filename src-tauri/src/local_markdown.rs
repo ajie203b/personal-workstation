@@ -1,13 +1,15 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
-use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}, sync::Mutex};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::DialogExt;
+use std::{collections::HashMap, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 #[derive(Default)]
 pub struct LocalMarkdownState {
     /// 目录授权按窗口隔离：文档窗口之间、文档窗口与主窗口互不越权
-    roots: Mutex<HashMap<String, Vec<PathBuf>>>,
+    roots: Mutex<HashMap<String, Scope>>,
+    registry_lock: Mutex<()>,
+    write_lock: Mutex<()>,
     /// 冷启动时主窗口晚于文档窗口创建，记下标签等主窗口就绪后再置顶
     pub main_ready: Mutex<bool>,
     pub pending_focus: Mutex<Vec<String>>,
@@ -31,23 +33,52 @@ fn covered(roots: &[PathBuf], path: &Path) -> bool {
     roots.iter().any(|root| path.starts_with(root))
 }
 
-fn scoped(roots: &[PathBuf], path: &Path) -> Result<PathBuf, String> {
+#[derive(Clone, Default)]
+struct Scope {
+    roots: Vec<PathBuf>,
+    // 侧栏逐级浏览和持久关联均只授权该层，不连带兄弟目录的子树。
+    direct: Vec<PathBuf>,
+    linked: Vec<PathBuf>,
+}
+
+impl Scope {
+    fn directory(&self, path: &Path) -> bool {
+        covered(&self.roots, path) || self.direct.iter().chain(&self.linked).any(|dir| dir == path)
+    }
+    fn file(&self, path: &Path) -> bool {
+        path.parent().is_some_and(|parent| self.directory(parent))
+    }
+}
+
+fn scoped(scope: &Scope, path: &Path) -> Result<PathBuf, String> {
     let path = fs::canonicalize(path).map_err(|_| "文件已移动、删除或无法访问".to_string())?;
-    if !covered(roots, &path) { return Err("此链接超出已打开的文件夹，请通过打开文件选择它".into()); }
+    if !(if path.is_dir() { scope.directory(&path) } else { scope.file(&path) }) {
+        return Err("此链接超出已打开的文件夹，请通过打开文件选择它".into());
+    }
     Ok(path)
 }
 
-fn roots(state: &LocalMarkdownState, label: &str) -> Result<Vec<PathBuf>, String> {
-    state.roots.lock().map_err(|_| "文件夹状态不可用")?.get(label).filter(|roots| !roots.is_empty()).cloned().ok_or_else(|| "请先打开本地文件或文件夹".into())
+fn roots(state: &LocalMarkdownState, label: &str) -> Result<Scope, String> {
+    state.roots.lock().map_err(|_| "文件夹状态不可用")?.get(label).cloned().ok_or_else(|| "请先打开本地文件或文件夹".into())
 }
 
 fn grant(state: &LocalMarkdownState, label: &str, directory: PathBuf) -> Result<(), String> {
     let mut map = state.roots.lock().map_err(|_| "文件夹状态不可用")?;
-    let roots = map.entry(label.to_owned()).or_default();
+    let roots = &mut map.entry(label.to_owned()).or_default().roots;
     // 只保留最宽的授权：新目录里的旧授权被它取代，已被更宽授权覆盖的新目录不再追加
     roots.retain(|root| !root.starts_with(&directory));
     if !roots.iter().any(|root| directory.starts_with(root)) { roots.push(directory); }
     Ok(())
+}
+
+fn grant_adjacent(state: &LocalMarkdownState, label: &str, from: &Path, directory: &Path) -> Result<Scope, String> {
+    let mut map = state.roots.lock().map_err(|_| "文件夹状态不可用")?;
+    let scope = map.get_mut(label).ok_or("窗口授权已结束")?;
+    if !scope.directory(from) || (from.parent() != Some(directory) && directory.parent() != Some(from)) {
+        return Err("只能从已打开的目录切换到相邻文件夹".into());
+    }
+    if !scope.directory(directory) { scope.direct.push(directory.to_owned()); }
+    Ok(scope.clone())
 }
 
 pub fn revoke_window(state: &LocalMarkdownState, label: &str) {
@@ -92,6 +123,7 @@ pub fn open_files(app: &tauri::AppHandle, args: &[String], cwd: &Path, restore_m
         if let Some(window) = app.get_webview_window(&label) {
             let _ = window.unminimize();
             let _ = window.set_focus();
+            let _ = window.emit_to(window.label(), "kairos-open-original", path.to_string_lossy().into_owned());
             opened = true;
             continue;
         }
@@ -131,7 +163,7 @@ pub fn open_files(app: &tauri::AppHandle, args: &[String], cwd: &Path, restore_m
 pub struct Entry { name: String, path: String, directory: bool }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Folder { directory: String, parent: Option<String>, entries: Vec<Entry> }
+pub struct Folder { directory: String, parent: Option<String>, entries: Vec<Entry>, can_link: bool, linked: bool }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -148,33 +180,34 @@ fn version_of(path: &Path) -> Result<String, String> {
     Ok(format!("{}-{}", stamp, metadata.len()))
 }
 
-fn list(directory: &Path, allowed_roots: &[PathBuf]) -> Result<Folder, String> {
-    let directory = fs::canonicalize(directory).map_err(|_| "文件已移动、删除或无法访问".to_string())?;
+fn list(directory: &Path, scope: &Scope) -> Result<Folder, String> {
+    let directory = scoped(scope, directory)?;
     let mut entries = Vec::new();
+    let mut text_only = true;
     for item in fs::read_dir(&directory).map_err(|_| "无法读取文件夹")? {
-        let Ok(item) = item else { continue };
+        let Ok(item) = item else { text_only = false; continue };
         let path = item.path();
-        let Ok(canonical) = fs::canonicalize(&path) else { continue };
-        // 拒绝逃逸到授权根目录之外的符号链接/挂载点
-        if !covered(allowed_roots, &canonical) { continue; }
+        let Ok(canonical) = fs::canonicalize(&path) else { text_only = false; continue };
+        let ordinary_file = item.file_type().is_ok_and(|kind| kind.is_file()) && canonical == path;
+        text_only &= ordinary_file && has_extension(&canonical, TEXT_EXTENSIONS);
         let is_dir = canonical.is_dir();
+        if is_dir && canonical.parent() != Some(directory.as_path()) && !scope.directory(&canonical) { continue; }
+        if !is_dir && !scope.file(&canonical) { continue; }
         if !is_dir && (!canonical.is_file() || !is_document(&canonical)) { continue; }
         entries.push(Entry { name: item.file_name().to_string_lossy().into_owned(), path: canonical.to_string_lossy().into_owned(), directory: is_dir });
     }
     entries.sort_by(|a, b| b.directory.cmp(&a.directory).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    // 严格最小权限：仅当上级目录仍在已授权根之内时才允许返回上一级；越过根目录须走原生选择器切换
-    let parent = directory
-        .parent()
-        .filter(|p| covered(allowed_roots, p))
-        .map(|p| p.to_string_lossy().into_owned());
-    Ok(Folder { directory: directory.to_string_lossy().into_owned(), parent, entries })
+    let parent = directory.parent().map(|p| p.to_string_lossy().into_owned());
+    Ok(Folder { directory: directory.to_string_lossy().into_owned(), parent, can_link: text_only && !entries.is_empty(), entries, linked: false })
 }
 
 #[tauri::command]
 pub async fn local_markdown_pick(app: tauri::AppHandle, window: tauri::Window, folder: bool) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = app.dialog().file().set_title(if folder { "打开本地文件夹" } else { "打开本地文档" }).set_parent(&window);
-        if let Ok(roots) = roots(&app.state::<LocalMarkdownState>(), window.label()) { dialog = dialog.set_directory(&roots[0]); }
+        if let Ok(scope) = roots(&app.state::<LocalMarkdownState>(), window.label()) {
+            if let Some(dir) = scope.roots.first().or(scope.direct.first()).or(scope.linked.first()) { dialog = dialog.set_directory(dir); }
+        }
         let extensions = [TEXT_EXTENSIONS, PREVIEW_EXTENSIONS].concat();
         let selection = if folder { dialog.blocking_pick_folder() } else { dialog.add_filter("支持的文档", &extensions).blocking_pick_file() };
         let Some(selection) = selection else { return Ok(None) };
@@ -193,11 +226,113 @@ pub async fn local_markdown_list(window: tauri::Window, directory: String) -> Re
         let state = window.state::<LocalMarkdownState>();
         let allowed = roots(&state, window.label())?;
         let dir = scoped(&allowed, Path::new(&directory))?;
-        list(&dir, &allowed)
+        folder_info(&window, &dir, &allowed)
     }).await.map_err(|e| e.to_string())?
 }
 
-/// 读文件仍按本窗口授权范围校验；范围由用户浏览（list）逐步授予，越界链接直接拒绝。
+fn registry_path(window: &tauri::Window) -> Result<PathBuf, String> {
+    Ok(window.path().app_local_data_dir().map_err(|_| "本地关联目录不可用")?.join("linked-folders.registry"))
+}
+
+fn read_registry(path: &Path) -> Result<Vec<PathBuf>, String> {
+    match fs::read(path) {
+        Ok(data) => serde_json::from_slice(&data).map_err(|_| "本地文件夹关联记录损坏".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err("无法读取本地文件夹关联记录".into()),
+    }
+}
+
+fn update_registry(registry: &Path, dir: &Path, linked: bool) -> Result<(), String> {
+    let mut dirs = read_registry(registry)?;
+    if dirs.iter().any(|entry| entry == dir) == linked { return Ok(()); }
+    if linked { dirs.push(dir.to_owned()); } else { dirs.retain(|entry| entry != dir); }
+    fs::create_dir_all(registry.parent().ok_or("本地关联目录不可用")?).map_err(|_| "无法创建本地关联目录")?;
+    let data = serde_json::to_vec(&dirs).map_err(|_| "无法记录关联")?;
+    replace_file(registry, &data, || Ok(()))
+}
+
+fn folder_info(window: &tauri::Window, dir: &Path, scope: &Scope) -> Result<Folder, String> {
+    let mut folder = list(dir, scope)?;
+    folder.linked = read_registry(&registry_path(window)?)?.iter().any(|p| p == dir);
+    Ok(folder)
+}
+
+#[tauri::command]
+pub async fn local_markdown_navigate(window: tauri::Window, directory: String, target: String) -> Result<Option<Folder>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<LocalMarkdownState>();
+        let scope = roots(&state, window.label())?;
+        let from = scoped(&scope, Path::new(&directory))?;
+        let target = PathBuf::from(target);
+        if scope.directory(&target) { return folder_info(&window, &target, &scope).map(Some); }
+        if !from.is_dir() || (from.parent() != Some(&target) && target.parent() != Some(&from)) {
+            return Err("只能切换到相邻文件夹".into());
+        }
+        if !target.is_dir() || fs::canonicalize(&target).ok().as_ref() != Some(&target) { return Err("文件夹已移动或不可访问".into()); }
+        let approved = window.dialog().message(format!("允许此窗口浏览此目录并读写其中支持的文件？\n{}", target.display()))
+            .title("打开文件夹").parent(&window).buttons(MessageDialogButtons::OkCancel).blocking_show();
+        if !approved { return Ok(None); }
+        let scope = grant_adjacent(&state, window.label(), &from, &target)?;
+        folder_info(&window, &target, &scope).map(Some)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn local_markdown_linked_folders(window: tauri::Window) -> Result<Vec<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_registry(&registry_path(&window)?)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn local_markdown_set_linked(window: tauri::Window, directory: String, linked: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<LocalMarkdownState>();
+        let dir = PathBuf::from(directory);
+        let registry = registry_path(&window)?;
+        if linked {
+            let scope = roots(&state, window.label())?;
+            if scoped(&scope, &dir)? != dir || !list(&dir, &scope)?.can_link { return Err("请选择只含可阅读文本的文件夹".into()); }
+            if read_registry(&registry)?.contains(&dir) { return Ok(true); }
+            if !window.dialog().message(format!("允许文档工作站以后直接打开和编辑此目录中的原文件？\n{}", dir.display()))
+                .title("关联本地文件夹").parent(&window).buttons(MessageDialogButtons::OkCancel).blocking_show() { return Ok(false); }
+            if scoped(&scope, &dir)? != dir || !list(&dir, &scope)?.can_link { return Err("目录内容已变化，请刷新后重试".into()); }
+        }
+        let _lock = state.registry_lock.lock().map_err(|_| "文件夹状态不可用")?;
+        update_registry(&registry, &dir, linked)?;
+        if !linked {
+            for scope in state.roots.lock().map_err(|_| "文件夹状态不可用")?.values_mut() {
+                scope.linked.retain(|path| path != &dir);
+            }
+        }
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn local_markdown_open_linked(window: tauri::Window, directory: String) -> Result<Folder, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<LocalMarkdownState>();
+        let dir = PathBuf::from(directory);
+        let _lock = state.registry_lock.lock().map_err(|_| "文件夹状态不可用")?;
+        if !read_registry(&registry_path(&window)?)?.contains(&dir) { return Err("本地关联已解除，请重新选择文件夹".into()); }
+        if !dir.is_dir() || fs::canonicalize(&dir).ok().as_ref() != Some(&dir) { return Err("关联目录已移动或不可访问，请重新选择文件夹".into()); }
+        let scope = {
+            let mut map = state.roots.lock().map_err(|_| "文件夹状态不可用")?;
+            let scope = map.entry(window.label().to_owned()).or_default();
+            if !scope.linked.contains(&dir) { scope.linked.push(dir.clone()); }
+            scope.clone()
+        };
+        let mut folder = list(&dir, &scope)?;
+        folder.entries.retain(|entry| {
+            let path = Path::new(&entry.path);
+            !entry.directory && path.parent() == Some(&dir) && path.file_name() == Some(std::ffi::OsStr::new(&entry.name))
+                && has_extension(path, TEXT_EXTENSIONS)
+        });
+        folder.linked = true;
+        Ok(folder)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// 读文件只使用当前窗口已有的授权；正文链接和普通 list 均不能扩大范围。
 #[tauri::command]
 pub async fn local_markdown_read(app: tauri::AppHandle, window: tauri::Window, path: String, known_version: Option<String>) -> Result<Option<Document>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -243,9 +378,13 @@ fn read_document(path: &Path, known_version: Option<&str>) -> Result<Option<Docu
 fn write_document(path: &Path, markdown: &str, expected_version: Option<&str>) -> Result<Document, String> {
     if !has_extension(path, TEXT_EXTENSIONS) { return Err("此格式需要用其他应用编辑".into()); }
     if markdown.len() > TEXT_LIMIT * 2 { return Err("内容超过 8 MB，无法保存".into()); }
-    if let Some(expected) = expected_version {
-        if version_of(path)? != expected { return Err("文件已被外部修改，请刷新后重试".into()); }
-    }
+    let check_version = || {
+        if let Some(expected) = expected_version {
+            if version_of(path)? != expected { return Err("文件已被外部修改，请刷新后重试".into()); }
+        }
+        Ok(())
+    };
+    check_version()?;
     let original = read_bytes(path, TEXT_LIMIT)?;
     let old_text = decode_text(&original)?;
     let text = if old_text.contains("\r\n") && !old_text.replace("\r\n", "").contains('\n') {
@@ -263,10 +402,13 @@ fn write_document(path: &Path, markdown: &str, expected_version: Option<&str>) -
         data.extend_from_slice(text.as_bytes());
     }
     if data.len() > TEXT_LIMIT { return Err("内容超过 8 MB，无法保存".into()); }
-    if let Some(expected) = expected_version {
-        if version_of(path)? != expected { return Err("文件已被外部修改，请刷新后重试".into()); }
-    }
-    // 原子写入：先写同目录临时文件再替换原文件，避免中途崩溃或杀毒软件占用截断原文档
+    replace_file(path, &data, check_version)?;
+    let version = version_of(path)?;
+    Ok(Document { path: path.to_string_lossy().into_owned(), markdown: markdown.to_owned(), version, base64: None })
+}
+
+// Only replace after the temporary file is complete and the caller's version check still passes.
+fn replace_file(path: &Path, data: &[u8], check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let tmp = {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -275,22 +417,22 @@ fn write_document(path: &Path, markdown: &str, expected_version: Option<&str>) -
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("doc");
         path.with_file_name(format!(".{name}.kairos-tmp-{}-{stamp}", std::process::id()))
     };
-    if fs::write(&tmp, &data).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return Err("无法写入文件，可能被其他程序占用或设为只读".into());
-    }
-    if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return Err("无法写入文件，可能被其他程序占用或设为只读".into());
-    }
-    let version = version_of(path)?;
-    Ok(Document { path: path.to_string_lossy().into_owned(), markdown: markdown.to_owned(), version, base64: None })
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|_| "无法创建保存用的临时文件")?;
+    let written = file.write_all(data).and_then(|_| file.flush());
+    drop(file);
+    let result = written.map_err(|_| "写入临时文件失败".to_string())
+        .and_then(|_| check())
+        .and_then(|_| fs::rename(&tmp, path).map_err(|_| "无法替换文件，可能被其他程序占用或设为只读".to_string()));
+    if result.is_err() { let _ = fs::remove_file(&tmp); }
+    result
 }
 
 #[tauri::command]
 pub async fn local_markdown_write(app: tauri::AppHandle, window: tauri::Window, path: String, markdown: String, expected_version: Option<String>) -> Result<Document, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let roots = roots(&app.state::<LocalMarkdownState>(), window.label())?;
+        let state = app.state::<LocalMarkdownState>();
+        let _write = state.write_lock.lock().map_err(|_| "文件写入状态不可用")?;
+        let roots = roots(&state, window.label())?;
         let path = scoped(&roots, Path::new(&path))?;
         write_document(&path, &markdown, expected_version.as_deref())
     }).await.map_err(|e| e.to_string())?
@@ -374,7 +516,7 @@ mod tests {
     #[test]
     fn cannot_escape_granted_folder() {
         let root = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
-        let roots = [root.clone()];
+        let roots = Scope { roots: vec![root.clone()], ..Scope::default() };
         assert!(scoped(&roots, &root.join("src")).is_ok());
         assert!(scoped(&roots, &root.join("..")).is_err());
     }
@@ -386,14 +528,21 @@ mod tests {
         fs::write(child.join("a.md"), "# a").unwrap();
         fs::write(child.join("b.exe"), "ignored").unwrap();
         let canonical_base = fs::canonicalize(&base).unwrap();
-        let allowed = [canonical_base.clone()];
+        let allowed = Scope { roots: vec![canonical_base.clone()], ..Scope::default() };
         let folder = list(&child, &allowed).unwrap();
         // 授权根目录之内的子目录允许返回上一级
         assert_eq!(folder.parent.as_deref(), Some(canonical_base.to_string_lossy().as_ref()));
         assert_eq!(folder.entries.len(), 1);
         assert_eq!(folder.entries[0].name, "a.md");
-        // 到达授权根目录边界时不再暴露上一级目录
-        assert!(list(&base, &allowed).unwrap().parent.is_none());
+        assert!(!folder.can_link); // 列表过滤掉的 b.exe 仍会阻止整夹关联
+        fs::remove_file(child.join("b.exe")).unwrap();
+        assert!(list(&child, &allowed).unwrap().can_link);
+        let parent = list(&base, &allowed).unwrap().parent.unwrap();
+        assert!(list(Path::new(&parent), &allowed).is_err());
+        let shallow = Scope { direct: vec![canonical_base.clone()], ..Scope::default() };
+        assert!(list(&base, &shallow).is_ok());
+        assert!(list(&child, &shallow).is_err());
+        assert!(scoped(&shallow, &child.join("a.md")).is_err());
         fs::remove_dir_all(&base).ok();
     }
     #[test]
@@ -409,13 +558,43 @@ mod tests {
         grant(&state, "md-b", b.clone()).unwrap();
         grant(&state, "md-a", a.join("sub")).unwrap();
         let map = state.roots.lock().unwrap();
-        assert_eq!(map.get("md-a").unwrap(), &[a.clone()]);
-        assert_eq!(map.get("md-b").unwrap(), &[b.clone()]);
-        assert!(covered(map.get("md-a").unwrap(), &a.join("sub").join("x.md")));
-        assert!(!covered(map.get("md-a").unwrap(), &b.join("x.md")));
+        assert_eq!(map["md-a"].roots, [a.clone()]);
+        assert_eq!(map["md-b"].roots, [b.clone()]);
+        assert!(map["md-a"].file(&a.join("sub").join("x.md")));
+        assert!(!map["md-a"].file(&b.join("x.md")));
         drop(map);
         grant(&state, "md-a", wide.clone()).unwrap();
-        assert_eq!(state.roots.lock().unwrap().get("md-a").unwrap(), &[wide]);
+        assert_eq!(state.roots.lock().unwrap()["md-a"].roots, [wide]);
+    }
+    #[test]
+    fn navigating_up_only_adds_direct_access_for_the_requesting_window() {
+        let state = LocalMarkdownState::default();
+        let parent = std::env::temp_dir();
+        let opened = parent.join("chapters");
+        let sibling = parent.join("papers");
+        grant(&state, "a", opened.clone()).unwrap();
+        assert!(grant_adjacent(&state, "b", &opened, &parent).is_err());
+        assert!(grant_adjacent(&state, "a", &opened, &sibling).is_err());
+        let scope = grant_adjacent(&state, "a", &opened, &parent).unwrap();
+        assert!(scope.file(&parent.join("index.md")));
+        assert!(!scope.file(&sibling.join("article.txt")));
+        revoke_window(&state, "a");
+        assert!(grant_adjacent(&state, "a", &parent, &sibling).is_err());
+    }
+    #[test]
+    fn folder_registry_is_idempotent_and_unlink_preserves_the_original() {
+        let base = std::env::temp_dir().join(format!("kairos-links-{}-{}", std::process::id(), line!()));
+        let books = base.join("书");
+        fs::create_dir_all(&books).unwrap();
+        let original = books.join("一.txt");
+        fs::write(&original, "本地正文").unwrap();
+        let registry = base.join("private").join("folders.registry");
+        for _ in 0..2 { update_registry(&registry, &books, true).unwrap(); }
+        assert_eq!(read_registry(&registry).unwrap(), [books.clone()]);
+        update_registry(&registry, &books, false).unwrap();
+        assert!(read_registry(&registry).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&original).unwrap(), "本地正文");
+        fs::remove_dir_all(base).unwrap();
     }
     #[test]
     fn file_urls_encode_reserved_bytes() {

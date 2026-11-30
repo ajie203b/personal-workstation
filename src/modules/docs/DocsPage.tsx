@@ -29,6 +29,7 @@ import { DocsTable } from './DocsTable'
 import { DocsDialogs, type FolderDialogState } from './DocsDialogs'
 import { AnnotationReviewDialog } from './AnnotationReviewDialog'
 import { CitationDialog } from './CitationDialog'
+import { LinkedLocalFolders } from './LinkedLocalFolders'
 import { formatCitation } from './citation'
 import { Dialog, Sheet } from '@/shared/ui/Sheet'
 import { SelectMenu } from '@/shared/ui/SelectMenu'
@@ -60,6 +61,7 @@ export function DocsPage() {
   const [citationDoc, setCitationDoc] = useState<Doc | null>(null)
   const desktop = useSyncExternalStore(subscribeToWidth, isDesktopWidth)
   const activeFolder = params.get('folder')
+  const [linkedCount, setLinkedCount] = useState(0)
   const inTrash = activeFolder === TRASH_FOLDER
   const trashCount = useLiveQuery(() => db.docs.filter(d => !!d.deletedAt).count(), [], 0)
   const folders = useLiveQuery(() => db.folders.toArray(), [], [] as Folder[])
@@ -332,6 +334,7 @@ export function DocsPage() {
   function setFolderParam(id: string | null) {
     setParams((prev) => {
       const next = new URLSearchParams(prev)
+      next.delete('local')
       if (id) next.set('folder', id)
       else next.delete('folder')
       return next
@@ -634,7 +637,8 @@ export function DocsPage() {
             onPick={setFolderParam}
           />
 
-          {inTrash ? <><Button size="sm" className="self-start" onClick={() => setFolderParam(null)}>返回全部</Button><DocTrash /></> : <>
+          {isTauri() && !activeFolder && <LinkedLocalFolders query={query} onCount={setLinkedCount} />}
+          {isTauri() && params.has('local') && !activeFolder ? null : inTrash ? <><Button size="sm" className="self-start" onClick={() => setFolderParam(null)}>返回全部</Button><DocTrash /></> : <>
           {desktop && docs.length > 0 && filters(false)}
 
           {selectMode && (
@@ -708,7 +712,7 @@ export function DocsPage() {
             <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
               {Array.from({ length: 6 }).map((_, i) => <DocCardSkeleton key={i} />)}
             </div>
-          ) : docs.length === 0 && pending.length === 0 && !isUserFolder ? (
+          ) : docs.length === 0 && !activeFolder && linkedCount > 0 ? null : docs.length === 0 && pending.length === 0 && !isUserFolder ? (
             <EmptyState
               icon={IconDocs}
               title="文档库还是空的"
