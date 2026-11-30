@@ -17,7 +17,6 @@
     "allow-local-markdown-write",
     "allow-local-markdown-image",
     "allow-local-document-open-with",
-    "allow-local-markdown-defaults",
     "core:default",
     "core:window:allow-set-title",
     "core:window:allow-destroy",

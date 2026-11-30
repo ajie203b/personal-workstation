@@ -6,17 +6,17 @@ import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LocalFolder } from '@/lib/localMarkdown'
 
-const { read, list, pick, write, adjacent, linkedFolders, setLinked, openLinked, win, closeHandler } = vi.hoisted(() => ({
+const { read, list, pick, write, adjacent, setLinked, openLinked, win, closeHandler } = vi.hoisted(() => ({
   read: vi.fn(), list: vi.fn(), pick: vi.fn(), write: vi.fn(), adjacent: vi.fn(),
-  linkedFolders: vi.fn(async (): Promise<string[]> => []), setLinked: vi.fn(), openLinked: vi.fn(),
+  setLinked: vi.fn(), openLinked: vi.fn(),
   win: { setTitle: vi.fn(async () => {}), destroy: vi.fn(async () => {}), onCloseRequested: vi.fn() },
   closeHandler: { current: null as null | ((event: { preventDefault: () => void }) => void) },
 }))
 vi.mock('@/lib/native', () => ({ isTauri: () => true }))
 vi.mock('@/shared/theme', () => ({ useThemeEffect: () => {} }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }))
-vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, navigate: adjacent, linkedFolders, setLinked, openLinked, defaults: vi.fn() } }))
-import { LinkedLocalFolders } from './LinkedLocalFolders'
+vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, navigate: adjacent, linkedFolders: async () => [], setLinked, openLinked } }))
+import { LinkedLocalFolder } from './LinkedLocalFolder'
 import { LocalMarkdownPage } from './LocalMarkdownPage'
 
 win.onCloseRequested.mockImplementation(async (handler: NonNullable<typeof closeHandler.current>) => { closeHandler.current = handler; return () => { closeHandler.current = null } })
@@ -74,15 +74,20 @@ function LocalReaderRoute() {
   return params.has('linked') ? <p>{params.get('file')}</p> : <LocalMarkdownPage />
 }
 
+function LinkedFolderRoute() {
+  const [params, setParams] = useSearchParams()
+  const directory = params.get('local')
+  return directory ? <LinkedLocalFolder directory={directory} query="" onSelect={path => setParams(path ? { local: path } : {})} /> : null
+}
+
 async function renderPage() {
   HTMLElement.prototype.scrollTo = () => {}
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   cleanup = () => { act(() => root.unmount()); host.remove() }
-  const onCount = vi.fn()
   await act(async () => root.render(<MemoryRouter initialEntries={['/local-markdown?file=D%3A%2Fnotes%2Fa.md']}><Routes>
     <Route path="/local-markdown" element={<LocalReaderRoute />} />
-    <Route path="/docs" element={<LinkedLocalFolders query="" onCount={onCount} />} />
+    <Route path="/docs" element={<LinkedFolderRoute />} />
   </Routes></MemoryRouter>))
   return host
 }
@@ -126,6 +131,11 @@ it('点击上一级直接进入父目录，保留正在编辑的草稿和切换�
   await enterSource(host)
   await act(async () => typeDraft(host, '编辑中的章节'))
   const up = [...host.querySelectorAll('button')].find(button => button.textContent === '上一级')!
+  const switchFolder = host.querySelector('[aria-label="切换文件夹"]')!
+  const folderTitle = host.querySelector('[title="D:/notes"]')!
+  for (const control of [up, switchFolder]) {
+    expect(control.compareDocumentPosition(folderTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
   await act(async () => up.click())
   expect(adjacent).toHaveBeenCalledWith('D:/notes', 'D:/')
   expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('此目录没有支持的文档')
@@ -144,16 +154,20 @@ it('一键转入侧栏当前文件夹，在文档工作站按自然顺序列出�
   list.mockResolvedValue({ ...notesFolder, entries: [...notesFolder.entries, { name: '论文 #1', path: directory, directory: true }] })
   read.mockResolvedValue({ path: 'D:/notes/a.md', version: '1', markdown: '正文' })
   adjacent.mockResolvedValueOnce(target)
-  setLinked.mockImplementationOnce(async () => { linkedFolders.mockResolvedValueOnce([directory]) })
+  setLinked.mockResolvedValueOnce(undefined)
   openLinked.mockResolvedValueOnce({ ...target, linked: true })
   const host = await renderPage()
   const findButton = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent === label)!
   await act(async () => findButton('论文 #1').click())
   const transfer = findButton('转入文档工作站')
-  expect(transfer.compareDocumentPosition(findButton('第10章.md')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(transfer.compareDocumentPosition(findButton('第10章.md')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  expect(findButton('默认应用设置')).toBeUndefined()
   await act(async () => transfer.click())
   expect(setLinked).toHaveBeenCalledWith(directory, true)
   expect([...host.querySelectorAll('li button')].map(button => button.textContent)).toEqual(['第2章.txt', '第10章.md', '论文.pdf'])
+  const icons = ['第2章.txt', '第10章.md', '论文.pdf'].map(name => findButton(name).querySelector('img')?.getAttribute('src'))
+  expect(icons.every(Boolean)).toBe(true)
+  expect(new Set(icons).size).toBe(3)
   await act(async () => findButton('论文.pdf').click())
   expect(host.textContent).toBe(`${directory}/论文.pdf`)
 })

@@ -28,7 +28,6 @@ export const localMarkdown = {
   write: (path: string, markdown: string, expectedVersion?: string) => invoke<LocalDocument>('local_markdown_write', { path, markdown, expectedVersion }),
   image: (path: string) => invoke<string>('local_markdown_image', { path }),
   openWith: (path: string) => invoke<void>('local_document_open_with', { path }),
-  defaults: () => invoke<void>('local_markdown_defaults'),
 }
 
 export function fileName(path: string): string { return path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path }

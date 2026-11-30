@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, BookDown, BookmarkPlus, Crop, FileDown, GraduationCap, List, MessageSquareText,
+  ArrowLeft, BookDown, BookmarkPlus, Crop, FileDown, List, MessageSquareText,
   MoreHorizontal, PanelLeft, PanelRight, PenLine, Quote, Search, Settings2, Share2, Wrench,
 } from 'lucide-react'
 import type { Doc, DocSettings } from '@/db/db'
@@ -39,9 +39,7 @@ export function ReaderToolbar({
   onExportMdFile,
   onExportAnnotatedPdf,
   onOpenCitation,
-  onOpenReview,
   onOpenInTool,
-  reviewDueCount = 0,
 }: {
   doc: Doc
   numPages: number
@@ -72,9 +70,7 @@ export function ReaderToolbar({
   onExportMdFile?: () => void
   onExportAnnotatedPdf?: () => void
   onOpenCitation?: () => void
-  onOpenReview?: () => void
   onOpenInTool?: { label: string; run: () => void }
-  reviewDueCount?: number
 }) {
   return (
     <header
@@ -155,11 +151,6 @@ export function ReaderToolbar({
                   <FileDown size={15} /> 导出带批注 PDF
                 </MenuItem>
               )}
-              {onOpenReview && (
-                <MenuItem onSelect={onOpenReview}>
-                  <GraduationCap size={15} /> 复习批注{reviewDueCount > 0 ? ` (${reviewDueCount})` : ''}
-                </MenuItem>
-              )}
             </>
           )}
           {(onOpenCitation || onOpenInTool) && (
@@ -188,22 +179,6 @@ export function ReaderToolbar({
         <IconBtn label={shotMode ? '退出截图模式' : '区域截图批注（拖拽框选）'} className="hidden sm:grid" active={shotMode} onClick={onToggleShot}>
           <Crop size={18} />
         </IconBtn>
-      )}
-      {hasAnnotations && onOpenReview && (
-        <button
-          type="button"
-          aria-label={reviewDueCount > 0 ? `复习待回顾批注 (${reviewDueCount})` : '间隔复习本文档批注'}
-          title={reviewDueCount > 0 ? `复习待回顾批注 (${reviewDueCount})` : '间隔复习本文档批注'}
-          onClick={onOpenReview}
-          className="hidden md:grid relative place-items-center shrink-0 size-11 rounded-[10px] md:rounded-[12px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
-        >
-          <GraduationCap size={18} />
-          {reviewDueCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 min-w-[14px] h-3.5 px-1 rounded-full bg-primary text-on-primary text-[9px] font-semibold leading-none grid place-items-center tabular-nums">
-              {reviewDueCount > 99 ? '99+' : reviewDueCount}
-            </span>
-          )}
-        </button>
       )}
       {(hasAnnotations || onOpenCitation || onOpenInTool) && (
         <DropdownMenu>

@@ -491,14 +491,6 @@ pub async fn local_markdown_image(app: tauri::AppHandle, window: tauri::Window, 
     }).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn local_markdown_defaults() -> Result<(), String> {
-    #[cfg(windows)]
-    { std::process::Command::new("explorer.exe").arg("ms-settings:defaultapps").spawn().map_err(|_| "无法打开系统默认应用设置")?; Ok(()) }
-    #[cfg(not(windows))]
-    { Err("请在系统的打开方式中选择 Kairos".into()) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

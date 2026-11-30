@@ -16,11 +16,9 @@ import { useDocumentPrintTitle } from '@/lib/printDocument'
 import { Skeleton } from '@/shared/ui/Skeleton'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { recognizeImageDataUrl } from '@/modules/tools/ocr/ocrClient'
-import { AnnotationReviewDialog } from './AnnotationReviewDialog'
 import { CitationDialog } from './CitationDialog'
 import { exportAnnotatedPdf, exportAnnotationsToMarkdownFile } from './exportAnnotations'
 import { docMentionsTitle, findDocByWikiTarget } from './wikiLinks'
-import { isAnnotationDue } from './reviewSm2'
 import { MdReader, parseMdBlocks } from './MdReader'
 import type { TocItem } from './PdfReader'
 import { parseFlowDoc, type FlowDoc } from './flowDoc'
@@ -138,7 +136,6 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
   const [selectedPdfAnn, setSelectedPdfAnn] = useState<{ ann: Annotation; popover: { left: number; y: number; below: boolean } } | null>(null)
   const [ocrBusyId, setOcrBusyId] = useState<string | null>(null)
   const [focusAnnId, setFocusAnnId] = useState<{ id: string; ts: number } | null>(null)
-  const [reviewOpen, setReviewOpen] = useState(false)
   const [shotMode, setShotMode] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const paramQ = params.get('q')?.trim() ?? ''
@@ -337,11 +334,6 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
     return cur ? { ...selectedPdfAnn, ann: cur } : null
   }, [selectedPdfAnn, annotations])
 
-  const reviewDueCount = useMemo(
-    () => annotations.filter((a) => isAnnotationDue(a)).length,
-    [annotations],
-  )
-
   const onProgress = useCallback((index: number, pct: number) => {
     setProgressPct(pct)
     setCurrentLocator(locatorFor(doc?.kind, index))
@@ -500,7 +492,6 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
             .catch((e) => { if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : '导出带批注 PDF 失败') })
         } : undefined}
         onOpenCitation={() => setCitationOpen(true)}
-        onOpenReview={() => setReviewOpen(true)}
         onOpenInTool={
           doc.kind === 'pdf'
             ? { label: '用 PDF 工具箱处理', run: () => navigate(`/tools/pdf?docId=${doc.id}&tool=compress`) }
@@ -508,7 +499,6 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
               ? { label: '用 NJUST 报告排版', run: () => navigate(`/tools/njust-report?docId=${doc.id}`) }
               : undefined
         }
-        reviewDueCount={reviewDueCount}
       />
 
       {citationOpen && <CitationDialog doc={doc} onClose={() => setCitationOpen(false)} />}
@@ -861,17 +851,6 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
         ocrBusyId={ocrBusyId}
         focusAnnId={focusAnnId}
         anchorFor={anchorFor}
-      />
-
-      <AnnotationReviewDialog
-        open={reviewOpen}
-        onOpenChange={setReviewOpen}
-        docs={doc ? [doc] : []}
-        annotations={annotations}
-        onJump={(_docId, anchor, hlId) => {
-          setReviewOpen(false)
-          doJump(anchor, hlId)
-        }}
       />
     </div>
   )

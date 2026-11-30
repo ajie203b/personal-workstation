@@ -453,7 +453,7 @@ export function FlowReader({ hash, flow, settings, annotations, jump, onSelectio
     const container = scrollRef.current
     if (!container) return
 
-    // 若携带具体批注 ID（如从侧栏点批注卡片或复习卡跳转），直接滚到对应的 <mark> 节点，
+    // 若携带具体批注 ID（如从侧栏点批注卡片跳转），直接滚到对应的 <mark> 节点，
     // 解决单段长文档（Word / TXT）原先只滚到 f0 顶部导致完全偏离批注位置的问题。
     if (jump.hl) {
       const safeHl = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(jump.hl) : jump.hl.replace(/"/g, '\\"')

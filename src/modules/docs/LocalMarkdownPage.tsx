@@ -10,6 +10,7 @@ import { useThemeEffect } from '@/shared/theme'
 import { useDocumentPrintTitle } from '@/lib/printDocument'
 import { registerUnsavedGuard } from '@/lib/unsavedGuard'
 import { LocalReadingPane } from './LocalReadingPane'
+import { LocalFileIcon } from './LocalFileIcon'
 import { LocalRichEditor } from './LocalRichEditor'
 import { LocalFilePreview, LocalTextEditor } from './LocalFilePreview'
 import { parseMdBlocks } from './MdReader'
@@ -447,16 +448,15 @@ export function LocalMarkdownPage() {
         <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
           {tab === 'files' ? <>
             <div className="shrink-0 px-2 pt-2">
-              <p className="truncate px-2 py-2 text-xs text-on-surface-2" title={folder?.directory}>{folder ? fileName(folder.directory) : '尚未打开文件夹'}</p>
               {folder && <div className="flex gap-1">
                 {folder.parent && <button className={cn(iconButton, 'w-auto px-2 gap-1 flex text-[13px]')} disabled={picking} onClick={() => void browseAdjacent(folder.parent!)}><ArrowUp size={14} />上一级</button>}
                 <button className={iconButton} title="切换文件夹" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={15} /></button>
               </div>}
-              {(folder?.canLink || folder?.linked) && <Button size="sm" variant="outline" className="my-1 w-full text-primary" disabled={picking} title="在工作站关联并打开当前文件夹的原文档" onClick={() => void linkFolder()}><FolderInput size={15} />{folder.linked ? '在文档工作站查看' : '转入文档工作站'}</Button>}
+              <p className="truncate px-2 py-2 text-xs text-on-surface-2" title={folder?.directory}>{folder ? fileName(folder.directory) : '尚未打开文件夹'}</p>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto py-2">
               {folder?.entries.map(entry => <button key={entry.path} disabled={picking} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-[13px] hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browseAdjacent(entry.path) : void goFile(entry.path)}>
-                {entry.directory ? <Folder size={14} className="shrink-0 text-on-surface-2" /> : <FileText size={14} className="shrink-0 text-on-surface-2" />}<span className="truncate">{entry.name}</span>
+                {entry.directory ? <Folder size={16} className="shrink-0 text-on-surface-2" /> : <LocalFileIcon path={entry.path} />}<span className="truncate">{entry.name}</span>
               </button>)}
               {folder && !folder.entries.length && <p className="px-4 py-3 text-xs text-on-surface-2">此目录没有支持的文档</p>}
             </div>
@@ -464,7 +464,9 @@ export function LocalMarkdownPage() {
             {headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
           </div>}
         </div>
-        <button className="shrink-0 border-t border-outline px-4 py-3 text-left text-xs text-on-surface-2 hover:text-primary" onClick={() => void localMarkdown.defaults().catch(e => toast(String(e)))}>默认应用设置</button>
+        {tab === 'files' && (folder?.canLink || folder?.linked) && <button type="button" disabled={picking} className="flex shrink-0 items-center gap-2 border-t border-outline px-4 py-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-primary disabled:opacity-50" onClick={() => void linkFolder()}>
+          <FolderInput size={15} className="shrink-0" />{folder.linked ? '在文档工作站查看' : '转入文档工作站'}
+        </button>}
       </aside>}
       <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
         {error && !conflict && <div role="alert" className="mx-6 mt-4 rounded-lg bg-danger/10 px-4 py-3 text-sm text-danger">{error}</div>}

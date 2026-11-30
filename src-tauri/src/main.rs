@@ -171,7 +171,6 @@ fn main() {
             local_markdown::local_markdown_write,
             local_markdown::local_markdown_image,
             local_markdown::local_document_open_with,
-            local_markdown::local_markdown_defaults,
             archive::archive_browser,
             archive::archive_downloads,
             archive::archive_download_read,

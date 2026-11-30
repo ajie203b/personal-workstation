@@ -204,7 +204,7 @@ export interface ReadingPosition {
   updatedAt: number
 }
 
-/** 间隔重复状态（v2.0 高亮复习卡）：due 为 YYYY-MM-DD，interval 单位天 */
+/** 旧版间隔重复记录，保留用于旧备份和同步数据。 */
 export interface ReviewState {
   due: string
   interval: number
@@ -239,9 +239,9 @@ export interface Annotation {
   color: 'yellow' | 'green' | 'blue' | 'red'
   comment?: string
   createdAt: number
-  /** 最后修改时间（评论/改色/复习），同步按它取新 */
+  /** 最后修改时间，同步按它取新 */
   updatedAt?: number
-  /** 间隔重复状态；没有该字段的旧高亮按「创建次日到期」处理 */
+  /** 旧版批注附带的间隔重复记录 */
   review?: ReviewState
 }
 

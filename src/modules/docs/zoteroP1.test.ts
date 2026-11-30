@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, Doc, Folder } from '@/db/db'
-import { UNFILED_FOLDER } from './DocDrag'
 import { formatCitation } from './citation'
 import {
   ALL_DOCS_VIEW,
-  ANNOTATED_VIEW,
-  RECENT_VIEW,
   STARRED_VIEW,
   buildFolderTree,
   collectSubtreeIds,
@@ -14,7 +11,6 @@ import {
   folderPathName,
 } from './libraryModel'
 import { filterAndSortReaderAnnotations } from './reader/ReaderPanels'
-import { isAnnotationDue, scheduleReview } from './reviewSm2'
 
 const mkFolder = (id: string, name: string, parentId?: string, createdAt = 1): Folder => ({
   id,
@@ -78,9 +74,6 @@ describe('libraryModel (multi-level folders & smart views)', () => {
 
     expect(filterAndSortDocs({ docs, view: ALL_DOCS_VIEW, folders, kindFilter: 'all', statusFilter: 'all', tagFilter: '', annCountByHash, progressMap, sortBy: 'recent', query: '', textHits: {} }).map((d) => d.id)).toEqual(['1', '3', '2'])
     expect(filterAndSortDocs({ docs, view: STARRED_VIEW, folders, kindFilter: 'all', statusFilter: 'all', tagFilter: '', annCountByHash, progressMap, sortBy: 'recent', query: '', textHits: {} }).map((d) => d.id)).toEqual(['1'])
-    expect(filterAndSortDocs({ docs, view: RECENT_VIEW, folders, kindFilter: 'all', statusFilter: 'all', tagFilter: '', annCountByHash, progressMap, sortBy: 'recent', query: '', textHits: {} }).map((d) => d.id)).toEqual(['1'])
-    expect(filterAndSortDocs({ docs, view: ANNOTATED_VIEW, folders, kindFilter: 'all', statusFilter: 'all', tagFilter: '', annCountByHash, progressMap, sortBy: 'recent', query: '', textHits: {} }).map((d) => d.id)).toEqual(['1'])
-    expect(filterAndSortDocs({ docs, view: UNFILED_FOLDER, folders, kindFilter: 'all', statusFilter: 'all', tagFilter: '', annCountByHash, progressMap, sortBy: 'recent', query: '', textHits: {} }).map((d) => d.id)).toEqual(['2'])
     expect(filterAndSortDocs({ docs, view: 'f1', folders, kindFilter: 'all', statusFilter: 'all', tagFilter: '', annCountByHash, progressMap, sortBy: 'title', query: '', textHits: {} }).map((d) => d.id)).toEqual(['1', '3'])
     expect(filterAndSortDocs({ docs, view: ALL_DOCS_VIEW, folders, kindFilter: 'all', statusFilter: 'all', tagFilter: 'transformer', annCountByHash, progressMap, sortBy: 'recent', query: 'Vaswani', textHits: {} }).map((d) => d.id)).toEqual(['1'])
     expect(effectiveReadStatus(docs[0], 0.4)).toBe('reading')
@@ -89,7 +82,7 @@ describe('libraryModel (multi-level folders & smart views)', () => {
   })
 })
 
-describe('citation & reviewSm2 & reader annotation filters', () => {
+describe('citation & reader annotation filters', () => {
   it('formats bibtex, ris, and markdown citations', () => {
     const doc = mkDoc('doc123456', {
       title: 'Deep Residual Learning',
@@ -138,22 +131,6 @@ describe('citation & reviewSm2 & reader annotation filters', () => {
     expect(bib).toContain('url = {https://example.com/A%20B#part}')
     expect(bib).not.toContain('year =')
     expect(formatCitation(doc, 'ris')).not.toContain('PY  -')
-  })
-
-  it('schedules SM-2 intervals and due checks', () => {
-    const r1 = scheduleReview(undefined, 2, '2026-11-01', 100)
-    expect(r1).toMatchObject({ reps: 1, interval: 1, due: '2026-11-02', lastAt: 100 })
-    const r2 = scheduleReview(r1, 2, '2026-11-02', 200)
-    expect(r2).toMatchObject({ reps: 2, interval: 3, due: '2026-11-05' })
-    const r3 = scheduleReview(r2, 3, '2026-11-05', 300)
-    expect(r3.interval).toBeGreaterThan(r2.interval)
-    const reset = scheduleReview(r3, 0, '2026-11-15', 400)
-    expect(reset).toMatchObject({ reps: 0, interval: 1, due: '2026-11-16' })
-    expect(reset.ease).toBeGreaterThanOrEqual(1.3)
-
-    const aDue: Annotation = { id: 'a1', docHash: 'h', text: 't', color: 'yellow', createdAt: 1, review: r1 }
-    expect(isAnnotationDue(aDue, '2026-11-02')).toBe(true)
-    expect(isAnnotationDue(aDue, '2026-11-01')).toBe(false)
   })
 
   it('filters and sorts reader panel annotations', () => {

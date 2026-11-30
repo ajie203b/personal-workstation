@@ -5,7 +5,6 @@ import { FileText } from 'lucide-react'
 import type { Doc } from '@/db/db'
 
 export const TRASH_FOLDER = '__trash__'
-export const UNFILED_FOLDER = '__unfiled__'
 
 export function DocDragWorkspace({ docs, onDrop, children }: { docs: Doc[]; onDrop: (doc: Doc, target: string) => Promise<void>; children: ReactNode }) {
   const [active, setActive] = useState<Doc | null>(null)

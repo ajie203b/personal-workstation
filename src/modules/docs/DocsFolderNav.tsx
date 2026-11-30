@@ -1,17 +1,23 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Clock, FileText, FolderInput, FolderPlus, Highlighter, Layers, Plus, Star, Trash2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderPlus, HardDrive, Layers, Plus, Star, Trash2, type LucideIcon } from 'lucide-react'
 import type { Folder } from '@/db/db'
 import { cn } from '@/lib/cn'
-import { TRASH_FOLDER, UNFILED_FOLDER, useDocDropTarget } from './DocDrag'
+import { fileName } from '@/lib/localMarkdown'
+import { DropdownMenu, DropdownMenuTrigger, MenuContent, MenuItem } from '@/shared/ui/Menu'
+import { TRASH_FOLDER, useDocDropTarget } from './DocDrag'
 import {
   ALL_DOCS_VIEW,
-  ANNOTATED_VIEW,
-  RECENT_VIEW,
   STARRED_VIEW,
   buildFolderTree,
   collectSubtreeIds,
   type FolderTreeNode,
 } from './libraryModel'
+
+interface LinkedFolderNavigation {
+  paths: string[]
+  active: string | null
+  onPick: (path: string) => void
+}
 
 export function FolderChip({
   active,
@@ -57,20 +63,16 @@ export function FolderStripMobile({
   counts,
   allCount,
   starredCount,
-  recentCount,
-  annotatedCount,
-  uncategorizedCount,
   activeFolder,
+  linked,
   onPick,
 }: {
   folders: Folder[]
   counts: Record<string, number>
   allCount: number
   starredCount: number
-  recentCount: number
-  annotatedCount: number
-  uncategorizedCount: number
   activeFolder: string | null
+  linked?: LinkedFolderNavigation
   onPick: (id: string | null) => void
 }) {
   const cur = activeFolder ?? ALL_DOCS_VIEW
@@ -78,31 +80,30 @@ export function FolderStripMobile({
   const activeIndex = folders.findIndex((folder) => folder.id === activeFolder)
   useLayoutEffect(() => {
     const strip = stripRef.current
-    const chip = strip?.querySelector('[aria-pressed="true"]')
+    const chip = strip?.querySelector('[aria-pressed="true"], [aria-current="page"]')
     if (!strip || !chip || !strip.clientWidth) return
     const bounds = strip.getBoundingClientRect()
     const selected = chip.getBoundingClientRect()
     if (selected.right > bounds.right) strip.scrollLeft += selected.right - bounds.right + 4
     else if (selected.left < bounds.left) strip.scrollLeft += selected.left - bounds.left - 4
-  }, [cur, activeIndex])
+  }, [cur, activeIndex, linked?.active])
   const countLabel = (count: number) => count > 0 && <span className="tabular-nums text-on-surface-2">{count}</span>
   return (
     <div ref={stripRef} className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" aria-label="文档分类">
-      <FolderChip active={cur === ALL_DOCS_VIEW} onClick={() => onPick(null)}>
+      <FolderChip active={cur === ALL_DOCS_VIEW && !linked?.active} onClick={() => onPick(null)}>
         全部 {countLabel(allCount)}
       </FolderChip>
       <FolderChip active={cur === STARRED_VIEW} onClick={() => onPick(STARRED_VIEW)}>
         星标 {countLabel(starredCount)}
       </FolderChip>
-      <FolderChip active={cur === RECENT_VIEW} onClick={() => onPick(RECENT_VIEW)}>
-        最近 {countLabel(recentCount)}
-      </FolderChip>
-      <FolderChip active={cur === ANNOTATED_VIEW} onClick={() => onPick(ANNOTATED_VIEW)}>
-        有批注 {countLabel(annotatedCount)}
-      </FolderChip>
-      <FolderChip dropId={UNFILED_FOLDER} active={cur === UNFILED_FOLDER} onClick={() => onPick(UNFILED_FOLDER)}>
-        未分类 {countLabel(uncategorizedCount)}
-      </FolderChip>
+      {linked && (linked.paths.length > 0 || linked.active) && <DropdownMenu>
+        <DropdownMenuTrigger type="button" aria-current={linked.active ? 'page' : undefined} className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-outline bg-surface/85 px-3 text-[12px] text-on-surface-2 aria-[current=page]:border-primary/40 aria-[current=page]:bg-primary-soft aria-[current=page]:text-primary">
+          <HardDrive size={14} /><span className="max-w-[min(12rem,50vw)] truncate">{linked.active ? fileName(linked.active) : '本地文件夹'}</span><ChevronDown size={12} />
+        </DropdownMenuTrigger>
+        <MenuContent className="max-w-[85vw]">
+          {linked.paths.map(path => <MenuItem key={path} active={linked.active === path} onSelect={() => linked.onPick(path)}><FolderIcon size={15} className="shrink-0" /><span className="truncate" title={path}>{fileName(path)}</span></MenuItem>)}
+        </MenuContent>
+      </DropdownMenu>}
       {folders.map((f) => (
         <FolderChip key={f.id} dropId={f.id} active={activeFolder === f.id} onClick={() => onPick(f.id)}>
           <span title={f.name} className="max-w-[min(12rem,50vw)] truncate">{f.name}</span> {countLabel(subtreeCount(f.id, folders, counts))}
@@ -118,11 +119,9 @@ export function FolderTree({
   counts,
   allCount,
   starredCount,
-  recentCount,
-  annotatedCount,
-  uncategorizedCount,
   trashCount,
   active,
+  linked,
   onPick,
   onCreate,
   onDelete,
@@ -131,11 +130,9 @@ export function FolderTree({
   counts: Record<string, number>
   allCount: number
   starredCount: number
-  recentCount: number
-  annotatedCount: number
-  uncategorizedCount: number
   trashCount: number
   active: string | null
+  linked?: LinkedFolderNavigation
   onPick: (id: string | null) => void
   onCreate: (parentId?: string) => void
   onDelete: () => void
@@ -154,15 +151,11 @@ export function FolderTree({
   }
 
   return (
-    <aside className="hidden lg:flex flex-col gap-0.5 w-52 shrink-0 sticky top-3 card p-2.5">
-      <p className="text-[11px] font-semibold text-on-surface-2/85 tracking-wider px-2.5 pt-0.5 mb-1">智能视图</p>
-      <TreeItem active={cur === ALL_DOCS_VIEW} onClick={() => onPick(null)} icon={Layers} label="全部文档" count={allCount} />
-      <TreeItem active={cur === STARRED_VIEW} onClick={() => onPick(STARRED_VIEW)} icon={Star} label="星标收藏" count={starredCount} />
-      <TreeItem active={cur === RECENT_VIEW} onClick={() => onPick(RECENT_VIEW)} icon={Clock} label="最近阅读" count={recentCount} />
-      <TreeItem active={cur === ANNOTATED_VIEW} onClick={() => onPick(ANNOTATED_VIEW)} icon={Highlighter} label="有批注" count={annotatedCount} />
-      <TreeItem dropId={UNFILED_FOLDER} active={cur === UNFILED_FOLDER} onClick={() => onPick(UNFILED_FOLDER)} icon={FileText} label="未分类文档" count={uncategorizedCount} />
+    <aside aria-label="文档库分类" className="card sticky top-3 hidden w-48 shrink-0 flex-col gap-0.5 p-2 lg:flex">
+      <TreeItem active={cur === ALL_DOCS_VIEW && !linked?.active} onClick={() => onPick(null)} icon={Layers} label="全部文档" count={allCount} />
+      <TreeItem depth={1} active={cur === STARRED_VIEW} onClick={() => onPick(STARRED_VIEW)} icon={Star} label="星标收藏" count={starredCount} />
 
-      <p className="text-[11px] font-semibold text-on-surface-2/85 tracking-wider px-2.5 mt-3 mb-1">文件夹</p>
+      {linked && (linked.paths.length > 0 || linked.active) && <LocalFolderBranch {...linked} />}
       {tree.map((node) => (
         <FolderBranch
           key={node.folder.id}
@@ -177,15 +170,7 @@ export function FolderTree({
         />
       ))}
 
-      <TreeItem dropId={TRASH_FOLDER} active={active === TRASH_FOLDER} onClick={() => onPick(TRASH_FOLDER)} icon={Trash2} label="回收站" count={trashCount} />
-      <button
-        type="button"
-        onClick={() => onCreate()}
-        className="flex items-center gap-2 h-8.5 px-2.5 mt-1.5 rounded-[10px] text-[12px] text-on-surface-2 hover:bg-surface-3/80 hover:text-on-surface transition-colors cursor-pointer"
-      >
-        <FolderPlus size={14} /> 新建文件夹
-      </button>
-      {isUserFolder && active !== TRASH_FOLDER && (
+      {isUserFolder && (
         <button
           type="button"
           onClick={onDelete}
@@ -194,8 +179,24 @@ export function FolderTree({
           <Trash2 size={14} /> 删除当前文件夹
         </button>
       )}
+      <div className="mt-1 flex flex-col gap-0.5 border-t border-outline/80 pt-1">
+        <TreeItem active={false} onClick={() => onCreate()} icon={FolderPlus} label="新建文件夹" />
+        <TreeItem dropId={TRASH_FOLDER} active={active === TRASH_FOLDER} onClick={() => onPick(TRASH_FOLDER)} icon={Trash2} label="回收站" count={trashCount} />
+      </div>
     </aside>
   )
+}
+
+function LocalFolderBranch({ paths, active, onPick }: LinkedFolderNavigation) {
+  const [expanded, setExpanded] = useState(Boolean(active))
+  useEffect(() => { if (active) setExpanded(true) }, [active])
+  return <div>
+    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex h-8 w-full items-center gap-2 rounded-lg pl-5 pr-2 text-left text-[13px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface">
+      <HardDrive size={14} className="shrink-0" /><span className="flex-1">本地文件夹</span>
+      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+    </button>
+    {expanded && paths.map(path => <TreeItem key={path} depth={2} active={active === path} onClick={() => onPick(path)} icon={FolderIcon} label={fileName(path)} title={path} />)}
+  </div>
 }
 
 function FolderBranch({
@@ -227,10 +228,10 @@ function FolderBranch({
         dropId={folder.id}
         active={active === folder.id}
         onClick={() => onPick(folder.id)}
-        icon={FolderInput}
+        icon={FolderIcon}
         label={folder.name}
         count={count}
-        depth={depth}
+        depth={depth + 1}
         hasChildren={hasChildren}
         expanded={!isClosed}
         onToggleExpand={hasChildren ? () => onToggleCollapse(folder.id) : undefined}
@@ -258,7 +259,8 @@ function TreeItem({
   onClick,
   icon: Icon,
   label,
-  count,
+  title = label,
+  count = 0,
   dropId,
   depth = 0,
   hasChildren,
@@ -268,9 +270,10 @@ function TreeItem({
 }: {
   active: boolean
   onClick: () => void
-  icon: typeof FileText
+  icon: LucideIcon
   label: string
-  count: number
+  title?: string
+  count?: number
   dropId?: string
   depth?: number
   hasChildren?: boolean
@@ -279,30 +282,33 @@ function TreeItem({
   onCreateChild?: () => void
 }) {
   const { setNodeRef, isOver } = useDocDropTarget(dropId ?? '__noop__')
+  const trash = dropId === TRASH_FOLDER
   return (
     <div
       ref={dropId ? setNodeRef : undefined}
       data-doc-drop={dropId}
       style={depth > 0 ? { paddingLeft: `${8 + Math.min(depth, 4) * 12}px` } : undefined}
       className={cn(
-        dropId && isOver && 'ring-2 ring-primary bg-primary-soft',
         'group flex items-center gap-1 h-8 px-2 rounded-[8px] text-[13px] transition-colors',
         active ? 'bg-primary-soft text-primary font-medium' : 'text-on-surface-2 hover:bg-surface-3 hover:text-on-surface',
+        trash && (active ? 'bg-danger/10 text-danger' : 'hover:bg-danger/10 hover:text-danger'),
+        dropId && isOver && (trash ? 'ring-2 ring-danger/60 bg-danger/10' : 'ring-2 ring-primary bg-primary-soft'),
       )}
     >
       {hasChildren && onToggleExpand ? (
         <button
           type="button"
           aria-label={expanded ? '折叠子文件夹' : '展开子文件夹'}
+          aria-expanded={expanded}
           onClick={(e) => { e.stopPropagation(); onToggleExpand() }}
           className="grid place-items-center w-4 h-4 rounded hover:bg-surface-2 shrink-0 cursor-pointer"
         >
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </button>
       ) : null}
-      <button type="button" onClick={onClick} className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer h-full">
+      <button type="button" aria-current={active ? 'page' : undefined} onClick={onClick} className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer h-full">
         <Icon size={14} className="shrink-0" />
-        <span title={label} className="truncate flex-1">{label}</span>
+        <span title={title} className="truncate flex-1">{label}</span>
         {count > 0 && <span className="text-[11px] tabular-nums text-on-surface-2">{count}</span>}
       </button>
       {onCreateChild && (
@@ -311,7 +317,7 @@ function TreeItem({
           title="新建子文件夹"
           aria-label={`在「${label}」下新建子文件夹`}
           onClick={(e) => { e.stopPropagation(); onCreateChild() }}
-          className="grid place-items-center w-5 h-5 rounded opacity-0 group-hover:opacity-100 hover:bg-surface-2 text-on-surface-2 hover:text-on-surface transition-opacity cursor-pointer"
+          className="grid place-items-center w-5 h-5 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-2 text-on-surface-2 hover:text-on-surface transition-opacity cursor-pointer"
         >
           <Plus size={12} />
         </button>

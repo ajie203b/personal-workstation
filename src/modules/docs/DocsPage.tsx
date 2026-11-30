@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { CheckSquare, FolderInput, FolderOpen, FolderPlus, Highlighter, Import, LayoutGrid, MoreHorizontal, PenLine, Plus, Quote, Search, Settings2, SlidersHorizontal, Sparkles, Table2, Tag, Trash2, X } from 'lucide-react'
+import { CheckSquare, FolderInput, FolderOpen, FolderPlus, Highlighter, Import, LayoutGrid, MoreHorizontal, PenLine, Plus, Quote, Search, Settings2, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { localMarkdown } from '@/lib/localMarkdown'
 import { isTauri } from '@/lib/native'
 import { IconDocs } from '@/shared/icons'
 import { DOC_KIND_LABEL, type Annotation, type Doc, type DocKind, type DocReadStatus, type Folder } from '@/db/db'
@@ -20,30 +21,27 @@ import { Button, useAsyncButton } from '@/shared/ui/Button'
 import { docPath, docHitPath } from '@/shared/DeepLink'
 import { backfillDocTextIndex } from '@/lib/docTextIndex'
 import { morphOpen } from '@/lib/viewTransition'
-import { DocDragWorkspace, DocDragItem, TRASH_FOLDER, UNFILED_FOLDER } from './DocDrag'
+import { DocDragWorkspace, DocDragItem, TRASH_FOLDER } from './DocDrag'
 import { DocTrash } from './DocTrash'
 import { FolderStripMobile, FolderTree } from './DocsFolderNav'
 import { DocCard, ImportingCard } from './DocsCards'
 import { DocsGrid } from './DocsGrid'
 import { DocsTable } from './DocsTable'
 import { DocsDialogs, type FolderDialogState } from './DocsDialogs'
-import { AnnotationReviewDialog } from './AnnotationReviewDialog'
 import { CitationDialog } from './CitationDialog'
-import { LinkedLocalFolders } from './LinkedLocalFolders'
+import { LinkedLocalFolder } from './LinkedLocalFolder'
 import { formatCitation } from './citation'
 import { Dialog, Sheet } from '@/shared/ui/Sheet'
 import { SelectMenu } from '@/shared/ui/SelectMenu'
-import { DropdownMenu, DropdownMenuTrigger, MenuContent, MenuItem } from '@/shared/ui/Menu'
-import { isAnnotationDue } from './reviewSm2'
+import { DropdownMenu, DropdownMenuTrigger, MenuContent, MenuItem, MenuSeparator } from '@/shared/ui/Menu'
 import {
-  ANNOTATED_VIEW,
-  RECENT_VIEW,
   STARRED_VIEW,
   filterAndSortDocs,
   type DocSortKey,
 } from './libraryModel'
 
 const DESKTOP_DOCS = '(min-width: 1024px)'
+const RETIRED_FOLDER_VIEWS = new Set(['__recent__', '__annotated__', '__unfiled__'])
 function subscribeToWidth(onChange: () => void) {
   const query = window.matchMedia(DESKTOP_DOCS)
   query.addEventListener('change', onChange)
@@ -60,8 +58,11 @@ export function DocsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [citationDoc, setCitationDoc] = useState<Doc | null>(null)
   const desktop = useSyncExternalStore(subscribeToWidth, isDesktopWidth)
-  const activeFolder = params.get('folder')
-  const [linkedCount, setLinkedCount] = useState(0)
+  const nativeDesktop = isTauri()
+  const folderParam = params.get('folder')
+  const activeFolder = folderParam && !RETIRED_FOLDER_VIEWS.has(folderParam) ? folderParam : null
+  const activeLocal = nativeDesktop && !activeFolder ? params.get('local') : null
+  const [linkedPaths, setLinkedPaths] = useState<string[]>([])
   const inTrash = activeFolder === TRASH_FOLDER
   const trashCount = useLiveQuery(() => db.docs.filter(d => !!d.deletedAt).count(), [], 0)
   const folders = useLiveQuery(() => db.folders.toArray(), [], [] as Folder[])
@@ -76,16 +77,8 @@ export function DocsPage() {
     for (const d of docs) if (d.folderId) m[d.folderId] = (m[d.folderId] ?? 0) + 1
     return m
   }, [docs])
-  const uncategorizedCount = useMemo(() => docs.filter((d) => !d.folderId).length, [docs])
   const starredCount = useMemo(() => docs.filter((d) => !!d.starred).length, [docs])
-  const recentCount = useMemo(() => docs.filter((d) => !!d.lastOpenedAt).length, [docs])
-  const annotatedCount = useMemo(() => docs.filter((d) => (annCountByHash[d.hash] ?? 0) > 0).length, [docs, annCountByHash])
   const allTags = useMemo(() => [...new Set(docs.flatMap((d) => d.tags ?? []))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [docs])
-  const dueReviewCount = useMemo(() => {
-    const hashes = new Set(docs.map((d) => d.hash))
-    return allAnnotations.filter((a) => hashes.has(a.docHash) && isAnnotationDue(a)).length
-  }, [docs, allAnnotations])
-
   const [kindFilter, setKindFilter] = useState<DocKind | 'all'>('all')
   const [statusFilter, setStatusFilter] = useState<DocReadStatus | 'all'>('all')
   const [tagFilter, setTagFilter] = useState('')
@@ -102,13 +95,28 @@ export function DocsPage() {
   const [folderParentId, setFolderParentId] = useState('')
   const [folderToDelete, setFolderToDelete] = useState<Folder | null>(null)
   const [metaDoc, setMetaDoc] = useState<Doc | null>(null)
-  const [reviewOpen, setReviewOpen] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [batchMoveOpen, setBatchMoveOpen] = useState(false)
   const [batchTagOpen, setBatchTagOpen] = useState(false)
   const [batchTagInput, setBatchTagInput] = useState('')
   const toast = useUi((s) => s.toast)
+  useEffect(() => {
+    if (!nativeDesktop) return
+    let sequence = 0
+    const refresh = async () => {
+      const request = ++sequence
+      try {
+        const paths = await localMarkdown.linkedFolders()
+        if (request === sequence) setLinkedPaths(paths)
+      } catch (error) {
+        if (request === sequence && !activeLocal) toast(String(error))
+      }
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => { ++sequence; window.removeEventListener('focus', refresh) }
+  }, [nativeDesktop, activeLocal, toast])
   const [keyword, setKeyword] = useState('')
   // 搜索防抖：全文命中要扫所有 docText，逐字符触发会把主线程按住（文档库卡死的直接来源）
   const [query, setQuery] = useState('')
@@ -341,6 +349,16 @@ export function DocsPage() {
     }, { replace: true })
   }
 
+  function setLocalFolder(path: string | null) {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.delete('folder')
+      if (path) next.set('local', path)
+      else next.delete('local')
+      return next
+    }, { replace: true })
+  }
+
   async function doCreateFolder() {
     const name = folderName.trim()
     if (!name) return
@@ -394,6 +412,11 @@ export function DocsPage() {
 
   const hasFilters = kindFilter !== 'all' || statusFilter !== 'all' || !!tagFilter || !!query.trim()
   const isUserFolder = folders.some((f) => f.id === activeFolder)
+  const linked = nativeDesktop ? {
+    paths: activeLocal && !linkedPaths.includes(activeLocal) ? [...linkedPaths, activeLocal] : linkedPaths,
+    active: activeLocal,
+    onPick: setLocalFolder,
+  } : undefined
   const hasOptions = kindFilter !== 'all' || statusFilter !== 'all' || !!tagFilter || sortBy !== 'recent'
   const requestFolderDelete = () => setFolderToDelete(folders.find((f) => f.id === activeFolder) ?? null)
 
@@ -503,47 +526,40 @@ export function DocsPage() {
     <DocDragWorkspace docs={docs} onDrop={async (doc, target) => {
       try {
         if (target === TRASH_FOLDER) await moveToTrash(doc)
-        else if (target === UNFILED_FOLDER || folders.some(f => f.id === target)) {
-          await setDocFolder(doc.id, target === UNFILED_FOLDER ? undefined : target)
-          toast(target === UNFILED_FOLDER ? '已移回未分类' : '已移动到文件夹')
+        else if (folders.some(f => f.id === target)) {
+          await setDocFolder(doc.id, target)
+          toast('已移动到文件夹')
         }
       } catch { toast('移动失败，请重试') }
     }}>
-    <div className="mx-auto w-full max-w-[1500px] px-3.5 md:px-8 pt-3 md:pt-4 pb-28 lg:pb-14 flex flex-col gap-3 md:gap-4 cascade">
-      {/* 桌面：标题 + 搜索 / 写作 / 导入 一行放得下 */}
-      <div className="hidden lg:flex lg:items-center gap-3">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-tight">文档工作站</h1>
-        <div className="ml-auto flex items-center gap-2">
-          <div className="relative flex items-center">
-            <Search size={14.5} className="pointer-events-none absolute left-3 text-on-surface-2/75" aria-hidden />
-            <input
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜索标题、作者、标签、批注或全文…"
-              aria-label="搜索文档"
-              className={cn(
-                'h-9 w-64 focus:w-72 pl-9 rounded-[12px] bg-surface border border-outline shadow-[var(--elev-card)] text-[13px] outline-none transition-[width,border-color] focus:border-primary/60',
-                keyword ? 'pr-8' : 'pr-3.5',
-              )}
-            />
-            {keyword && (
-              <button
-                type="button"
-                aria-label="清空文档搜索"
-                onClick={() => setKeyword('')}
-                className="absolute right-2 grid place-items-center size-5 rounded-full text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
-              >
-                <X size={12.5} />
-              </button>
+    <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-3.5 pb-28 pt-3 md:gap-4 md:px-6 md:pt-4 lg:pb-14 xl:px-8 cascade">
+      <div className="hidden grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 lg:grid">
+        <h1 className="whitespace-nowrap text-[28px] font-semibold leading-tight tracking-tight">文档工作站</h1>
+        <div className="relative flex w-full min-w-0 max-w-72 items-center justify-self-end">
+          <Search size={14.5} className="pointer-events-none absolute left-3 text-on-surface-2/75" aria-hidden />
+          <input
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder={activeLocal ? '搜索文件名…' : '搜索标题、作者、标签、批注或全文…'}
+            aria-label="搜索文档"
+            className={cn(
+              'h-9 w-full min-w-0 pl-9 rounded-[12px] bg-surface border border-outline shadow-[var(--elev-card)] text-[13px] outline-none transition-colors focus:border-primary/60',
+              keyword ? 'pr-8' : 'pr-3.5',
             )}
-          </div>
-          {allAnnotations.length > 0 && (
-            <Button size="sm" onClick={() => setReviewOpen(true)}>
-              <Sparkles size={14} /> 批注复习
-              {dueReviewCount > 0 && <span className="ml-0.5 px-1.5 rounded-full bg-primary-soft text-primary text-[11px] tabular-nums">{dueReviewCount}</span>}
-            </Button>
+          />
+          {keyword && (
+            <button
+              type="button"
+              aria-label="清空文档搜索"
+              onClick={() => setKeyword('')}
+              className="absolute right-2 grid place-items-center size-5 rounded-full text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
+            >
+              <X size={12.5} />
+            </button>
           )}
-          {isTauri() && <Button size="sm" onClick={() => navigate('/local-markdown')}><FolderOpen size={15} /> 本地文档</Button>}
+        </div>
+        <div className="flex items-center gap-1 whitespace-nowrap xl:gap-2">
+          {nativeDesktop && <Button size="sm" onClick={() => navigate('/local-markdown')}><FolderOpen size={15} /> 本地文档</Button>}
           <Button size="sm" onClick={() => navigate('/docs/new')}>
             <PenLine size={15} /> 写文档
           </Button>
@@ -561,7 +577,7 @@ export function DocsPage() {
           <input
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索标题、批注或全文…"
+            placeholder={activeLocal ? '搜索文件名…' : '搜索标题、批注或全文…'}
             aria-label="搜索文档"
             className={cn(
               'w-full h-10 pl-9 rounded-[13px] bg-surface/95 border border-outline shadow-[var(--elev-card)] text-[14px] outline-none focus:border-primary/60',
@@ -579,7 +595,7 @@ export function DocsPage() {
             </button>
           )}
         </div>
-        {!inTrash && (
+        {!inTrash && !activeLocal && (
           <button type="button" aria-label="筛选文档" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}
             className="relative grid place-items-center shrink-0 size-10 rounded-[12px] border border-outline bg-surface/95 shadow-[var(--elev-card)] text-on-surface cursor-pointer">
             <SlidersHorizontal size={16} />
@@ -593,34 +609,32 @@ export function DocsPage() {
             </button>
           </DropdownMenuTrigger>
           <MenuContent>
-            {!inTrash && visibleDocs.length > 0 && (
+            {!inTrash && !activeLocal && visibleDocs.length > 0 && (
               <MenuItem active={selectMode} onSelect={toggleSelectMode}>
                 <CheckSquare size={16} />{selectMode ? '退出批量管理' : '批量管理文档'}
               </MenuItem>
             )}
             <MenuItem onSelect={() => openCreateFolder()}><FolderPlus size={16} />新建文件夹</MenuItem>
             {isUserFolder && <MenuItem onSelect={requestFolderDelete}><Trash2 size={16} />删除文件夹</MenuItem>}
-            {isTauri() && <MenuItem onSelect={() => navigate('/local-markdown')}><FolderOpen size={16} />本地文档</MenuItem>}
-            {allAnnotations.length > 0 && <MenuItem onSelect={() => setReviewOpen(true)}><Sparkles size={16} />批注复习{dueReviewCount > 0 ? ` (${dueReviewCount})` : ''}</MenuItem>}
+            {nativeDesktop && <MenuItem onSelect={() => navigate('/local-markdown')}><FolderOpen size={16} />本地文档</MenuItem>}
+            <MenuSeparator />
             <MenuItem active={inTrash} onSelect={() => setFolderParam(TRASH_FOLDER)}><Trash2 size={16} />回收站{trashCount > 0 ? ` (${trashCount})` : ''}</MenuItem>
             <MenuItem onSelect={() => navigate('/settings')}><Settings2 size={16} />设置</MenuItem>
           </MenuContent>
         </DropdownMenu>
       </div>
 
-      <div className="flex items-start gap-5">
+      <div className="flex items-start gap-4">
         <FolderTree
           folders={folders}
           counts={folderCounts}
           allCount={docs.length}
           starredCount={starredCount}
-          recentCount={recentCount}
-          annotatedCount={annotatedCount}
-          uncategorizedCount={uncategorizedCount}
           trashCount={trashCount}
           active={activeFolder}
+          linked={linked}
           onPick={setFolderParam}
-          onCreate={(pid) => openCreateFolder(pid)}
+          onCreate={openCreateFolder}
           onDelete={requestFolderDelete}
         />
 
@@ -630,15 +644,12 @@ export function DocsPage() {
             counts={folderCounts}
             allCount={docs.length}
             starredCount={starredCount}
-            recentCount={recentCount}
-            annotatedCount={annotatedCount}
-            uncategorizedCount={uncategorizedCount}
             activeFolder={activeFolder}
+            linked={linked}
             onPick={setFolderParam}
           />
 
-          {isTauri() && !activeFolder && <LinkedLocalFolders query={query} onCount={setLinkedCount} />}
-          {isTauri() && params.has('local') && !activeFolder ? null : inTrash ? <><Button size="sm" className="self-start" onClick={() => setFolderParam(null)}>返回全部</Button><DocTrash /></> : <>
+          {activeLocal ? <LinkedLocalFolder key={activeLocal} directory={activeLocal} query={query} onSelect={setLocalFolder} /> : inTrash ? <><Button size="sm" className="self-start" onClick={() => setFolderParam(null)}>返回全部</Button><DocTrash /></> : <>
           {desktop && docs.length > 0 && filters(false)}
 
           {selectMode && (
@@ -712,7 +723,7 @@ export function DocsPage() {
             <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
               {Array.from({ length: 6 }).map((_, i) => <DocCardSkeleton key={i} />)}
             </div>
-          ) : docs.length === 0 && !activeFolder && linkedCount > 0 ? null : docs.length === 0 && pending.length === 0 && !isUserFolder ? (
+          ) : docs.length === 0 && pending.length === 0 && !isUserFolder ? (
             <EmptyState
               icon={IconDocs}
               title="文档库还是空的"
@@ -738,15 +749,11 @@ export function DocsPage() {
                     ? '这个文件夹还是空的'
                     : activeFolder === STARRED_VIEW
                       ? '还没有星标文档'
-                      : activeFolder === RECENT_VIEW
-                        ? '还没有阅读记录'
-                        : activeFolder === ANNOTATED_VIEW
-                          ? '还没有带批注的文档'
-                          : '没有未分类的文档'
+                      : '没有可显示的文档'
                 }
                 hint={isUserFolder
                   ? desktop ? '把文档拖进此文件夹，或在这里直接导入。' : '选择要放入此文件夹的文件。'
-                  : '给文档加星标或做批注后，会出现在相应分类。'}
+                  : activeFolder === STARRED_VIEW ? '给文档加星标后，会在这里显示。' : undefined}
               >
                 {isUserFolder && <Button variant="primary" size="sm" state={importState} onClick={() => fileRef.current?.click()}><Import size={15} />导入到此文件夹</Button>}
               </EmptyState>
@@ -920,14 +927,6 @@ export function DocsPage() {
         metaDoc={metaDoc}
         onCloseMetaDoc={() => setMetaDoc(null)}
         onMetaSaved={(msg) => toast(msg)}
-      />
-
-      <AnnotationReviewDialog
-        open={reviewOpen}
-        onOpenChange={setReviewOpen}
-        docs={docs}
-        annotations={allAnnotations}
-        onJump={(docId, anchor, hlId) => navigate(docPath({ docId, anchor }, hlId))}
       />
     </div>
     </DocDragWorkspace>

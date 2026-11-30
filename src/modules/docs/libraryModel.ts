@@ -1,10 +1,7 @@
 import type { Doc, DocKind, DocReadStatus, Folder } from '@/db/db'
-import { UNFILED_FOLDER } from './DocDrag'
 
 export const ALL_DOCS_VIEW = '__all__'
 export const STARRED_VIEW = '__starred__'
-export const RECENT_VIEW = '__recent__'
-export const ANNOTATED_VIEW = '__annotated__'
 
 export type DocSortKey = 'recent' | 'added' | 'title' | 'progress' | 'annotations'
 
@@ -111,20 +108,13 @@ export function filterAndSortDocs(input: {
 }): Doc[] {
   const { docs, view, folders, kindFilter, statusFilter, tagFilter, annCountByHash, progressMap, sortBy, query, textHits } = input
   const activeView = view ?? ALL_DOCS_VIEW
-  const subtree = activeView !== ALL_DOCS_VIEW
-    && activeView !== STARRED_VIEW
-    && activeView !== RECENT_VIEW
-    && activeView !== ANNOTATED_VIEW
-    && activeView !== UNFILED_FOLDER
+  const subtree = activeView !== ALL_DOCS_VIEW && activeView !== STARRED_VIEW
     ? collectSubtreeIds(activeView, folders)
     : null
 
   const kw = query.trim().toLowerCase()
   const filtered = docs.filter((d) => {
     if (activeView === STARRED_VIEW && !d.starred) return false
-    else if (activeView === RECENT_VIEW && !d.lastOpenedAt) return false
-    else if (activeView === ANNOTATED_VIEW && (annCountByHash[d.hash] ?? 0) === 0) return false
-    else if (activeView === UNFILED_FOLDER && d.folderId) return false
     else if (subtree && (!d.folderId || !subtree.has(d.folderId))) return false
 
     if (kindFilter !== 'all' && d.kind !== kindFilter) return false
