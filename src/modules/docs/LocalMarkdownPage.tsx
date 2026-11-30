@@ -252,7 +252,7 @@ export function LocalMarkdownPage() {
     const request = ++folderRequest.current
     try {
       const next = from ? await localMarkdown.navigate(from, path) : await localMarkdown.list(path)
-      if (!next || request !== folderRequest.current) return
+      if (request !== folderRequest.current) return
       viewDir.current = next.directory; setFolder(next); setError('')
     } catch (e) { if (request === folderRequest.current) setError(String(e)) }
   }, [])
@@ -274,10 +274,9 @@ export function LocalMarkdownPage() {
   }
   const browseAdjacent = (target: string) => folder && folderAction(() => browse(target, folder.directory))
   const linkFolder = () => folder && folderAction(async () => {
-    if (folder.linked || await localMarkdown.setLinked(folder.directory, true)) {
-      if (editingRef.current && !(await saveDraft())) return
-      navigate('/docs?' + new URLSearchParams({ local: folder.directory }))
-    }
+    if (!folder.linked) await localMarkdown.setLinked(folder.directory, true)
+    if (editingRef.current && !(await saveDraft())) return
+    navigate('/docs?' + new URLSearchParams({ local: folder.directory }))
   })
 
   useEffect(() => {
@@ -445,20 +444,26 @@ export function LocalMarkdownPage() {
         <div className="grid grid-cols-2 border-b border-outline/70 px-3" role="tablist" aria-label="侧栏内容">
           {(['files', 'outline'] as const).map(value => <button key={value} role="tab" aria-selected={tab === value} onClick={() => setTab(value)} className={cn('flex items-center justify-center gap-2 py-3 text-[13px] border-b-2', tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-2')}>{value === 'files' ? <><Folder size={14} />文件</> : <><ListTree size={14} />目录</>}</button>)}
         </div>
-        <div className="flex-1 overflow-y-auto py-2" role="tabpanel">
+        <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
           {tab === 'files' ? <>
-            <p className="truncate px-4 py-2 text-xs text-on-surface-2" title={folder?.directory}>{folder ? fileName(folder.directory) : '尚未打开文件夹'}</p>
-            {folder && <div className="flex gap-1 px-2">
-              {folder.parent && <button className={cn(iconButton, 'w-auto px-2 gap-1 flex text-[13px]')} disabled={picking} onClick={() => void browseAdjacent(folder.parent!)}><ArrowUp size={14} />上一级</button>}
-              <button className={iconButton} title="切换文件夹" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={15} /></button>
-            </div>}
-            {folder?.entries.map(entry => <button key={entry.path} disabled={picking} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-[13px] hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browseAdjacent(entry.path) : void goFile(entry.path)}>
-              {entry.directory ? <Folder size={14} className="shrink-0 text-on-surface-2" /> : <FileText size={14} className="shrink-0 text-on-surface-2" />}<span className="truncate">{entry.name}</span>
-            </button>)}
-            {folder && !folder.entries.length && <p className="px-4 py-3 text-xs text-on-surface-2">此目录没有支持的文档</p>}
-          </> : headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
+            <div className="shrink-0 px-2 pt-2">
+              <p className="truncate px-2 py-2 text-xs text-on-surface-2" title={folder?.directory}>{folder ? fileName(folder.directory) : '尚未打开文件夹'}</p>
+              {folder && <div className="flex gap-1">
+                {folder.parent && <button className={cn(iconButton, 'w-auto px-2 gap-1 flex text-[13px]')} disabled={picking} onClick={() => void browseAdjacent(folder.parent!)}><ArrowUp size={14} />上一级</button>}
+                <button className={iconButton} title="切换文件夹" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={15} /></button>
+              </div>}
+              {(folder?.canLink || folder?.linked) && <Button size="sm" variant="outline" className="my-1 w-full text-primary" disabled={picking} title="在工作站关联并打开当前文件夹的原文档" onClick={() => void linkFolder()}><FolderInput size={15} />{folder.linked ? '在文档工作站查看' : '转入文档工作站'}</Button>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto py-2">
+              {folder?.entries.map(entry => <button key={entry.path} disabled={picking} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-[13px] hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browseAdjacent(entry.path) : void goFile(entry.path)}>
+                {entry.directory ? <Folder size={14} className="shrink-0 text-on-surface-2" /> : <FileText size={14} className="shrink-0 text-on-surface-2" />}<span className="truncate">{entry.name}</span>
+              </button>)}
+              {folder && !folder.entries.length && <p className="px-4 py-3 text-xs text-on-surface-2">此目录没有支持的文档</p>}
+            </div>
+          </> : <div className="min-h-0 flex-1 overflow-y-auto py-2">
+            {headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
+          </div>}
         </div>
-        {tab === 'files' && (folder?.canLink || folder?.linked) && <button disabled={picking} className="flex shrink-0 items-center gap-2 border-t border-outline px-4 py-3 text-left text-[13px] text-primary hover:bg-primary-soft" onClick={() => void linkFolder()}><FolderInput size={15} />{folder.linked ? '在文档工作站查看' : '关联到文档工作站'}</button>}
         <button className="shrink-0 border-t border-outline px-4 py-3 text-left text-xs text-on-surface-2 hover:text-primary" onClick={() => void localMarkdown.defaults().catch(e => toast(String(e)))}>默认应用设置</button>
       </aside>}
       <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">

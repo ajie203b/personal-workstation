@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::{collections::HashMap, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
 pub struct LocalMarkdownState {
@@ -74,11 +74,15 @@ fn grant(state: &LocalMarkdownState, label: &str, directory: PathBuf) -> Result<
 fn grant_adjacent(state: &LocalMarkdownState, label: &str, from: &Path, directory: &Path) -> Result<Scope, String> {
     let mut map = state.roots.lock().map_err(|_| "文件夹状态不可用")?;
     let scope = map.get_mut(label).ok_or("窗口授权已结束")?;
-    if !scope.directory(from) || (from.parent() != Some(directory) && directory.parent() != Some(from)) {
+    if !scope.directory(from) || !are_adjacent(from, directory) {
         return Err("只能从已打开的目录切换到相邻文件夹".into());
     }
     if !scope.directory(directory) { scope.direct.push(directory.to_owned()); }
     Ok(scope.clone())
+}
+
+fn are_adjacent(from: &Path, target: &Path) -> bool {
+    from.parent() == Some(target) || target.parent() == Some(from)
 }
 
 pub fn revoke_window(state: &LocalMarkdownState, label: &str) {
@@ -161,6 +165,15 @@ pub fn open_files(app: &tauri::AppHandle, args: &[String], cwd: &Path, restore_m
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry { name: String, path: String, directory: bool }
+
+impl Entry {
+    fn is_direct_document(&self, directory: &Path) -> bool {
+        let path = Path::new(&self.path);
+        !self.directory && path.parent() == Some(directory)
+            && path.file_name() == Some(std::ffi::OsStr::new(&self.name))
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder { directory: String, parent: Option<String>, entries: Vec<Entry>, can_link: bool, linked: bool }
@@ -183,13 +196,10 @@ fn version_of(path: &Path) -> Result<String, String> {
 fn list(directory: &Path, scope: &Scope) -> Result<Folder, String> {
     let directory = scoped(scope, directory)?;
     let mut entries = Vec::new();
-    let mut text_only = true;
     for item in fs::read_dir(&directory).map_err(|_| "无法读取文件夹")? {
-        let Ok(item) = item else { text_only = false; continue };
+        let Ok(item) = item else { continue };
         let path = item.path();
-        let Ok(canonical) = fs::canonicalize(&path) else { text_only = false; continue };
-        let ordinary_file = item.file_type().is_ok_and(|kind| kind.is_file()) && canonical == path;
-        text_only &= ordinary_file && has_extension(&canonical, TEXT_EXTENSIONS);
+        let Ok(canonical) = fs::canonicalize(&path) else { continue };
         let is_dir = canonical.is_dir();
         if is_dir && canonical.parent() != Some(directory.as_path()) && !scope.directory(&canonical) { continue; }
         if !is_dir && !scope.file(&canonical) { continue; }
@@ -198,7 +208,8 @@ fn list(directory: &Path, scope: &Scope) -> Result<Folder, String> {
     }
     entries.sort_by(|a, b| b.directory.cmp(&a.directory).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     let parent = directory.parent().map(|p| p.to_string_lossy().into_owned());
-    Ok(Folder { directory: directory.to_string_lossy().into_owned(), parent, can_link: text_only && !entries.is_empty(), entries, linked: false })
+    let can_link = entries.iter().any(|entry| entry.is_direct_document(&directory));
+    Ok(Folder { directory: directory.to_string_lossy().into_owned(), parent, can_link, entries, linked: false })
 }
 
 #[tauri::command]
@@ -258,22 +269,16 @@ fn folder_info(window: &tauri::Window, dir: &Path, scope: &Scope) -> Result<Fold
 }
 
 #[tauri::command]
-pub async fn local_markdown_navigate(window: tauri::Window, directory: String, target: String) -> Result<Option<Folder>, String> {
+pub async fn local_markdown_navigate(window: tauri::Window, directory: String, target: String) -> Result<Folder, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<LocalMarkdownState>();
         let scope = roots(&state, window.label())?;
         let from = scoped(&scope, Path::new(&directory))?;
         let target = PathBuf::from(target);
-        if scope.directory(&target) { return folder_info(&window, &target, &scope).map(Some); }
-        if !from.is_dir() || (from.parent() != Some(&target) && target.parent() != Some(&from)) {
-            return Err("只能切换到相邻文件夹".into());
-        }
+        if !from.is_dir() || !are_adjacent(&from, &target) { return Err("只能切换到相邻文件夹".into()); }
         if !target.is_dir() || fs::canonicalize(&target).ok().as_ref() != Some(&target) { return Err("文件夹已移动或不可访问".into()); }
-        let approved = window.dialog().message(format!("允许此窗口浏览此目录并读写其中支持的文件？\n{}", target.display()))
-            .title("打开文件夹").parent(&window).buttons(MessageDialogButtons::OkCancel).blocking_show();
-        if !approved { return Ok(None); }
         let scope = grant_adjacent(&state, window.label(), &from, &target)?;
-        folder_info(&window, &target, &scope).map(Some)
+        folder_info(&window, &target, &scope)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -283,27 +288,23 @@ pub async fn local_markdown_linked_folders(window: tauri::Window) -> Result<Vec<
 }
 
 #[tauri::command]
-pub async fn local_markdown_set_linked(window: tauri::Window, directory: String, linked: bool) -> Result<bool, String> {
+pub async fn local_markdown_set_linked(window: tauri::Window, directory: String, linked: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<LocalMarkdownState>();
         let dir = PathBuf::from(directory);
         let registry = registry_path(&window)?;
+        let _lock = state.registry_lock.lock().map_err(|_| "文件夹状态不可用")?;
         if linked {
             let scope = roots(&state, window.label())?;
-            if scoped(&scope, &dir)? != dir || !list(&dir, &scope)?.can_link { return Err("请选择只含可阅读文本的文件夹".into()); }
-            if read_registry(&registry)?.contains(&dir) { return Ok(true); }
-            if !window.dialog().message(format!("允许文档工作站以后直接打开和编辑此目录中的原文件？\n{}", dir.display()))
-                .title("关联本地文件夹").parent(&window).buttons(MessageDialogButtons::OkCancel).blocking_show() { return Ok(false); }
-            if scoped(&scope, &dir)? != dir || !list(&dir, &scope)?.can_link { return Err("目录内容已变化，请刷新后重试".into()); }
+            if scoped(&scope, &dir)? != dir || !list(&dir, &scope)?.can_link { return Err("文件夹中没有可转入的文档，请刷新后重试".into()); }
         }
-        let _lock = state.registry_lock.lock().map_err(|_| "文件夹状态不可用")?;
         update_registry(&registry, &dir, linked)?;
         if !linked {
             for scope in state.roots.lock().map_err(|_| "文件夹状态不可用")?.values_mut() {
                 scope.linked.retain(|path| path != &dir);
             }
         }
-        Ok(true)
+        Ok(())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -322,11 +323,7 @@ pub async fn local_markdown_open_linked(window: tauri::Window, directory: String
             scope.clone()
         };
         let mut folder = list(&dir, &scope)?;
-        folder.entries.retain(|entry| {
-            let path = Path::new(&entry.path);
-            !entry.directory && path.parent() == Some(&dir) && path.file_name() == Some(std::ffi::OsStr::new(&entry.name))
-                && has_extension(path, TEXT_EXTENSIONS)
-        });
+        folder.entries.retain(|entry| entry.is_direct_document(&dir));
         folder.linked = true;
         Ok(folder)
     }).await.map_err(|e| e.to_string())?
@@ -534,9 +531,7 @@ mod tests {
         assert_eq!(folder.parent.as_deref(), Some(canonical_base.to_string_lossy().as_ref()));
         assert_eq!(folder.entries.len(), 1);
         assert_eq!(folder.entries[0].name, "a.md");
-        assert!(!folder.can_link); // 列表过滤掉的 b.exe 仍会阻止整夹关联
-        fs::remove_file(child.join("b.exe")).unwrap();
-        assert!(list(&child, &allowed).unwrap().can_link);
+        assert!(folder.can_link); // 无关文件不影响转入
         let parent = list(&base, &allowed).unwrap().parent.unwrap();
         assert!(list(Path::new(&parent), &allowed).is_err());
         let shallow = Scope { direct: vec![canonical_base.clone()], ..Scope::default() };
@@ -544,6 +539,25 @@ mod tests {
         assert!(list(&child, &shallow).is_err());
         assert!(scoped(&shallow, &child.join("a.md")).is_err());
         fs::remove_dir_all(&base).ok();
+    }
+    #[test]
+    fn linking_includes_pdf_and_other_supported_documents_at_the_current_level() {
+        let base = std::env::temp_dir().join(format!("kairos-link-docs-{}-{}", std::process::id(), line!()));
+        let child = base.join("附件");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(child.join("readme.txt"), "appendix").unwrap();
+        fs::write(base.join("desktop.ini"), "metadata").unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let scope = Scope { roots: vec![base.clone()], ..Scope::default() };
+        assert!(!list(&base, &scope).unwrap().can_link);
+        fs::write(base.join("论文.pdf"), "%PDF").unwrap();
+        fs::write(base.join("报告.docx"), "preview").unwrap();
+        let mut folder = list(&base, &scope).unwrap();
+        assert!(folder.can_link);
+        folder.entries.retain(|entry| entry.is_direct_document(&base));
+        let names: Vec<_> = folder.entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["报告.docx", "论文.pdf"]);
+        fs::remove_dir_all(base).unwrap();
     }
     #[test]
     fn grants_are_per_window_and_merge_nested() {

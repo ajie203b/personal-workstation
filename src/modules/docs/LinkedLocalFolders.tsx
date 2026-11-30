@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { FileText, FolderOpen, Unlink } from 'lucide-react'
-import { fileName, localFileKind, localMarkdown, type LocalFolder } from '@/lib/localMarkdown'
+import { fileName, localMarkdown, type LocalFolder } from '@/lib/localMarkdown'
 
 const chapterOrder = new Intl.Collator('zh-CN', { numeric: true })
 
@@ -42,7 +42,8 @@ export function LinkedLocalFolders({ query, onCount }: { query: string; onCount:
     try {
       if (relocate) {
         const path = await localMarkdown.pick(true)
-        if (!path || !await localMarkdown.setLinked(path, true)) return
+        if (!path) return
+        await localMarkdown.setLinked(path, true)
         if (path !== selected) await localMarkdown.setLinked(selected, false)
         select(path)
       } else {
@@ -53,7 +54,7 @@ export function LinkedLocalFolders({ query, onCount }: { query: string; onCount:
   }
   if (!directories.length && !selected && !error) return null
   const current = folder?.directory === selected ? folder : undefined
-  const files = current?.entries.filter(entry => !entry.directory && ['md', 'html', 'text'].includes(localFileKind(entry.path) ?? '') && entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const files = current?.entries.filter(entry => entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
     .sort((a, b) => chapterOrder.compare(a.name, b.name))
   return <section className="card p-4" aria-label="关联的本地文件夹">
     <h2 className="mb-2 text-sm font-semibold">关联的本地文件夹</h2>
@@ -71,7 +72,7 @@ export function LinkedLocalFolders({ query, onCount }: { query: string; onCount:
       {error && <button disabled={busy} className="mt-2 text-sm text-primary" onClick={() => void changeLink(true)}>重新选择文件夹</button>}
       {files ? <ul className="mt-2 max-h-[60vh] overflow-y-auto">
         {files.map(entry => <li key={entry.path}><button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-surface-2" onClick={() => navigate('/local-markdown?' + new URLSearchParams({ linked: selected, file: entry.path }))}><FileText size={15} className="shrink-0 text-on-surface-2" /><span className="truncate">{entry.name}</span></button></li>)}
-        {!files.length && <li className="py-2 text-sm text-on-surface-2">{query ? '没有匹配的文件' : '此目录没有可阅读文本'}</li>}
+        {!files.length && <li className="py-2 text-sm text-on-surface-2">{query ? '没有匹配的文件' : '此目录没有支持的文档'}</li>}
       </ul> : !error && <p role="status" className="mt-2 text-sm text-on-surface-2">正在读取文件夹…</p>}
     </>}
   </section>
