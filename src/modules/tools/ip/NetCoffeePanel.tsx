@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { openExternal } from '@/lib/links'
 import { Button } from '@/shared/ui/Button'
+import { IpMeterBar, IpScoreRing, IpStatus } from './IpMetrics'
 import { loadNetCoffeeExtras, neighboringIp, numberField, recordField, sceneRatings, tableField, textField, type NetCoffeeExtras } from './netCoffee'
 import type { IpReport } from './ipLookup'
 
@@ -98,7 +99,31 @@ function DomainList({ domains }: { domains: NetCoffeeExtras['domains'] }) {
   )
 }
 
-export function NetCoffeePanel({ report, hidden, onLookup }: { report: IpReport; hidden: boolean; onLookup: (ip: string) => void }) {
+function TrafficMix({ human, bot }: { human: number; bot: number }) {
+  return (
+    <div className="mt-2 rounded-xl border border-outline/80 bg-surface-2 px-3 py-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <p className="text-sm font-semibold">人机流量</p>
+        <p className="text-xs text-on-surface-2">ASN 聚合</p>
+      </div>
+      <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-surface-3" aria-hidden>
+        <span className="ip-tone ip-meter-fill basis-0" data-tone="good" style={{ flexGrow: human }} />
+        <span className="ip-tone ip-meter-fill basis-0" data-tone="warn" style={{ flexGrow: bot }} />
+      </div>
+      <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1">
+        <IpStatus tone="good">人类 {human.toFixed(1)}%</IpStatus>
+        <IpStatus tone="warn">机器 {bot.toFixed(1)}%</IpStatus>
+      </div>
+    </div>
+  )
+}
+
+export function NetCoffeePanel({ report, hidden, onLookup, children }: {
+  report: IpReport
+  hidden: boolean
+  onLookup: (ip: string) => void
+  children: ReactNode
+}) {
   const [extras, setExtras] = useState<NetCoffeeExtras | null>(null)
   useEffect(() => {
     const controller = new AbortController()
@@ -117,7 +142,12 @@ export function NetCoffeePanel({ report, hidden, onLookup }: { report: IpReport;
   const ratings = sceneRatings(data)
   const geo = tableField(data.geo_sources)
   const domains = extras?.domains ?? tableField(data.related_domains)
-  const platforms = tableField(extras?.dnsbl?.results)
+  const platforms = tableField(extras?.dnsbl?.results).map((item, index) => ({
+    label: textField(item.engine) ?? `名单 ${index + 1}`,
+    listed: item.listed === true ? true : ['ok', 'nxdomain'].includes(String(item.status)) ? false : null,
+  }))
+  const listedCount = platforms.filter((item) => item.listed === true).length
+  const checkedCount = platforms.filter((item) => item.listed !== null).length
   const companies = tableField(extras?.companies?.companies)
   const neighbors = tableField(data.dc_neighbors)
   const heat = extras?.heat
@@ -130,11 +160,14 @@ export function NetCoffeePanel({ report, hidden, onLookup }: { report: IpReport;
   const threats = threatItems?.map((item) => textField(item) ?? textField(recordField(item).label)).filter(Boolean).join(' · ')
   const human = numberField(extras?.traffic?.human)
   const bot = numberField(extras?.traffic?.bot)
+  const traffic = human !== undefined && bot !== undefined && human >= 0 && human <= 100 && bot >= 0 && bot <= 100 && human + bot > 0
+    ? { human, bot }
+    : null
   const trafficType = publicService ? '服务器 / 任播 DNS' : data.is_crawler === true ? '偏爬虫' : data.is_datacenter === true ? '机器偏多' : '人类偏多'
   const region = textField(data.countryCode)?.toUpperCase()
   const registered = textField(data.registered_country_code)?.toUpperCase()
   const sourceDomains = !hidden && (domains.length > 0 || extras !== null)
-  const booleanLabel = (value: unknown) => typeof value === 'boolean' ? value ? '已检测到' : '未检测到' : '无数据'
+  const rpki = textField(data.rpki_status)
 
   return (
     <>
@@ -149,24 +182,33 @@ export function NetCoffeePanel({ report, hidden, onLookup }: { report: IpReport;
       <div className="grid gap-3.5 md:grid-cols-2">
         <DataPanel title="使用场景与网络类型">
           <Rows rows={[
-            ['原生性', region && registered ? region === registered ? '原生 IP' : `注册于 ${textField(data.registered_country) ?? registered}` : undefined],
+            ['原生性', region && registered ? (
+              <IpStatus tone={region === registered ? 'good' : 'warn'}>
+                {region === registered ? '原生 IP' : `注册于 ${textField(data.registered_country) ?? registered}`}
+              </IpStatus>
+            ) : undefined],
             ['网络类型', textField(verdict.label) ?? textField(data.company_type)],
             ['运营商类型', textField(data.company_type)],
-            ['人机流量', human !== undefined && bot !== undefined
-              ? `人类 ${human.toFixed(1)}% · 机器 ${bot.toFixed(1)}%（ASN 聚合）`
-              : `${trafficType}（按网络类型推断）`],
+            ...(!traffic ? [['人机流量', `${trafficType}（按网络类型推断）`] as [string, ReactNode]] : []),
             ['服务商', textField(data.isp)],
           ]} />
+          {traffic && <TrafficMix {...traffic} />}
           {ratings.length > 0 && (
-            <dl aria-label="场景评估" className="mt-2 grid grid-cols-3 gap-1.5">
-              {ratings.map(({ label, score, verdict }) => (
-                <div key={label} className="rounded-xl bg-surface-2 px-2 py-2">
-                  <dt className="text-xs">{label}</dt>
-                  <dd className="mt-1 text-sm font-semibold tabular-nums">{score} / 10</dd>
-                  <dd className="text-xs text-on-surface-2">{verdict}</dd>
-                </div>
-              ))}
-            </dl>
+            <div className="mt-3 border-t border-outline/75 pt-3">
+              <h3 className="text-sm font-semibold">场景评估</h3>
+              <dl className="mt-2 grid grid-cols-3 gap-1.5">
+                {ratings.map(({ label, score, verdict }) => {
+                  const tone = score >= 8 ? 'good' : score >= 5 ? 'warn' : 'bad'
+                  return (
+                    <div key={label} className="flex min-w-0 flex-col items-center rounded-xl bg-surface-2 px-1 py-2.5">
+                      <dt className="text-center text-xs font-semibold">{label}</dt>
+                      <dd className="my-1.5"><IpScoreRing value={score} max={10} label={label} tone={tone} compact /></dd>
+                      <dd className="ip-tone ip-tone-text text-center text-xs font-semibold" data-tone={tone}>{verdict}</dd>
+                    </div>
+                  )
+                })}
+              </dl>
+            </div>
           )}
           {!publicService && report.ip.includes(':') && <p className="mt-2 text-xs text-on-surface-2">IPv6 地址暂不评估场景。</p>}
         </DataPanel>
@@ -187,16 +229,22 @@ export function NetCoffeePanel({ report, hidden, onLookup }: { report: IpReport;
       {!publicService && (
         <DataPanel title="IP 情报与技术指标">
           <Rows rows={[
-            ['Bogon / 保留地址', data.is_bogon === true ? '非公网地址' : data.is_bogon === false ? '否' : undefined],
-            ['RPKI 状态', textField(data.rpki_status)],
+            ['Bogon / 保留地址', typeof data.is_bogon === 'boolean' ? (
+              <IpStatus tone={data.is_bogon ? 'bad' : 'good'}>{data.is_bogon ? '非公网地址' : '公网地址'}</IpStatus>
+            ) : undefined],
+            ['RPKI 状态', rpki && <IpStatus tone={rpki.toLowerCase() === 'valid' ? 'good' : rpki.toLowerCase() === 'invalid' ? 'bad' : 'neutral'}>{rpki}</IpStatus>],
             ['威胁标记', threats || (threatItems ? threatItems.length > 0 ? '有风险标记' : '未发现明显威胁' : undefined)],
             ['滥用等级', textField(intelligence.abuser_level)],
             ['滥用分值', textField(intelligence.abuser_score_raw)],
             ['HTTP 蜜罐', numberField(intelligence.rep_threat) ?? textField(intelligence.rep_threat)],
-            ['爬虫 / 机器人', booleanLabel(data.is_crawler)],
+            ['爬虫 / 机器人', <IpStatus tone={data.is_crawler === true ? 'warn' : data.is_crawler === false ? 'good' : 'neutral'}>
+              {data.is_crawler === true ? '已检测到' : data.is_crawler === false ? '未检测到' : '无数据'}
+            </IpStatus>],
           ]} />
         </DataPanel>
       )}
+
+      {children}
 
       {geo.length > 0 && (
         <DataPanel title="多源地理位置与地图">
@@ -229,10 +277,20 @@ export function NetCoffeePanel({ report, hidden, onLookup }: { report: IpReport;
           <div className="grid gap-3.5 md:grid-cols-2">
             <DataPanel title="全球威胁与垃圾邮件黑名单（DNSBL）">
               {platforms.length ? (
-                <Rows rows={platforms.map((item, i) => [
-                  textField(item.engine) ?? `名单 ${i + 1}`,
-                  item.listed === true ? '已命中' : ['ok', 'nxdomain'].includes(String(item.status)) ? '未命中' : '查询无有效结果',
-                ])} />
+                <>
+                  {checkedCount > 0 && (
+                    <div className="mt-3 space-y-2 rounded-xl bg-surface-2 px-3 py-2.5">
+                      <IpStatus tone={listedCount ? 'bad' : 'good'}>{listedCount} 项命中 / {checkedCount} 项有效结果</IpStatus>
+                      <IpMeterBar value={Math.round(listedCount / checkedCount * 100)} tone={listedCount ? 'bad' : 'good'} label="有效名单的命中比例" />
+                    </div>
+                  )}
+                  <Rows rows={platforms.map(({ label, listed }) => [
+                    label,
+                    <IpStatus tone={listed === true ? 'bad' : listed === false ? 'good' : 'neutral'}>
+                      {listed === true ? '已命中' : listed === false ? '未命中' : '无有效结果'}
+                    </IpStatus>,
+                  ])} />
+                </>
               ) : <p className={compactList + ' text-on-surface-2'}>暂无名单结果。</p>}
             </DataPanel>
             <DataPanel title="BGP 路由拓扑">

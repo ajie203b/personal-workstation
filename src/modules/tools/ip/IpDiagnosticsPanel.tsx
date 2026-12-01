@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Network, Radar, Route } from 'lucide-react'
 import { openExternal } from '@/lib/links'
 import { Button } from '@/shared/ui/Button'
+import { IpMeterBar } from './IpMetrics'
 import {
   loadDiagnostics, loadHostRecords, measureIpLatency, PING_CITIES, REFERENCE, reportUrl,
   type IpDiagnostics, type PingResult,
@@ -106,14 +107,23 @@ export function PingPanel({ ip }: { ip: string }) {
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {PING_CITIES.map(({ country, city, label }) => {
           const result = results?.find((item) => item.country === country && item.city.toLowerCase() === city.toLowerCase())
-          const latency = result?.latency === undefined ? null : `${result.latency.toFixed(1)} ms`
+          const latency = result?.latency
+          const loss = result?.loss
+          const tone = latency !== undefined ? latency < 80 ? 'good' : latency < 180 ? 'warn' : 'bad'
+            : result ? 'bad' : 'neutral'
           return (
-            <div key={city} className="rounded-xl bg-surface-2 px-3 py-2">
+            <div key={city} className="rounded-xl border border-outline/75 bg-surface-2 px-3 py-2.5">
               <dt className="text-xs text-on-surface-2">{label}</dt>
-              <dd className="mt-1 text-sm font-medium tabular-nums">
-                {busy ? '测试中' : latency ?? (result ? '未收到回应' : results ? '无可用探针' : '—')}
+              <dd data-tone={tone} className="ip-tone ip-tone-text mt-1 text-base font-bold tabular-nums">
+                {busy ? '测试中' : latency !== undefined ? <>{latency.toFixed(1)} <span className="text-xs font-medium">ms</span></>
+                  : result ? '未收到回应' : results ? '无可用探针' : '—'}
               </dd>
-              {result?.loss !== undefined && <dd className="text-xs text-on-surface-2">丢包 {result.loss}%</dd>}
+              {loss !== undefined && (
+                <dd className="mt-1.5 space-y-1 text-xs text-on-surface-2">
+                  <span>丢包 {loss}%</span>
+                  <IpMeterBar value={loss} tone={loss >= 50 ? 'bad' : loss > 0 ? 'warn' : 'good'} label={`${label}丢包率`} />
+                </dd>
+              )}
             </div>
           )
         })}

@@ -235,7 +235,7 @@ function purityScore(risk: Risk | null): number | null {
   return Math.max(0, 100 - (hosting ? 20 : 0) - anonymity - reputation)
 }
 
-export async function lookupIp(input: string, signal?: AbortSignal): Promise<IpReport> {
+export async function lookupIp(input: string, signal?: AbortSignal, onCurrentIp?: (ip: string) => void): Promise<IpReport> {
   const target = input.trim() ? normalizeIp(input) : ''
   if (target === null) throw new Error('请输入单个有效的 IPv4 或 IPv6 地址。')
 
@@ -248,6 +248,7 @@ export async function lookupIp(input: string, signal?: AbortSignal): Promise<IpR
     ip = geo?.ip ?? responseIp(fallback?.ip) ?? ''
     if (!ip) throw new Error('无法识别当前公网出口。请检查网络后重试，或手动输入 IP。')
   }
+  if (!target && !signal?.aborted) onCurrentIp?.(ip)
 
   const [geo, { risk, listed }, data] = await Promise.all([
     geoRequest,

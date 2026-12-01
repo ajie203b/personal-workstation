@@ -49,6 +49,27 @@ describe('IP 出口检测', () => {
     expect(fetchIp.mock.calls.map(([url]) => url)).toContain('https://ipwho.is/8.8.8.8')
   })
 
+  it('在详细报告返回前通知当前出口，指定 IP 查询时不通知', async () => {
+    const onCurrentIp = vi.fn()
+    let finishReport!: (response: Response) => void
+    const pendingReport = new Promise<Response>((resolve) => { finishReport = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/cdn-cgi/trace')) return new Response('ip=8.8.8.8\n')
+      if (url.startsWith('https://ipwho.is/')) return Response.json(geo)
+      return url.includes('/api/ip/lookup/') ? pendingReport : Response.json(risk)
+    }))
+
+    const lookup = lookupIp('', undefined, onCurrentIp)
+    try {
+      await vi.waitFor(() => expect(onCurrentIp).toHaveBeenCalledExactlyOnceWith('8.8.8.8'))
+    } finally {
+      finishReport(Response.json({ ip: geo.ip, trust_score: 63 }))
+      await lookup
+    }
+    await lookupIp('8.8.8.8', undefined, onCurrentIp)
+    expect(onCurrentIp).toHaveBeenCalledTimes(1)
+  })
+
   it('风险来源缺字段时保留未知项，不给出高分', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.startsWith('https://ipwho.is/')
       ? geo

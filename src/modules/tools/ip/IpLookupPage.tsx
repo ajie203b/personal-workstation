@@ -11,6 +11,7 @@ import { lookupIp, NETWORK_TYPES, RISK_LABELS, type IpReport } from './ipLookup'
 import { IpDiagnosticsPanel, IpReferenceLinks, ObservedPortPanel, PingPanel } from './IpDiagnosticsPanel'
 import { NetCoffeePanel } from './NetCoffeePanel'
 import { numberField, recordField, scoreTier, sourceScore, textField } from './netCoffee'
+import { IpScoreRing, IpStatus, scoreTone } from './IpMetrics'
 
 const card = 'min-w-0 rounded-2xl border border-outline/80 bg-surface'
 const valueClass = 'min-w-0 [overflow-wrap:anywhere] text-sm font-medium'
@@ -31,15 +32,22 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
       : hasRisk || listed === true ? '发现风险信号'
       : score === 100 ? '未发现风险信号'
         : listed === false ? '基础名单未命中' : '风险数据不足'
-  const tone = bogon ? 'text-on-surface-2'
-    : originalScore !== null ? originalScore >= 80 ? 'text-ok' : originalScore < 25 ? 'text-danger' : 'text-on-surface-2'
-      : hasRisk || listed === true ? 'text-danger' : score === 100 ? 'text-ok' : 'text-on-surface-2'
+  const tone = bogon ? 'neutral'
+    : originalScore !== null ? scoreTone(originalScore)
+      : hasRisk || listed === true ? 'warn' : score === 100 || listed === false ? 'good' : 'neutral'
   const location = (reference ? [reference.country, reference.region, reference.city].map(textField) : [geo?.country, geo?.region, geo?.city]).filter(Boolean).join(' · ')
   const coordinates = geo?.latitude !== undefined && geo.longitude !== undefined
     ? `${geo.latitude.toFixed(4)}, ${geo.longitude.toFixed(4)}` : undefined
   const originalNetwork = textField(recordField(reference?.ai_verdict).label)
   const network = originalNetwork ?? (risk ? NETWORK_TYPES[risk.network] : '类型未知')
   const originalFlags = { hosting: reference?.is_datacenter, proxy: reference?.is_proxy, vpn: reference?.is_vpn, tor: reference?.is_tor }
+  const signals = (Object.keys(RISK_LABELS) as Array<keyof typeof RISK_LABELS>).map((key) => {
+    const flag = key === 'spamhaus' || key === 'abuse' ? undefined : originalFlags[key]
+    return { key, hit: bogon ? null : typeof flag === 'boolean' ? flag : risk?.flags[key] ?? null }
+  })
+  const hits = signals.filter(({ hit }) => hit === true).length
+  const asn = formatAsn(numberField(reference?.asn) ?? geo?.asn ?? risk?.asn)
+  const organization = textField(reference?.isp) ?? textField(reference?.company_name) ?? geo?.isp ?? risk?.organization
   const asnMatch = geo?.asn !== undefined && risk?.asn !== undefined
     ? geo.asn === risk.asn ? '两家来源的 ASN 一致' : '两家来源的 ASN 不一致' : null
 
@@ -53,9 +61,6 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
   }
 
   const detailRows = [
-    ['地理位置', location],
-    ['运营商 / 组织', textField(reference?.isp) ?? textField(reference?.company_name) ?? geo?.isp ?? risk?.organization],
-    ['ASN', formatAsn(numberField(reference?.asn) ?? geo?.asn ?? risk?.asn)],
     ['时区', geo?.timezone],
     ['估算坐标', coordinates],
     ...(!hidden ? [['反向 DNS', textField(reference?.rdns) ?? risk?.hostname]] : []),
@@ -64,13 +69,13 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
   return (
     <div className="grid gap-3.5">
       <section aria-labelledby="ip-result-heading" className={cn(card, 'overflow-hidden')}>
-        <div className="grid gap-5 bg-linear-to-br from-primary-soft/70 via-surface to-surface p-4 sm:grid-cols-[minmax(0,1fr)_minmax(190px,0.45fr)] sm:items-center sm:gap-7 sm:p-6">
+        <div className="grid gap-4 bg-linear-to-br from-primary-soft/75 via-surface to-surface px-4 pt-4 pb-4 sm:grid-cols-[minmax(0,1fr)_minmax(218px,0.65fr)] sm:items-center sm:gap-6 sm:px-6 sm:pt-6">
           <div className="min-w-0">
             <h2 id="ip-result-heading" className="flex items-center gap-2 text-sm font-semibold text-on-surface-2">
               <Globe2 size={16} aria-hidden /> 查询结果
             </h2>
-            <div className="mt-2 flex items-center gap-1.5">
-              <span className="min-w-0 font-mono text-xl leading-tight font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl">
+            <div className="mt-1 flex items-center gap-1.5">
+              <span className="min-w-0 font-mono text-2xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-[29px]">
                 {hidden ? 'IP 已隐藏' : ip}
               </span>
               {!hidden && (
@@ -79,64 +84,54 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
                 </Button>
               )}
             </div>
-            <p className="mt-2 flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-on-surface-2">
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-on-surface-2">
               <span className="rounded-md bg-surface/90 px-2 py-1 font-medium ring-1 ring-outline/80">{ip.includes(':') ? 'IPv6' : 'IPv4'}</span>
-              <span className="py-1 font-medium">{network}</span>
+              <span className="rounded-md bg-primary-soft px-2 py-1 font-semibold text-primary">{network}</span>
             </p>
           </div>
 
-          <div className="border-t border-outline/80 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
-            <p className="text-xs font-semibold text-on-surface-2">出口纯净度</p>
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
-              <span className="text-4xl leading-none font-bold tracking-tight tabular-nums">{score ?? '—'}</span>
-              {score !== null && <span className="text-xs text-on-surface-2">/ 100</span>}
+          <div className="flex min-w-0 items-center gap-3.5 border-t border-outline/80 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5">
+            <IpScoreRing value={bogon ? null : score} max={100} label="出口纯净度" />
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-sm font-semibold">出口纯净度</p>
+              <IpStatus tone={tone}>{verdict}</IpStatus>
+              {originalScore !== null && <p className="text-xs text-on-surface-2">Net.Coffee 原站评分</p>}
             </div>
-            {score !== null && (
-              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden>
-                <div className={cn('h-full rounded-full', score === 100 ? 'bg-ok' : 'bg-primary')} style={{ width: `${score}%` }} />
-              </div>
-            )}
-            <p className={cn('mt-2 text-xs font-medium', tone)}>{verdict}</p>
-            {originalScore !== null && <p className="mt-1 text-xs text-on-surface-2">Net.Coffee 原站评分</p>}
           </div>
         </div>
+        <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)] gap-px border-t border-outline/80 bg-outline/70 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.55fr)]">
+          {[
+            ['地理位置', location],
+            ['运营商 / 组织', organization],
+            ['ASN', asn],
+          ].map(([label, value], index) => (
+            <div key={label} className={cn('min-w-0 bg-surface px-4 py-2.5 sm:px-5 sm:py-3', index === 0 && 'col-span-2 sm:col-span-1')}>
+              <dt className="text-xs text-on-surface-2">{label}</dt>
+              <dd className="mt-0.5 text-sm font-semibold [overflow-wrap:anywhere]">{value || '—'}</dd>
+            </div>
+          ))}
+        </dl>
       </section>
 
-      <div className="grid gap-3.5 sm:grid-cols-2">
-        <section aria-labelledby="ip-location-heading" className={cn(card, 'p-4 sm:p-5')}>
-          <h2 id="ip-location-heading" className="flex items-center gap-2 text-sm font-semibold">
-            <MapPin size={17} className="text-primary" aria-hidden /> 归属信息
-          </h2>
+      <div className="grid gap-3.5 sm:grid-cols-2 sm:items-start">
+        <section aria-labelledby="ip-risk-heading" className={cn(card, 'p-4 sm:col-start-2 sm:row-start-1 sm:p-5')}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="ip-risk-heading" className="flex items-center gap-2 text-sm font-semibold">
+              <ShieldCheck size={17} className="text-primary" aria-hidden /> 风险信号
+            </h2>
+            {hits > 0 && <IpStatus tone={signals.some(({ key, hit }) => key !== 'hosting' && hit) ? 'bad' : 'warn'}>{hits} 项命中</IpStatus>}
+          </div>
           <dl className="mt-2 divide-y divide-outline/65">
-            {detailRows.map(([label, value]) => (
-              <div key={label} className="grid grid-cols-[5.75rem_minmax(0,1fr)] items-baseline gap-2 py-2.5">
-                <dt className="text-xs text-on-surface-2">{label}</dt>
-                <dd className={valueClass}>{value || '—'}</dd>
+            {signals.map(({ key, hit }) => (
+              <div key={key} className="flex items-center justify-between gap-2 py-2">
+                <dt className="text-sm">{RISK_LABELS[key]}</dt>
+                <dd className="shrink-0">
+                  <IpStatus tone={hit === true ? key === 'hosting' ? 'warn' : 'bad' : hit === false ? 'good' : 'neutral'}>
+                    {hit === true ? '已命中' : hit === false ? '未命中' : '无数据'}
+                  </IpStatus>
+                </dd>
               </div>
             ))}
-          </dl>
-        </section>
-
-        <section aria-labelledby="ip-risk-heading" className={cn(card, 'p-4 sm:p-5')}>
-          <h2 id="ip-risk-heading" className="flex items-center gap-2 text-sm font-semibold">
-            <ShieldCheck size={17} className="text-primary" aria-hidden /> 风险信号
-          </h2>
-          <dl className="mt-2 divide-y divide-outline/65">
-            {(Object.entries(RISK_LABELS) as [keyof typeof RISK_LABELS, string][]).map(([key, label]) => {
-              const flag = key === 'spamhaus' || key === 'abuse' ? undefined : originalFlags[key]
-              const hit = bogon ? null : typeof flag === 'boolean' ? flag : risk?.flags[key] ?? null
-              return (
-                <div key={key} className="flex items-center justify-between gap-2 py-2.5">
-                  <dt className="text-sm">{label}</dt>
-                  <dd className={cn(
-                    'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
-                    hit === true ? 'bg-danger/10 text-danger' : 'bg-surface-2 text-on-surface-2',
-                  )}>
-                    {hit === true ? '已命中' : hit === false ? '未命中' : '无数据'}
-                  </dd>
-                </div>
-              )
-            })}
           </dl>
           {listed !== null && (
             <p className="mt-2 text-xs leading-relaxed text-on-surface-2">
@@ -144,29 +139,44 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
             </p>
           )}
         </section>
-      </div>
 
-      <section aria-labelledby="ip-sources-heading" className={cn(card, 'px-4 py-3.5 sm:px-5')}>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h2 id="ip-sources-heading" className="text-sm font-semibold">数据来源</h2>
-          {asnMatch && <p className="text-xs text-on-surface-2">{asnMatch}</p>}
+        <div className="grid min-w-0 gap-3.5 sm:col-start-1 sm:row-start-1">
+          <section aria-labelledby="ip-location-heading" className={cn(card, 'p-4 sm:p-5')}>
+            <h2 id="ip-location-heading" className="flex items-center gap-2 text-sm font-semibold">
+              <MapPin size={17} className="text-primary" aria-hidden /> 网络位置与解析
+            </h2>
+            <dl className="mt-2 divide-y divide-outline/65">
+              {detailRows.map(([label, value]) => (
+                <div key={label} className="grid grid-cols-[5.75rem_minmax(0,1fr)] items-baseline gap-2 py-2.5">
+                  <dt className="text-xs text-on-surface-2">{label}</dt>
+                  <dd className={valueClass}>{value || '—'}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <section aria-labelledby="ip-sources-heading" className={cn(card, 'px-4 py-3.5 sm:px-5')}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h2 id="ip-sources-heading" className="text-sm font-semibold">数据来源</h2>
+              {asnMatch && <IpStatus tone={geo?.asn === risk?.asn ? 'good' : 'warn'}>{asnMatch}</IpStatus>}
+            </div>
+            <dl className="mt-2 grid gap-2 text-sm lg:grid-cols-2">
+              <div className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5">
+                <dt className="font-medium">{geo?.source ?? 'IP 归属'}</dt>
+                <dd className="mt-0.5 text-xs leading-relaxed [overflow-wrap:anywhere] text-on-surface-2">
+                  {geo ? [formatAsn(geo.asn), geo.isp].filter(Boolean).join(' · ') || '已返回归属数据' : '归属数据暂不可用'}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5">
+                <dt className="font-medium">Blackbox</dt>
+                <dd className="mt-0.5 text-xs leading-relaxed [overflow-wrap:anywhere] text-on-surface-2">
+                  {risk ? [formatAsn(risk.asn), risk.organization].filter(Boolean).join(' · ') || '已返回风险数据'
+                    : listed !== null ? '仅返回基础名单结果' : '风险数据暂不可用'}
+                </dd>
+              </div>
+            </dl>
+          </section>
         </div>
-        <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-          <div className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5">
-            <dt className="font-medium">{geo?.source ?? 'IP 归属'}</dt>
-            <dd className="mt-0.5 text-xs leading-relaxed [overflow-wrap:anywhere] text-on-surface-2">
-              {geo ? [formatAsn(geo.asn), geo.isp].filter(Boolean).join(' · ') || '已返回归属数据' : '归属数据暂不可用'}
-            </dd>
-          </div>
-          <div className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5">
-            <dt className="font-medium">Blackbox</dt>
-            <dd className="mt-0.5 text-xs leading-relaxed [overflow-wrap:anywhere] text-on-surface-2">
-              {risk ? [formatAsn(risk.asn), risk.organization].filter(Boolean).join(' · ') || '已返回风险数据'
-                : listed !== null ? '仅返回基础名单结果' : '风险数据暂不可用'}
-            </dd>
-          </div>
-        </dl>
-      </section>
+      </div>
 
       {originalScore === null && <details className="px-1 text-xs leading-relaxed text-on-surface-2">
         <summary className="w-fit cursor-pointer py-2 font-medium text-primary">评分怎么算</summary>
@@ -197,7 +207,9 @@ export function IpLookupPage() {
     setError('')
     setReport(null)
     try {
-      const result = await lookupIp(value, controller.signal)
+      const result = await lookupIp(value, controller.signal, (address) => {
+        setInput((current) => current.trim() ? current : address)
+      })
       if (!controller.signal.aborted) setReport(result)
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '查询失败，请重试。')
@@ -276,11 +288,19 @@ export function IpLookupPage() {
             <Button type="submit" variant="primary" state={pending ? 'loading' : 'idle'} className="min-h-11 flex-1 whitespace-nowrap sm:min-w-32">
               <Search size={16} aria-hidden /> {input.trim() ? '查询 IP' : '检测当前出口'}
             </Button>
-            {pending && <Button variant="outline" onClick={cancel} className="min-h-11">取消</Button>}
+            {pending ? <Button variant="outline" onClick={cancel} className="min-h-11">取消</Button>
+              : input.trim() && (
+                <Button variant="outline" className="min-h-11 whitespace-nowrap" onClick={() => {
+                  setInput('')
+                  void runLookup('')
+                }}>
+                  <Globe2 size={15} aria-hidden /> 查当前出口
+                </Button>
+              )}
           </div>
         </div>
         <p id="ip-lookup-help" className="mt-3 text-xs leading-relaxed text-on-surface-2">
-          打开工具会检测当前公网出口，也可以输入地址查询。评分和详细报告优先使用 Net.Coffee。
+          自动填入当前公网出口，也可输入其他 IPv4 或 IPv6 地址。评分和详细报告优先使用 Net.Coffee。
         </p>
       </form>
 
@@ -290,10 +310,9 @@ export function IpLookupPage() {
       </div>
       {report && <LookupResult report={report} hidden={hidden} />}
       {report && (report.reference ? (
-        <>
+        <NetCoffeePanel report={report} hidden={hidden} onLookup={lookupNeighbor}>
           {report.reference.is_bogon !== true && <><PingPanel ip={report.ip} /><ObservedPortPanel ip={report.ip} /></>}
-          <NetCoffeePanel report={report} hidden={hidden} onLookup={lookupNeighbor} />
-        </>
+        </NetCoffeePanel>
       ) : <IpDiagnosticsPanel report={report} hidden={hidden} />)}
       <IpReferenceLinks ip={hidden ? undefined : report?.ip} />
     </div>

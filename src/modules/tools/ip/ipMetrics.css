@@ -1,0 +1,46 @@
+.ip-tone {
+  --ip-fg: var(--on-surface-2);
+  --ip-fill: var(--p3);
+  --ip-soft: color-mix(in srgb, var(--ip-fill) 12%, var(--surface));
+}
+
+.ip-tone[data-tone="good"] {
+  --ip-fg: var(--tool-badge-ok);
+  --ip-fill: #0b9e70;
+}
+
+.ip-tone[data-tone="warn"] {
+  --ip-fg: #87520c;
+  --ip-fill: #d39116;
+}
+
+.ip-tone[data-tone="bad"] {
+  --ip-fg: #b4232d;
+  --ip-fill: var(--danger);
+}
+
+.dark .ip-tone[data-tone="good"] {
+  --ip-fill: var(--ok);
+}
+
+.dark .ip-tone[data-tone="warn"] {
+  --ip-fg: #f7c65b;
+  --ip-fill: var(--p1);
+}
+
+.dark .ip-tone[data-tone="bad"] {
+  --ip-fg: var(--danger);
+}
+
+.ip-tone-text,
+.ip-status {
+  color: var(--ip-fg);
+}
+
+.ip-status {
+  background-color: var(--ip-soft);
+}
+
+.ip-meter-fill {
+  background-color: var(--ip-fill);
+}
