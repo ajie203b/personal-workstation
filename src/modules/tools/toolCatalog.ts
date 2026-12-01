@@ -3,6 +3,7 @@ import {
   IconToolArchive,
   IconToolDownload,
   IconToolIdPhoto,
+  IconToolIp,
   IconToolMath,
   IconToolNovel,
   IconToolOcr,
@@ -79,6 +80,15 @@ export const TOOL_CATALOG: ToolEntry[] = [
     category: 'utility',
     offline: true,
     keywords: 'qr code barcode scan wifi vcard svg png 二维码 扫码 生成',
+  },
+  {
+    to: '/tools/ip',
+    icon: IconToolIp,
+    title: 'IP 纯净度检测',
+    sub: '查询梯子公网出口、网络类型与风险记录',
+    category: 'utility',
+    offline: false,
+    keywords: 'ip ipv4 ipv6 asn vpn proxy tor 梯子 公网 节点 出口 纯净度 代理 风险 黑名单',
   },
   {
     to: '/tools/article',

@@ -172,6 +172,7 @@ select:focus-visible {
 [data-tool-icon="idphoto"] { --tool-tint: #23799b; }
 [data-tool-icon="ocr"] { --tool-tint: #247b65; }
 [data-tool-icon="qr"] { --tool-tint: #56589b; }
+[data-tool-icon="ip"] { --tool-tint: #257786; }
 [data-tool-icon="article"] { --tool-tint: #946319; }
 [data-tool-icon="report"] { --tool-tint: #775598; }
 [data-tool-icon="media"] { --tool-tint: #94557e; }

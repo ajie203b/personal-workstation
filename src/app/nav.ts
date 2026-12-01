@@ -28,6 +28,7 @@ export const PAGE_TITLE: Record<string, string> = {
   '/tools/njust-report': 'NJUST 报告排版',
   '/tools/media': '无水印下载',
   '/tools/qrcode': '二维码',
+  '/tools/ip': 'IP 纯净度检测',
   '/tools/pdf': 'PDF 工具箱',
   '/tools/article': '文章离线',
   '/tools/idphoto': '证件照 / 报名照',

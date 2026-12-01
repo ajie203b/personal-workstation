@@ -154,6 +154,12 @@ export const IconToolArticle = makeStroke(
     <path d="M16 4v5l1.5-1L19 9V4" fill="currentColor" stroke="none" />
   </>, 'article',
 )
+export const IconToolIp = makeStroke(
+  <>
+    <path d="M12 3 5 6v5c0 4.4 2.7 7.8 7 10 4.3-2.2 7-5.6 7-10V6z" fill="currentColor" fillOpacity=".14" />
+    <path d="M7.8 12h2.3l1.2-2.6 1.5 4.8 1.2-2.2h2.2" />
+  </>, 'ip',
+)
 export const IconToolIdPhoto = makeStroke(
   <>
     <rect x="3" y="5" width="18" height="14" rx="2.5" fill="currentColor" fillOpacity=".14" />
