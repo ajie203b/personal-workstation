@@ -133,6 +133,8 @@ struct Transfers {
     error: Option<String>,
     target: DownloadTarget,
     last_saved_path: Option<String>,
+    revision: u32,
+    transfer_target: Option<DownloadTarget>,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -158,7 +160,9 @@ struct Download {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Downloads {
-    items: Vec<Download>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    items: Option<Vec<Download>>,
+    revision: u32,
     downloading: bool,
     progress: Option<Progress>,
     error: Option<String>,
@@ -182,7 +186,7 @@ pub enum BrowserAction { Show, Resize, Hide, Back, Reload, Home }
 #[serde(rename_all = "camelCase")]
 pub enum BrowserOutcome { Ok, Exit }
 
-fn browser_url(url: &Url) -> bool {
+pub(super) fn browser_url(url: &Url) -> bool {
     url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
         && url.domain().is_some_and(|domain| {
             let host = domain.trim_end_matches('.');
@@ -204,7 +208,7 @@ fn archive_site(url: &Url) -> bool {
     ) && url.port().is_none()
 }
 
-fn public_ip(ip: IpAddr) -> bool {
+pub(super) fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => !matches!(ip.octets(),
             [0 | 10 | 127 | 224..=255, ..] | [100, 64..=127, ..] | [169, 254, ..]
@@ -370,6 +374,7 @@ fn download_event(webview: Webview, event: DownloadEvent<'_>) -> bool {
                 Ok(transfer) => {
                     *destination = transfer.temp.clone();
                     transfers.active = Some(transfer);
+                    transfers.transfer_target = Some(target);
                     transfers.error = None;
                     if target == DownloadTarget::Local { transfers.last_saved_path = None; }
                     true
@@ -386,6 +391,7 @@ fn download_event(webview: Webview, event: DownloadEvent<'_>) -> bool {
                 }
             }) { return true; }
             let Some(task) = transfers.active.take() else { return true };
+            transfers.transfer_target = None;
             let max_bytes = if task.target == DownloadTarget::Local { MAX_LOCAL_BYTES } else { MAX_BYTES };
             let error = match fs::metadata(&task.temp) {
                 Ok(meta) if success && meta.len() > max_bytes => Some(
@@ -395,8 +401,12 @@ fn download_event(webview: Webview, event: DownloadEvent<'_>) -> bool {
                 Ok(meta) if success && meta.len() > 0 && fs::rename(&task.temp, &task.ready).is_ok() => None,
                 _ => Some("下载未完成，请回到网页重试"),
             };
-            if error.is_none() && task.target == DownloadTarget::Local {
-                transfers.last_saved_path = Some(task.ready.to_string_lossy().into_owned());
+            if error.is_none() {
+                if task.target == DownloadTarget::Local {
+                    transfers.last_saved_path = Some(task.ready.to_string_lossy().into_owned());
+                } else {
+                    transfers.revision = transfers.revision.wrapping_add(1);
+                }
             }
             transfers.error = error.map(str::to_owned);
             if error.is_some() { remove_partial(&task); }
@@ -473,9 +483,11 @@ async fn save_direct(app: &AppHandle, url: Url, name: String, target: DownloadTa
     };
     let state = app.state::<ArchiveState>();
     let result: Result<(), &'static str> = async {
-        let mut file = BufWriter::new(fs::File::create(&task.temp).map_err(|_| "无法创建下载文件")?);
+        let mut file = BufWriter::with_capacity(128 * 1024, fs::File::create(&task.temp).map_err(|_| "无法创建下载文件")?);
         let mut received = 0u64;
-        let mut header = Vec::new();
+        let mut header = Vec::with_capacity(1024);
+        let mut header_checked = false;
+        let mut last_reported = 0;
         while let Some(chunk) = response.chunk().await.map_err(|_| "下载中断，请重新复制链接后重试")? {
             received += chunk.len() as u64;
             if received > max_bytes {
@@ -485,14 +497,25 @@ async fn save_direct(app: &AppHandle, url: Url, name: String, target: DownloadTa
                     "文件超过 150 MB，请切换为「本地下载」后重试"
                 });
             }
-            let take = chunk.len().min(1024 - header.len());
-            header.extend_from_slice(&chunk[..take]);
+            if !header_checked {
+                let take = chunk.len().min(1024 - header.len());
+                header.extend_from_slice(&chunk[..take]);
+                if header.len() == 1024 {
+                    if !validate_download_header(extension, &header) {
+                        return Err("服务器返回的内容不是有效文件，请换一个下载地址");
+                    }
+                    header_checked = true;
+                }
+            }
             file.write_all(&chunk).map_err(|_| "无法写入下载文件")?;
-            if let Ok(mut transfers) = state.0.lock() {
-                transfers.direct = Some(Progress { received, total });
+            if last_reported == 0 || received - last_reported >= 128 * 1024 {
+                if let Ok(mut transfers) = state.0.lock() {
+                    transfers.direct = Some(Progress { received, total });
+                }
+                last_reported = received;
             }
         }
-        if !validate_download_header(extension, &header) {
+        if !header_checked && !validate_download_header(extension, &header) {
             return Err("服务器返回的内容不是有效文件，请换一个下载地址");
         }
         file.flush().map_err(|_| "无法保存下载文件")?;
@@ -535,6 +558,7 @@ fn queue_direct_download(app: &AppHandle, url: Url, name: String, target_overrid
         if transfers.active.is_some() || transfers.direct.is_some() { return Err("请等当前文件下载完成后再试".into()); }
         let chosen = target_override.unwrap_or(transfers.target);
         transfers.direct = Some(Progress::default());
+        transfers.transfer_target = Some(chosen);
         transfers.error = None;
         if chosen == DownloadTarget::Local { transfers.last_saved_path = None; }
         chosen
@@ -544,10 +568,12 @@ fn queue_direct_download(app: &AppHandle, url: Url, name: String, target_overrid
         let result = save_direct(&app, url, name, target).await;
         if let Ok(mut transfers) = app.state::<ArchiveState>().0.lock() {
             transfers.direct = None;
+            transfers.transfer_target = None;
             match result {
                 Ok(saved_path) => {
                     transfers.error = None;
                     if saved_path.is_some() { transfers.last_saved_path = saved_path; }
+                    else { transfers.revision = transfers.revision.wrapping_add(1); }
                 }
                 Err(error) => {
                     transfers.error = Some(error);
@@ -629,23 +655,35 @@ pub async fn archive_browser(app: AppHandle, action: BrowserAction, bounds: Opti
 }
 
 #[tauri::command]
-pub async fn archive_downloads(app: AppHandle) -> Result<Downloads, String> {
-    let root = archive_root(&app)?;
-    let mut items: Vec<_> = fs::read_dir(&root).map_err(|_| "无法读取下载列表")?
-        .filter_map(Result::ok)
-        .filter_map(|entry| ready_book(&root, entry.file_name().to_str()?).map(|(book, _)| book))
-        .collect();
-    items.sort_unstable_by(|a, b| b.id.cmp(&a.id));
+pub async fn archive_downloads(app: AppHandle, known_revision: Option<u32>) -> Result<Downloads, String> {
     let state = app.state::<ArchiveState>();
-    let transfers = state.0.lock().map_err(|_| "无法读取下载状态")?;
-    Ok(Downloads {
-        items,
-        downloading: transfers.active.is_some() || transfers.direct.is_some(),
-        progress: transfers.direct.clone(),
-        error: transfers.error.clone(),
-        target: transfers.target,
-        last_saved_path: transfers.last_saved_path.clone(),
-    })
+    let (mut result, browser_temp) = {
+        let transfers = state.0.lock().map_err(|_| "无法读取下载状态")?;
+        (Downloads {
+            items: None,
+            revision: transfers.revision,
+            downloading: transfers.active.is_some() || transfers.direct.is_some(),
+            progress: transfers.direct.clone(),
+            error: transfers.error.clone(),
+            target: transfers.transfer_target.unwrap_or(transfers.target),
+            last_saved_path: transfers.last_saved_path.clone(),
+        }, transfers.active.as_ref().map(|task| task.temp.clone()))
+    };
+    if let Some(path) = browser_temp {
+        result.progress = Some(Progress { received: fs::metadata(path).map_or(0, |meta| meta.len()), total: None });
+    }
+    if known_revision != Some(result.revision) {
+        result.items = Some(tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Download>, String> {
+            let root = archive_root(&app)?;
+            let mut items: Vec<_> = fs::read_dir(&root).map_err(|_| "无法读取下载列表")?
+                .filter_map(Result::ok)
+                .filter_map(|entry| ready_book(&root, entry.file_name().to_str()?).map(|(book, _)| book))
+                .collect();
+            items.sort_unstable_by(|a, b| b.id.cmp(&a.id));
+            Ok(items)
+        }).await.map_err(|_| "无法读取下载列表")??);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -700,6 +738,9 @@ pub async fn archive_open_downloads_dir(app: AppHandle) -> Result<(), String> {
 pub async fn archive_download_remove(app: AppHandle, id: String) -> Result<(), String> {
     let (_, path) = ready_book(&archive_root(&app)?, &id).ok_or("下载的文件已不存在")?;
     fs::remove_file(&path).map_err(|_| "无法清理下载文件")?;
+    if let Ok(mut transfers) = app.state::<ArchiveState>().0.lock() {
+        transfers.revision = transfers.revision.wrapping_add(1);
+    }
     if let Some(dir) = path.parent() {
         let _ = fs::remove_file(dir.join("name.txt"));
         let _ = fs::remove_dir(dir);

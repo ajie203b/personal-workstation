@@ -25,11 +25,24 @@ vi.mock('./native', () => ({ isTauri: () => tauriMode }))
 import {
   archiveFileExt,
   canImportArchiveBook,
+  listArchiveDownloads,
   readArchiveDownload,
   saveArchiveDownloadToLocal,
 } from './archiveBrowser'
 
 describe('archiveBrowser helpers', () => {
+  it('retains the book list on progress-only responses and replaces it when the revision changes', async () => {
+    tauriMode = true
+    invoke.mockResolvedValueOnce({ items: [{ id: '1', name: 'demo.pdf', size: 21 }], downloading: false, revision: 1 })
+    const previous = await listArchiveDownloads()
+    invoke.mockResolvedValueOnce({ downloading: true, progress: { received: 7, total: 21 }, revision: 1 })
+    const progress = await listArchiveDownloads(previous)
+    expect(invoke).toHaveBeenLastCalledWith('archive_downloads', { knownRevision: 1 })
+    expect(progress.items).toBe(previous.items)
+    expect(progress.progress?.received).toBe(7)
+    invoke.mockResolvedValueOnce({ items: [], downloading: false, revision: 2 })
+    expect((await listArchiveDownloads(progress)).items).toEqual([])
+  })
   it('extracts lowercase extensions and classifies Kairos-importable formats', () => {
     expect(archiveFileExt('知乎 5000 斩!!【卷三】.mobi')).toBe('mobi')
     expect(archiveFileExt('Book.AZW3')).toBe('azw3')

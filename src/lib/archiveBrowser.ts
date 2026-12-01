@@ -12,16 +12,19 @@ export interface ArchiveBook {
 
 export interface ArchiveDownloads {
   items: ArchiveBook[]
+  revision?: number
   downloading: boolean
-  progress?: { received: number; total: number | null } | null
+  progress?: { received: number; total?: number | null } | null
   error?: string | null
   target?: ArchiveDownloadTarget
   lastSavedPath?: string | null
 }
 
+type ArchiveSnapshot = Omit<ArchiveDownloads, 'items'> & { items?: ArchiveBook[] | null }
+
 interface ArchiveBrowserPlugin {
   open(): Promise<void>
-  list(): Promise<ArchiveDownloads>
+  list(options: { knownRevision?: number }): Promise<ArchiveSnapshot>
   file(options: { id: string }): Promise<{ uri: string }>
   saveToLocal(options: { id: string }): Promise<{ path: string }>
   remove(options: { id: string }): Promise<void>
@@ -69,8 +72,16 @@ export function setDesktopArchiveTarget(target: ArchiveDownloadTarget): Promise<
   return invoke('archive_set_target', { target })
 }
 
-export function listArchiveDownloads(): Promise<ArchiveDownloads> {
-  return isTauri() ? invoke('archive_downloads') : android.list()
+export async function listArchiveDownloads(previous?: ArchiveDownloads): Promise<ArchiveDownloads> {
+  const options = { knownRevision: previous?.revision }
+  const snapshot = await (isTauri() ? invoke<ArchiveSnapshot>('archive_downloads', options) : android.list(options))
+  if (previous && !snapshot.items && snapshot.revision === previous.revision &&
+    snapshot.downloading === previous.downloading && snapshot.error === previous.error &&
+    snapshot.target === previous.target && snapshot.lastSavedPath === previous.lastSavedPath &&
+    snapshot.progress?.received === previous.progress?.received && snapshot.progress?.total === previous.progress?.total) {
+    return previous
+  }
+  return { ...snapshot, items: snapshot.items ?? previous?.items ?? [] }
 }
 
 export function downloadArchiveLink(link: string, target?: ArchiveDownloadTarget): Promise<void> {

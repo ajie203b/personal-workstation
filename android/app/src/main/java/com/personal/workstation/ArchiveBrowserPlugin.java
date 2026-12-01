@@ -59,6 +59,8 @@ import okhttp3.ResponseBody;
 public class ArchiveBrowserPlugin extends Plugin {
     private static final String HOME = "https://annas-archive.gd/";
     private static final String LOCAL_DIR_NAME = "个人工作站";
+    private static final String TARGET_PREF = "download-target";
+    private static final String[] TARGETS = {"ask", "app", "local"};
     private static final long MAX_APP_BYTES = 150L * 1024 * 1024;
     private static final long MAX_LOCAL_BYTES = 500L * 1024 * 1024;
     private static final Object TRANSFER_LOCK = new Object();
@@ -81,6 +83,10 @@ public class ArchiveBrowserPlugin extends Plugin {
     private static boolean downloading;
     private static String lastError;
     private static String lastSavedPath;
+    private static int revision;
+    private static boolean targetLocal;
+    private static long received;
+    private static long contentSize;
     private Dialog dialog;
     private WebView web;
     private PluginCall browserCall;
@@ -132,6 +138,7 @@ public class ArchiveBrowserPlugin extends Plugin {
         addButton(toolbar, "上一页", () -> { if (web.canGoBack()) web.goBack(); });
         addButton(toolbar, "首页", () -> web.loadUrl(HOME));
         addButton(toolbar, "刷新", () -> web.reload());
+        addButton(toolbar, "位置", this::chooseDownloadTarget);
         addButton(toolbar, "下载列表", dialog::dismiss);
 
         // 独立 WebView 不注册 Capacitor 或任何网页可调用的原生接口。
@@ -164,6 +171,24 @@ public class ArchiveBrowserPlugin extends Plugin {
         button.setText(text);
         button.setOnClickListener(view -> action.run());
         toolbar.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+    }
+
+    private String preferredDownloadTarget() {
+        return getContext().getSharedPreferences("archive-browser", Context.MODE_PRIVATE).getString(TARGET_PREF, "ask");
+    }
+
+    private void chooseDownloadTarget() {
+        String current = preferredDownloadTarget();
+        int selected = Arrays.asList(TARGETS).indexOf(current);
+        new AlertDialog.Builder(getActivity())
+            .setTitle("默认下载位置")
+            .setSingleChoiceItems(new String[] {"每次询问", "Kairos 下载列表", "系统下载目录"}, selected, (picker, index) -> {
+                getContext().getSharedPreferences("archive-browser", Context.MODE_PRIVATE)
+                    .edit().putString(TARGET_PREF, TARGETS[index]).apply();
+                picker.dismiss();
+            })
+            .setNegativeButton("取消", null)
+            .show();
     }
 
     private static boolean browserUrl(Uri uri) {
@@ -317,6 +342,14 @@ public class ArchiveBrowserPlugin extends Plugin {
         }
 
         boolean readableInApp = KAIROS_READABLE_EXTENSIONS.contains(extension);
+        String resolvedMime = mimeForExtension(extension, mime);
+        String preferred = preferredDownloadTarget();
+        if ("local".equals(preferred) || ("app".equals(preferred) && bytes <= MAX_APP_BYTES)) {
+            getActivity().runOnUiThread(() -> {
+                if (!getActivity().isFinishing()) beginDownload(url, userAgent, name, extension, resolvedMime, bytes, "local".equals(preferred));
+            });
+            return;
+        }
         String sizeText = formatBytes(bytes);
         StringBuilder message = new StringBuilder();
         message.append(name);
@@ -328,14 +361,15 @@ public class ArchiveBrowserPlugin extends Plugin {
             message.append("该格式暂不支持在 Kairos 内直接阅读，推荐保存到手机本地后用其他阅读器打开；也可先存入软件下载列表。");
         }
 
-        String resolvedMime = mimeForExtension(extension, mime);
         getActivity().runOnUiThread(() -> {
             if (getActivity().isFinishing()) return;
             AlertDialog.Builder builder = new AlertDialog.Builder(getActivity())
                 .setTitle("选择下载位置")
                 .setMessage(message.toString())
                 .setNegativeButton("取消", null);
-            if (readableInApp) {
+            if (bytes > MAX_APP_BYTES) {
+                builder.setPositiveButton("保存到本地", (d, w) -> beginDownload(url, userAgent, name, extension, resolvedMime, bytes, true));
+            } else if (readableInApp) {
                 builder.setPositiveButton("下载到 Kairos", (d, w) -> beginDownload(url, userAgent, name, extension, resolvedMime, bytes, false));
                 builder.setNeutralButton("保存到本地", (d, w) -> beginDownload(url, userAgent, name, extension, resolvedMime, bytes, true));
             } else {
@@ -358,6 +392,9 @@ public class ArchiveBrowserPlugin extends Plugin {
             }
             downloading = true;
             lastError = null;
+            targetLocal = toLocal;
+            received = 0;
+            contentSize = bytes;
             if (toLocal) lastSavedPath = null;
         }
         Context context = getContext().getApplicationContext();
@@ -382,6 +419,37 @@ public class ArchiveBrowserPlugin extends Plugin {
         return head.startsWith("<!doctype html") || head.startsWith("<html") || head.startsWith("<head") || head.startsWith("<!--") && head.contains("<html");
     }
 
+    private static ResponseBody checkedBody(Response response, long maxBytes) throws IOException {
+        ResponseBody body = response.body();
+        if (!response.isSuccessful() || body == null) throw new IOException();
+        if (body.contentLength() > maxBytes) throw new FileTooLarge();
+        synchronized (TRANSFER_LOCK) { contentSize = body.contentLength(); }
+        return body;
+    }
+
+    private static void streamBook(ResponseBody body, OutputStream output, String extension, long maxBytes) throws IOException {
+        try (InputStream input = body.byteStream()) {
+            byte[] buffer = new byte[128 * 1024];
+            int headerLen = 0;
+            while (headerLen < 1024) {
+                int n = input.read(buffer, headerLen, 1024 - headerLen);
+                if (n < 0) break;
+                headerLen += n;
+            }
+            if (headerLen == 0 || looksLikeHtmlErrorPage(extension, buffer, headerLen)) throw new InvalidBookContent();
+            output.write(buffer, 0, headerLen);
+            long total = headerLen;
+            synchronized (TRANSFER_LOCK) { received = total; }
+            int size;
+            while ((size = input.read(buffer)) != -1) {
+                total += size;
+                if (total > maxBytes) throw new FileTooLarge();
+                output.write(buffer, 0, size);
+                synchronized (TRANSFER_LOCK) { received = total; }
+            }
+        }
+    }
+
     private static void downloadToApp(Context context, String url, String userAgent, String name, String extension) {
         File directory = null;
         boolean saved = false;
@@ -392,28 +460,10 @@ public class ArchiveBrowserPlugin extends Plugin {
             if (!directory.mkdir()) throw new IOException();
             File temp = new File(directory, "partial");
             try (Response response = requestFile(url, userAgent)) {
-                ResponseBody body = response.body();
-                if (!response.isSuccessful() || body == null) throw new IOException();
-                if (body.contentLength() > MAX_APP_BYTES) throw new FileTooLarge();
-                byte[] header = new byte[1024];
-                int headerLen = 0;
-                try (InputStream input = body.byteStream(); FileOutputStream output = new FileOutputStream(temp)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    long total = 0;
-                    int size;
-                    while ((size = input.read(buffer)) != -1) {
-                        total += size;
-                        if (total > MAX_APP_BYTES) throw new FileTooLarge();
-                        if (headerLen < header.length) {
-                            int take = Math.min(size, header.length - headerLen);
-                            System.arraycopy(buffer, 0, header, headerLen, take);
-                            headerLen += take;
-                        }
-                        output.write(buffer, 0, size);
-                    }
-                    if (total == 0) throw new IOException();
+                ResponseBody body = checkedBody(response, MAX_APP_BYTES);
+                try (FileOutputStream output = new FileOutputStream(temp)) {
+                    streamBook(body, output, extension, MAX_APP_BYTES);
                 }
-                if (looksLikeHtmlErrorPage(extension, header, headerLen)) throw new InvalidBookContent();
             }
             try (FileOutputStream output = new FileOutputStream(new File(directory, "name.txt"))) {
                 output.write(name.getBytes(StandardCharsets.UTF_8));
@@ -436,6 +486,7 @@ public class ArchiveBrowserPlugin extends Plugin {
             synchronized (TRANSFER_LOCK) {
                 downloading = false;
                 lastError = saved ? null : error;
+                if (saved) revision++;
             }
             if (!saved) {
                 String finalError = error;
@@ -448,34 +499,9 @@ public class ArchiveBrowserPlugin extends Plugin {
         boolean saved = false;
         String savedPath = null;
         String error = "下载未完成，请回到网页重试";
-        File temp = null;
-        try {
-            temp = File.createTempFile("archive-local-", ".part", context.getCacheDir());
-            try (Response response = requestFile(url, userAgent)) {
-                ResponseBody body = response.body();
-                if (!response.isSuccessful() || body == null) throw new IOException();
-                if (body.contentLength() > MAX_LOCAL_BYTES) throw new FileTooLarge();
-                byte[] header = new byte[1024];
-                int headerLen = 0;
-                try (InputStream input = body.byteStream(); FileOutputStream output = new FileOutputStream(temp)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    long total = 0;
-                    int size;
-                    while ((size = input.read(buffer)) != -1) {
-                        total += size;
-                        if (total > MAX_LOCAL_BYTES) throw new FileTooLarge();
-                        if (headerLen < header.length) {
-                            int take = Math.min(size, header.length - headerLen);
-                            System.arraycopy(buffer, 0, header, headerLen, take);
-                            headerLen += take;
-                        }
-                        output.write(buffer, 0, size);
-                    }
-                    if (total == 0) throw new IOException();
-                }
-                if (looksLikeHtmlErrorPage(extension, header, headerLen)) throw new InvalidBookContent();
-            }
-            savedPath = copyFileToLocalDownloads(context, temp, name, mime);
+        try (Response response = requestFile(url, userAgent)) {
+            ResponseBody body = checkedBody(response, MAX_LOCAL_BYTES);
+            savedPath = writeLocalDownload(context, name, mime, output -> streamBook(body, output, extension, MAX_LOCAL_BYTES));
             saved = true;
             String finalPath = savedPath;
             MAIN.post(() -> Toast.makeText(context, "已保存到本地：" + finalPath, Toast.LENGTH_LONG).show());
@@ -486,7 +512,6 @@ public class ArchiveBrowserPlugin extends Plugin {
         } catch (IOException | RuntimeException exception) {
             error = "保存到本地失败，请重试";
         } finally {
-            if (temp != null) temp.delete();
             synchronized (TRANSFER_LOCK) {
                 downloading = false;
                 lastError = saved ? null : error;
@@ -500,6 +525,21 @@ public class ArchiveBrowserPlugin extends Plugin {
     }
 
     private static String copyFileToLocalDownloads(Context context, File source, String fileName, String mimeType) throws IOException {
+        return writeLocalDownload(context, fileName, mimeType, out -> {
+            try (InputStream in = new FileInputStream(source)) {
+                byte[] buffer = new byte[128 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface OutputWriter {
+        void write(OutputStream output) throws IOException;
+    }
+
+    private static String writeLocalDownload(Context context, String fileName, String mimeType, OutputWriter writer) throws IOException {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentResolver resolver = context.getContentResolver();
             ContentValues values = new ContentValues();
@@ -511,15 +551,13 @@ public class ArchiveBrowserPlugin extends Plugin {
             try {
                 uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) throw new IOException("系统拒绝创建文件");
-                try (InputStream in = new FileInputStream(source); OutputStream out = resolver.openOutputStream(uri)) {
+                try (OutputStream out = resolver.openOutputStream(uri)) {
                     if (out == null) throw new IOException("无法打开输出流");
-                    byte[] buf = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                    writer.write(out);
                 }
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.Downloads.IS_PENDING, 0);
-                resolver.update(uri, done, null, null);
+                if (resolver.update(uri, done, null, null) == 0) throw new IOException("无法发布下载文件");
                 String actual = queryDisplayName(resolver, uri, fileName);
                 return Environment.DIRECTORY_DOWNLOADS + "/" + LOCAL_DIR_NAME + "/" + actual;
             } catch (Exception e) {
@@ -534,11 +572,14 @@ public class ArchiveBrowserPlugin extends Plugin {
             dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (dir == null) throw new IOException("无法访问下载目录");
         }
-        File target = uniqueTargetFile(dir, fileName);
-        try (InputStream in = new FileInputStream(source); FileOutputStream out = new FileOutputStream(target)) {
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        File temp = File.createTempFile(".kairos-", ".part", dir);
+        File target;
+        try {
+            try (FileOutputStream out = new FileOutputStream(temp)) { writer.write(out); }
+            target = uniqueTargetFile(dir, fileName);
+            if (!temp.renameTo(target)) throw new IOException("无法保存下载文件");
+        } finally {
+            temp.delete();
         }
         MediaScannerConnection.scanFile(context, new String[] { target.getAbsolutePath() }, new String[] { mimeType }, null);
         return Environment.DIRECTORY_DOWNLOADS + "/" + LOCAL_DIR_NAME + "/" + target.getName();
@@ -619,7 +660,21 @@ public class ArchiveBrowserPlugin extends Plugin {
         return new Download(bookName, file);
     }
 
-    private JSObject snapshot() throws IOException {
+    private JSObject snapshot(Integer knownRevision) throws IOException {
+        JSObject result;
+        synchronized (TRANSFER_LOCK) {
+            result = new JSObject().put("revision", revision)
+                .put("downloading", downloading)
+                .put("error", lastError)
+                .put("lastSavedPath", lastSavedPath)
+                .put("target", targetLocal ? "local" : "app");
+            if (downloading) {
+                JSObject progress = new JSObject().put("received", received);
+                if (contentSize > 0) progress.put("total", contentSize);
+                result.put("progress", progress);
+            }
+            if (knownRevision != null && knownRevision == revision) return result;
+        }
         File root = downloadDirectory(getContext());
         File[] directories = root.listFiles(File::isDirectory);
         if (directories == null) throw new IOException();
@@ -630,18 +685,12 @@ public class ArchiveBrowserPlugin extends Plugin {
             Download item = find(root, id);
             if (item != null) items.put(new JSObject().put("id", id).put("name", item.name()).put("size", item.file().length()));
         }
-        synchronized (TRANSFER_LOCK) {
-            return new JSObject()
-                .put("items", items)
-                .put("downloading", downloading)
-                .put("error", lastError)
-                .put("lastSavedPath", lastSavedPath);
-        }
+        return result.put("items", items);
     }
 
     @PluginMethod
     public void list(PluginCall call) {
-        try { call.resolve(snapshot()); }
+        try { call.resolve(snapshot(call.getInt("knownRevision"))); }
         catch (Exception exception) { call.reject("无法读取下载列表"); }
     }
 
@@ -684,6 +733,7 @@ public class ArchiveBrowserPlugin extends Plugin {
             Download item = find(downloadDirectory(getContext()), call.getString("id"));
             if (item == null) { call.reject("下载的文件已不存在"); return; }
             if (!item.file().delete()) { call.reject("无法清理下载文件"); return; }
+            synchronized (TRANSFER_LOCK) { revision++; }
             File directory = item.file().getParentFile();
             new File(directory, "name.txt").delete();
             directory.delete();

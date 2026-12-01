@@ -74,7 +74,7 @@ export async function importDoc(file: File): Promise<ImportResult> {
     addedAt: Date.now(),
     updatedAt: Date.now(),
   }
-  const blob = new Blob([buf], { type: markdownFile ? 'text/markdown' : file.type || 'application/octet-stream' })
+  const blob = file.slice(0, file.size, markdownFile ? 'text/markdown' : file.type || 'application/octet-stream')
   let inserted: Doc = doc
   let duplicated = false
   await db.transaction('rw', db.docs, db.blobs, async () => {

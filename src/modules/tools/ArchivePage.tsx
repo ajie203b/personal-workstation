@@ -265,7 +265,9 @@ export function ArchivePage() {
   const [androidOpen, setAndroidOpen] = useState(false)
   const [importingLocal, setImportingLocal] = useState(false)
   const [target, setTarget] = useState<ArchiveDownloadTarget>(loadSavedTarget)
-  const [downloads, setDownloads] = useState<ArchiveDownloads>({ items: [], downloading: false, target: loadSavedTarget() })
+  const [downloads, setDownloads] = useState<ArchiveDownloads>({ items: [], downloading: false })
+  const latestDownloads = useRef<ArchiveDownloads>()
+  const initialTarget = useRef(target).current
   const [error, setError] = useState('')
   const [busy, setBusy] = useState<string>()
   const [revision, setRevision] = useState(0)
@@ -273,8 +275,8 @@ export function ArchivePage() {
 
   useEffect(() => {
     if (!desktop) return
-    void setDesktopArchiveTarget(target).catch(() => {})
-  }, [desktop, target])
+    void setDesktopArchiveTarget(initialTarget).catch(() => {})
+  }, [desktop, initialTarget])
 
   const handleTargetChange = (next: ArchiveDownloadTarget) => {
     setTarget(next)
@@ -303,14 +305,21 @@ export function ArchivePage() {
   useEffect(() => {
     if (!supported) return
     let active = true
+    let refreshing = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
+      if (refreshing) return
+      refreshing = true
       try {
-        const snapshot = await listArchiveDownloads()
-        if (active) setDownloads(snapshot)
+        const snapshot = await listArchiveDownloads(latestDownloads.current)
+        if (active) {
+          latestDownloads.current = snapshot
+          setDownloads(snapshot)
+        }
       } catch (error) {
         if (active) setError(errorText(error, '无法读取下载列表'))
       } finally {
+        refreshing = false
         if (active && shouldPoll && document.visibilityState === 'visible') {
           timer = setTimeout(refresh, 1200)
         }
@@ -377,6 +386,7 @@ export function ArchivePage() {
     setError('')
     try {
       await removeArchiveDownload(book.id)
+      latestDownloads.current = undefined
       setDownloads((current) => ({ ...current, items: current.items.filter(({ id }) => id !== book.id) }))
     } catch (error) {
       setError(errorText(error, '移除失败，请重试'))
@@ -447,7 +457,7 @@ export function ArchivePage() {
               <p className="min-w-0 flex-[1_1_18rem] text-sm text-on-surface-2 leading-relaxed">
                 {desktop
                   ? '可在下方或浏览器顶栏切换下载到「Kairos 软件内」或「本地下载目录」；若页面只给出复制链接，可点击顶栏「粘贴链接」。'
-                  : '在站内点击下载后，可自由选择「保存到本地（下载/个人工作站）」或「下载到 Kairos」，支持各种格式。'}
+                  : '站点顶栏的「位置」可记住下载去向。保存到本地的文件位于「下载/个人工作站」。'}
               </p>
               <div className="flex max-w-full flex-wrap items-center gap-2 shrink-0">
                 <Button variant="outline" size="sm" state={importingLocal ? 'loading' : 'idle'} onClick={() => fileInputRef.current?.click()}>
