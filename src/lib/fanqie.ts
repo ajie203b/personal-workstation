@@ -1,5 +1,6 @@
 import { FANQIE_FONT_KEY, decodeFanqieText, hasUnknownFanqieGlyphs } from './fanqieFont'
 import { fmtListDate } from './date'
+import type { ReadingBookSource } from './readingSources'
 
 /** 番茄书籍/章节链接或 ID 的解析结果；auto = 只有数字，先按书 ID 试，失败再按章节 ID 试 */
 export interface FanqieRef {
@@ -39,6 +40,7 @@ export interface FanqieBookInfo {
   /** @font-face 里的字体指纹；和内置表不一致时正文可能夹方框 */
   fontKey?: string
   fontChanged: boolean
+  readingSource?: ReadingBookSource
 }
 
 export interface FanqieChapterData {

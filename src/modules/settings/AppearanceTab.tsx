@@ -122,7 +122,7 @@ export function AppearanceTab() {
           )}
         </div>
         {([
-          { path: '/tools', label: '显示「工具中心」', hint: 'PDF、OCR、手写计算、证件照、番茄小说等本地工具' },
+          { path: '/tools', label: '显示「工具中心」', hint: 'PDF、OCR、手写计算、证件照、小说下载等小工具' },
           { path: '/stats', label: '显示「统计与模型额度」', hint: '热力图、专注周报、AI 会员与 API 额度管理' },
         ] as const).map((item) => {
           const shown = !hiddenNavPaths.includes(item.path)

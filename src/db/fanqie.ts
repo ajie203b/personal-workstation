@@ -3,29 +3,33 @@ import type { FanqieBookInfo, FanqieChapterMeta } from '@/lib/fanqie'
 
 /** 首次解析时建/更新书架条目；已有章节数保留，不被新解析覆盖 */
 export async function saveFanqieBook(info: FanqieBookInfo): Promise<FanqieBook> {
-  const existing = await db.fanqieBooks.get(info.bookId)
-  const now = Date.now()
-  const downloadedCount = existing ? await countFanqieChapters(info.bookId) : 0
-  const row: FanqieBook = {
-    id: info.bookId,
-    title: info.title,
-    author: info.author,
-    cover: info.cover,
-    abstract: info.abstract,
-    status: info.status,
-    wordCount: info.wordCount,
-    chapterCount: info.chapters.length || info.chapterCount,
-    tags: info.tags,
-    lastChapterTitle: info.lastChapterTitle,
-    updatedAt: info.updatedAt,
-    chapters: info.chapters,
-    downloadedCount,
-    createdAt: existing?.createdAt ?? now,
-    savedAt: existing?.savedAt ?? now,
-    lastError: existing?.lastError,
-  }
-  await db.fanqieBooks.put(row)
-  return row
+  return db.transaction('rw', db.fanqieBooks, db.fanqieChapters, async () => {
+    const [existing, downloadedCount] = await Promise.all([
+      db.fanqieBooks.get(info.bookId), countFanqieChapters(info.bookId),
+    ])
+    const now = Date.now()
+    const row: FanqieBook = {
+      id: info.bookId,
+      title: info.title,
+      author: info.author,
+      cover: info.cover,
+      abstract: info.abstract,
+      status: info.status,
+      wordCount: info.wordCount,
+      chapterCount: info.chapters.length || info.chapterCount,
+      tags: info.tags,
+      lastChapterTitle: info.lastChapterTitle,
+      updatedAt: info.updatedAt,
+      chapters: info.chapters,
+      downloadedCount,
+      createdAt: existing?.createdAt ?? now,
+      savedAt: existing?.savedAt ?? now,
+      lastError: existing?.lastError,
+      readingSource: info.readingSource,
+    }
+    await db.fanqieBooks.put(row)
+    return row
+  })
 }
 
 export function getFanqieBook(id: string): Promise<FanqieBook | undefined> {
@@ -56,12 +60,14 @@ export function getFanqieChapterRows(bookId: string): Promise<FanqieChapterRow[]
   return db.fanqieChapters.where('bookId').equals(bookId).sortBy('index')
 }
 
-export async function saveFanqieChapter(
-  bookId: string,
-  meta: FanqieChapterMeta,
-  content: string,
-): Promise<void> {
-  const row: FanqieChapterRow = {
+export interface DownloadedFanqieChapter {
+  meta: FanqieChapterMeta
+  content: string
+  unknownGlyphs: boolean
+}
+
+export async function saveFanqieChapters(bookId: string, chapters: DownloadedFanqieChapter[]): Promise<void> {
+  const rows = chapters.map(({ meta, content }): FanqieChapterRow => ({
     id: `${bookId}:${meta.itemId}`,
     bookId,
     itemId: meta.itemId,
@@ -70,19 +76,19 @@ export async function saveFanqieChapter(
     volume: meta.volume,
     content,
     savedAt: Date.now(),
-  }
-  await db.fanqieChapters.put(row)
+  }))
+  await db.transaction('rw', db.fanqieChapters, db.fanqieBooks, async () => {
+    await db.fanqieChapters.bulkPut(rows)
+    const downloadedCount = await countFanqieChapters(bookId)
+    const updated = await db.fanqieBooks.update(bookId, { downloadedCount, savedAt: Date.now() })
+    if (!updated) throw new Error('该书已从书架移除')
+  })
 }
 
-export async function updateFanqieProgress(
-  bookId: string,
-  downloadedCount: number,
-  lastError?: string,
-): Promise<void> {
-  await db.fanqieBooks.update(bookId, {
-    downloadedCount,
-    savedAt: Date.now(),
-    lastError,
+export async function updateFanqieProgress(bookId: string, lastError?: string): Promise<void> {
+  await db.transaction('rw', db.fanqieChapters, db.fanqieBooks, async () => {
+    const downloadedCount = await countFanqieChapters(bookId)
+    await db.fanqieBooks.update(bookId, { downloadedCount, savedAt: Date.now(), lastError })
   })
 }
 

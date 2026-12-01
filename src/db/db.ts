@@ -386,6 +386,7 @@ export interface FanqieBook {
   createdAt: number
   savedAt: number
   lastError?: string
+  readingSource?: import('@/lib/readingSources').ReadingBookSource
 }
 
 export interface FanqieChapterRow {

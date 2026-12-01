@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -26,7 +26,7 @@ import { Dialog } from '@/shared/ui/Sheet'
 import { Segmented } from '@/shared/ui/Segmented'
 import { useUi } from '@/stores/ui'
 import { useFanqie } from '@/stores/fanqie'
-import { deleteFanqieBook, getDownloadedItemIds, getFanqieBook, getFanqieChapterRows, listFanqieBooks } from '@/db/fanqie'
+import { deleteFanqieBook, getDownloadedItemIds, getFanqieBook, getFanqieChapterRows, listFanqieBooks, saveFanqieBook } from '@/db/fanqie'
 import type { FanqieBook } from '@/db/db'
 import { isNative } from '@/lib/native'
 import { formatWordCount, parseFanqieRef, type FanqieBookInfo, type FanqieChapterMeta } from '@/lib/fanqie'
@@ -43,17 +43,20 @@ import {
   type FanqieSearchItem,
   type FqwebNodeTestResult,
 } from '@/lib/fanqieFqweb'
-import { buildFanqieEpub, buildFanqieTxt, importFanqieToDocs, sanitizeFilename, saveBlob } from '@/lib/fanqieExport'
+import { importFanqieToDocs, saveFanqieBookFile, type FanqieFileFormat } from '@/lib/fanqieExport'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
 import { openExternal } from '@/lib/links'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { cn } from '@/lib/cn'
 import { BookCard, LibraryRow, ProgressCard, SearchResultCard } from './fanqie/FanqieCards'
 import { bookErrorMessage, clamp, libraryToInfo, searchErrorMessage } from './fanqie/fanqieHelpers'
+import { ReadingSourcesPanel } from './fanqie/ReadingSourcesPanel'
+import type { ReadingSource } from '@/lib/readingSources'
 
 const INITIAL_PREVIEW_LIMIT = 120
+const NO_DOWNLOADED_IDS = new Set<string>()
 
-function ChapterDirectorySection({
+const ChapterDirectorySection = memo(function ChapterDirectorySection({
   chapters,
   downloadedIds,
 }: {
@@ -200,7 +203,7 @@ function ChapterDirectorySection({
       )}
     </section>
   )
-}
+})
 
 export function FanqiePage() {
   const navigate = useNavigate()
@@ -226,11 +229,23 @@ export function FanqiePage() {
   const [confirmDelete, setConfirmDelete] = useState<FanqieBook | null>(null)
 
   const [showNodes, setShowNodes] = useState(false)
+  const [showSources, setShowSources] = useState(false)
+  const [readingSource, setReadingSource] = useState<ReadingSource | null>(null)
+  const sourceRequest = useRef<AbortController | null>(null)
   const [customNodeInput, setCustomNodeInput] = useState(() => getCustomFqwebBase())
   const [savedCustomNode, setSavedCustomNode] = useState(() => getCustomFqwebBase())
   const [testingNode, setTestingNode] = useState(false)
   const [nodeTestResult, setNodeTestResult] = useState<FqwebNodeTestResult | null>(null)
   const lastAutoQueryRef = useRef('')
+  const searchRequest = useRef(0)
+  const bookRequest = useRef(0)
+
+  useEffect(() => () => {
+    searchRequest.current++
+    bookRequest.current++
+    lastAutoQueryRef.current = ''
+    sourceRequest.current?.abort()
+  }, [])
 
   const saveLocationText = isNative() ? '「下载/个人工作站」' : '所选保存位置或下载目录'
 
@@ -240,7 +255,8 @@ export function FanqiePage() {
   const shelfMatches = useMemo(() => {
     const keyword = query.trim()
     if (!keyword) return []
-    const ref = parseFanqieRef(keyword)
+    const parsed = parseFanqieRef(keyword)
+    const ref = readingSource && parsed?.kind === 'auto' ? null : parsed
     const onlineIds = new Set(results?.map(({ bookId }) => bookId))
     if (ref && (ref.kind === 'book' || ref.kind === 'auto')) {
       return library
@@ -256,16 +272,13 @@ export function FanqiePage() {
         bookId: id, title, author, cover, status, chapterCount,
       }))
     return rankFanqieSearchItems(keyword, items, true).slice(0, 4)
-  }, [library, query, results])
+  }, [library, query, results, readingSource])
 
   const downloadedIds = useLiveQuery(
-    () => (book ? getDownloadedItemIds(book.bookId) : Promise.resolve(new Set<string>())),
+    () => (book ? getDownloadedItemIds(book.bookId) : Promise.resolve(NO_DOWNLOADED_IDS)),
     [book?.bookId],
-  ) ?? new Set<string>()
-  const localBook = useLiveQuery(
-    () => (book ? getFanqieBook(book.bookId) : Promise.resolve(undefined)),
-    [book?.bookId],
-  )
+  ) ?? NO_DOWNLOADED_IDS
+  const localBook = book ? library.find(row => row.id === book.bookId) : undefined
 
   const rangeCalc = useMemo(() => {
     if (!book || !book.chapters.length) {
@@ -292,14 +305,15 @@ export function FanqiePage() {
   }, [book, rangeMode, from, to])
 
   const selected = rangeCalc.selected
-  const pending = selected.filter((c) => !downloadedIds.has(c.itemId))
-  const allBookMissingCount = book ? book.chapters.filter((c) => !downloadedIds.has(c.itemId)).length : 0
+  const pending = useMemo(() => selected.filter(c => !downloadedIds.has(c.itemId)), [selected, downloadedIds])
+  const allBookMissingCount = useMemo(() => book?.chapters.filter(c => !downloadedIds.has(c.itemId)).length ?? 0, [book, downloadedIds])
   const thisJob = job && book && job.bookId === book.bookId ? job : null
   const runningThis = thisJob?.phase === 'running'
   const runningOther = job?.phase === 'running' && book && job.bookId !== book.bookId
+  const wholeBookRunning = job?.phase === 'running' && Boolean(job.wholeBookFormat)
   const processed = job ? job.done + job.failed + job.skipped : 0
   const busy = searching || loadingBook
-  const webSearchUrl = searchedKeyword ? fanqieWebSearchUrl(searchedKeyword) : ''
+  const webSearchUrl = !readingSource && searchedKeyword ? fanqieWebSearchUrl(searchedKeyword) : ''
 
   const scrollTop = () => document.getElementById('main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
 
@@ -312,46 +326,79 @@ export function FanqiePage() {
     scrollTop()
   }
 
-  const openBook = async (bookId: string) => {
-    setLoadingBook(true)
+  const openBook = async (bookId: string, refresh = false, result?: FanqieSearchItem) => {
+    const request = ++bookRequest.current
+    sourceRequest.current?.abort()
     setError('')
-    try {
-      applyBook(await fetchFanqieBookById(bookId))
-    } catch (e) {
-      setError(bookErrorMessage(e))
-    } finally {
+    const cached = library.find(row => row.id === bookId)
+    if (!refresh && cached?.chapters.length) {
       setLoadingBook(false)
+      applyBook(libraryToInfo(cached))
+      return
+    }
+    setLoadingBook(true)
+    try {
+      const selected = result ?? (book?.bookId === bookId ? book : cached ? libraryToInfo(cached) : undefined)
+      const controller = new AbortController()
+      sourceRequest.current = controller
+      const info = selected?.readingSource
+        ? await (await import('@/lib/readingRules')).fetchReadingBook(selected, controller.signal)
+        : await fetchFanqieBookById(bookId, refresh)
+      if (bookRequest.current !== request) return
+      applyBook(info)
+      if (cached) await saveFanqieBook(info)
+    } catch (e) {
+      if (bookRequest.current === request) setError(bookErrorMessage(e))
+    } finally {
+      if (bookRequest.current === request) setLoadingBook(false)
     }
   }
 
   const doSearch = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? query).trim()
-    if (!q || busy) return
+    if (!q) return
+    const request = ++searchRequest.current
+    const detailRequest = ++bookRequest.current
+    sourceRequest.current?.abort()
+    const controller = new AbortController()
+    sourceRequest.current = controller
     setError('')
     setResults(null)
     setBook(null)
-    const ref = parseFanqieRef(q)
+    const parsed = parseFanqieRef(q)
+    const ref = readingSource && parsed?.kind === 'auto' ? null : parsed
     setSearchedKeyword(ref ? '' : q)
     if (ref) {
+      setSearching(false)
       setLoadingBook(true)
       try {
-        applyBook(await fetchFanqieBookByRef(ref))
+        let cached: FanqieBook | undefined
+        if (ref.kind === 'book' || ref.kind === 'auto') cached = await getFanqieBook(ref.id).catch(() => undefined)
+        if (bookRequest.current !== detailRequest) return
+        const info = cached?.chapters.length ? libraryToInfo(cached) : await fetchFanqieBookByRef(ref)
+        if (bookRequest.current === detailRequest) applyBook(info)
       } catch (e) {
-        setError(searchErrorMessage(e))
+        if (bookRequest.current === detailRequest) setError(searchErrorMessage(e))
       } finally {
-        setLoadingBook(false)
+        if (bookRequest.current === detailRequest) setLoadingBook(false)
       }
       return
     }
 
+    setLoadingBook(false)
     setSearching(true)
+    const applyResults = (items: FanqieSearchItem[]) => {
+      if (searchRequest.current === request) setResults(items)
+    }
     try {
-      const items = await searchFanqieBooks(q, setResults)
-      setResults(items)
+      const items = readingSource
+        ? await (await import('@/lib/readingRules')).searchReadingSource(readingSource, q, controller.signal)
+        : await searchFanqieBooks(q, applyResults)
+      applyResults(items)
     } catch (e) {
-      setError(searchErrorMessage(e))
+      if (searchRequest.current === request && bookRequest.current === detailRequest) setError(searchErrorMessage(e))
     } finally {
-      setSearching(false)
+      if (searchRequest.current === request) setSearching(false)
     }
   }
 
@@ -366,18 +413,21 @@ export function FanqiePage() {
   }, [incomingParam])
 
   const backToResults = () => {
+    bookRequest.current++
+    sourceRequest.current?.abort()
+    setLoadingBook(false)
     setBook(null)
     setError('')
     scrollTop()
   }
 
-  const startDownloadFor = (targetBook: FanqieBookInfo, chapters: FanqieChapterMeta[]) => {
-    if (!chapters.length) return
-    if (job?.phase === 'running' && job.bookId !== targetBook.bookId) {
-      toast('另一个下载任务还在进行，先暂停它')
+  const startDownloadFor = (targetBook: FanqieBookInfo, chapters: FanqieChapterMeta[], format?: FanqieFileFormat) => {
+    if (!chapters.length || loadingBook || (format && busyAction)) return
+    if (job?.phase === 'running') {
+      toast('有下载任务正在进行')
       return
     }
-    void start(targetBook, chapters).catch((e) => {
+    void start(targetBook, chapters, format).catch((e) => {
       toast(e instanceof Error ? e.message : '启动下载失败')
     })
   }
@@ -393,6 +443,11 @@ export function FanqiePage() {
   }
 
   const openLibraryBook = (b: FanqieBook) => {
+    searchRequest.current++
+    bookRequest.current++
+    sourceRequest.current?.abort()
+    setSearching(false)
+    setLoadingBook(false)
     setResults(null)
     setSearchedKeyword('')
     setQuery(b.title)
@@ -400,9 +455,23 @@ export function FanqiePage() {
     applyBook(libraryToInfo(b))
   }
 
+  function chooseSource(source: ReadingSource | null) {
+    searchRequest.current++
+    bookRequest.current++
+    sourceRequest.current?.abort()
+    setReadingSource(source)
+    setShowSources(false)
+    setResults(null)
+    setSearchedKeyword('')
+    setBook(null)
+    setError('')
+    setSearching(false)
+    setLoadingBook(false)
+  }
+
   const readBook = async (b: FanqieBook) => {
     const key = `read:${b.id}`
-    if (busyAction) return
+    if (busyAction || wholeBookRunning) return
     setBusyAction(key)
     try {
       const rows = await getFanqieChapterRows(b.id)
@@ -420,9 +489,9 @@ export function FanqiePage() {
     }
   }
 
-  const exportBook = async (b: FanqieBook, format: 'txt' | 'epub') => {
+  const exportBook = async (b: FanqieBook, format: FanqieFileFormat) => {
     const key = `${format}:${b.id}`
-    if (busyAction) return
+    if (busyAction || wholeBookRunning) return
     setBusyAction(key)
     try {
       const rows = await getFanqieChapterRows(b.id)
@@ -430,8 +499,7 @@ export function FanqiePage() {
         toast('这本书还没有下载正文')
         return
       }
-      const blob = format === 'txt' ? buildFanqieTxt(b, rows) : await buildFanqieEpub(b, rows)
-      const where = await saveBlob(blob, `${sanitizeFilename(b.title)}.${format}`)
+      const where = await saveFanqieBookFile(b, rows, format)
       toast(`已导出 ${format.toUpperCase()}（${rows.length} 章）→ ${where}`, openSavedAction())
     } catch (e) {
       if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : '导出失败')
@@ -441,7 +509,7 @@ export function FanqiePage() {
   }
 
   const doDelete = async () => {
-    if (!confirmDelete) return
+    if (!confirmDelete || wholeBookRunning) return
     const b = confirmDelete
     setConfirmDelete(null)
     setBusyAction(`del:${b.id}`)
@@ -506,7 +574,7 @@ export function FanqiePage() {
       <header className="flex items-start gap-3.5">
         <ToolIconTile icon={IconToolNovel} />
         <div className="min-w-0 flex-1">
-          <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">番茄小说</h1>
+          <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">小说下载</h1>
           <p className="text-[12.5px] text-on-surface-2 mt-0.5 leading-relaxed">
             搜书名 / 作者，下载全本到本地书架 · TXT / EPUB
           </p>
@@ -519,9 +587,14 @@ export function FanqiePage() {
           className="shrink-0"
         >
           <Server size={14} />
-          书源节点{savedCustomNode ? ' · 自定义' : ''}
+          番茄节点{savedCustomNode ? ' · 自定义' : ''}
+        </Button>
+        <Button variant="outline" size="sm" aria-expanded={showSources} onClick={() => setShowSources(open => !open)}>
+          <List size={14} /> 书源
         </Button>
       </header>
+
+      {showSources && <ReadingSourcesPanel selected={readingSource} onChoose={chooseSource} />}
 
       {showNodes && (
         <section className="card p-4 flex flex-col gap-2.5">
@@ -583,6 +656,7 @@ export function FanqiePage() {
           processed={processed}
           onPause={pause}
           onResume={() => void resume().catch((e) => toast(e instanceof Error ? e.message : '继续下载失败'))}
+          resumeDisabled={Boolean(busyAction)}
           onClose={clearJob}
         />
       )}
@@ -596,7 +670,7 @@ export function FanqiePage() {
       >
         <TopProgressLine active={searching || loadingBook} label="查找番茄书籍" />
         <label htmlFor="fq-search" className="text-[13px] font-medium">
-          搜书名 / 作者
+          搜书名 / 作者 · {readingSource?.name ?? '番茄'}
         </label>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-[1_1_12rem]">
@@ -627,7 +701,7 @@ export function FanqiePage() {
         </div>
       )}
 
-      {!book && !busy && shelfMatches.length > 0 && (
+      {!book && !loadingBook && shelfMatches.length > 0 && (
         <section className="flex flex-col gap-2">
           <h2 className="px-1 text-[13.5px] font-semibold">书架中的匹配</h2>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -659,7 +733,7 @@ export function FanqiePage() {
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {results.map((item) => (
-              <SearchResultCard key={item.bookId} item={item} onClick={() => void openBook(item.bookId)} />
+              <SearchResultCard key={item.bookId} item={item} onClick={() => void openBook(item.bookId, false, item)} />
             ))}
           </div>
         </section>
@@ -709,9 +783,23 @@ export function FanqiePage() {
             book={book}
             downloaded={downloadedIds.size}
             lastError={localBook?.lastError}
-            resumeDisabled={Boolean(runningOther) || runningThis}
+            resumeDisabled={Boolean(runningOther) || runningThis || loadingBook}
             onResumeMissing={() => resumeMissingBook(book)}
           />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" size="sm" disabled={!book.chapters.length || job?.phase === 'running' || loadingBook || Boolean(busyAction)}
+              onClick={() => startDownloadFor(book, book.chapters, 'txt')}>
+              <Download size={14} /> 整本 TXT
+            </Button>
+            <Button variant="outline" size="sm" disabled={!book.chapters.length || job?.phase === 'running' || loadingBook || Boolean(busyAction)}
+              onClick={() => startDownloadFor(book, book.chapters, 'epub')}>
+              <Download size={14} /> 整本 EPUB
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void openBook(book.bookId, true)}
+              disabled={runningThis} state={loadingBook ? 'loading' : 'idle'}>
+              <RefreshCw size={14} /> 刷新目录
+            </Button>
+          </div>
 
           <section className="card p-4 flex items-start justify-between gap-3 flex-wrap">
             <div className="min-w-0">
@@ -806,7 +894,7 @@ export function FanqiePage() {
               <Button
                 variant="primary"
                 size="md"
-                disabled={!pending.length || Boolean(runningOther) || runningThis}
+                disabled={!pending.length || Boolean(runningOther) || runningThis || loadingBook}
                 onClick={beginDownload}
                 className="min-w-[150px] shrink-0"
               >
@@ -822,7 +910,7 @@ export function FanqiePage() {
             )}
 
             <p className="text-[11.5px] text-on-surface-2 mt-2 leading-relaxed">
-              下载中离开这一页也没关系，正文会一章一章存进本地；回来继续会跳过已下载章节。
+              离开此页仍会继续下载，续传时自动跳过已保存章节。
             </p>
           </section>
 
@@ -850,7 +938,7 @@ export function FanqiePage() {
               <LibraryRow
                 key={b.id}
                 book={b}
-                busyAction={busyAction}
+                busyAction={busyAction || (wholeBookRunning ? 'whole-book' : '')}
                 onOpen={() => openLibraryBook(b)}
                 onRead={() => void readBook(b)}
                 onExport={(fmt) => void exportBook(b, fmt)}

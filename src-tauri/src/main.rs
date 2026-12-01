@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod local_markdown;
 mod archive;
+mod reading_source;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -179,6 +180,7 @@ fn main() {
             archive::archive_set_target,
             archive::archive_download_save_local,
             archive::archive_open_downloads_dir,
+            reading_source::reading_source_request,
         ])
         // 前端的 WebDAV 请求走这里：由 Rust 发出，不受浏览器跨域限制（坚果云不给 CORS）
         .plugin(tauri_plugin_http::init())

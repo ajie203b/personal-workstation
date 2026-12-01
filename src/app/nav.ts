@@ -23,7 +23,7 @@ export const PAGE_TITLE: Record<string, string> = {
   '/docs': '文档工作站',
   '/docs/new': '写文档',
   '/tools': '工具',
-  '/tools/fanqie': '番茄小说',
+  '/tools/fanqie': '小说下载',
   '/tools/archive': '安娜的档案',
   '/tools/njust-report': 'NJUST 报告排版',
   '/tools/media': '无水印下载',

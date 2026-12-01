@@ -1,0 +1,189 @@
+import { chapterHtmlToText, type FanqieBookInfo, type FanqieChapterMeta } from './fanqie'
+import { FqwebError, type FanqieSearchItem } from './fanqieFqweb'
+import { readSourcePage } from './readingSourceHttp'
+import { readingSearchRequest, readingUrl, type ReadingBookSource, type ReadingSource } from './readingSources'
+
+function parsePage(html: string): Document {
+  const doc = document.implementation.createHTMLDocument('')
+  const template = doc.createElement('template')
+  template.innerHTML = html
+  template.content.querySelectorAll('script, style, iframe, frame, object, embed, link, base, img, picture, audio, video, source, svg, meta[http-equiv]')
+    .forEach(node => node.remove())
+  doc.body.append(template.content)
+  return doc
+}
+
+type Scope = Document | Element
+
+function xpath(scope: Scope, expression: string): Node[] {
+  const doc = scope.nodeType === 9 ? scope as Document : scope.ownerDocument!
+  const result = doc.evaluate(expression, scope, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
+  return Array.from({ length: Math.min(result.snapshotLength, 10_000) }, (_, index) => result.snapshotItem(index)!)
+}
+
+function select(scope: Scope, selector: string): Element[] {
+  if (selector.startsWith('text.')) {
+    return Array.from(scope.querySelectorAll('a, button')).filter(node => node.textContent?.trim() === selector.slice(5))
+  }
+  const index = /(?:\.(-?\d+)|\[(-?\d+)\])$/.exec(selector)
+  const raw = index ? selector.slice(0, index.index).trim() : selector
+  const css = raw.replace(/^class\./, '.').replace(/^id\./, '#').replace(/^tag\./, '')
+  const nodes = Array.from(scope.querySelectorAll(css === 'children' ? ':scope > *' : css))
+  if (!index) return nodes
+  const node = nodes.at(Number(index[1] ?? index[2]))
+  return node ? [node] : []
+}
+
+const ruleParts = /@(?=(?:[^"'[\]]|"[^"]*"|'[^']*'|\[[^\]]*\])*$)/
+const isXPath = (rule: string) => /^@xpath:|^\s*(?:\.?\/\/|\/\w)/i.test(rule)
+
+function elements(scope: Scope, rule: string): Element[] {
+  if (isXPath(rule)) {
+    return xpath(scope, rule.replace(/^@xpath:/i, '')).filter((node): node is Element => node.nodeType === 1)
+  }
+  const css = rule.replace(/^@css:/i, '')
+  let scopes: Scope[] = [scope]
+  for (const part of css.split(ruleParts).map(value => value.trim()).filter(Boolean)) {
+    scopes = scopes.flatMap(node => select(node, part))
+  }
+  return scopes.filter((node): node is Element => node.nodeType === 1)
+}
+
+function tryList(scope: Scope, rule?: string): Element[] {
+  for (const option of (rule ?? '').split('||').filter(Boolean)) {
+    try {
+      const reverse = option.startsWith('-')
+      const result = elements(scope, reverse ? option.slice(1) : option)
+      if (result.length) return reverse ? result.reverse() : result
+    } catch { /* 继续尝试下一个声明式选择器 */ }
+  }
+  return []
+}
+
+function readNodes(scope: Scope, expression: string): string[] {
+  if (isXPath(expression)) return xpath(scope, expression.replace(/^@xpath:/i, '')).map(node => node.textContent ?? '')
+  const parts = expression.replace(/^@css:/i, '').split(ruleParts).map(piece => piece.trim()).filter(Boolean)
+  const attr = parts.at(-1) ?? ''
+  const hasAttribute = /^(?:text|ownText|textNodes|html|href|content|value|title|name|src|data-[a-z-]+)$/i.test(attr)
+  const selector = (hasAttribute ? parts.slice(0, -1) : parts).join('@')
+  const nodes = selector ? elements(scope, selector) : [scope]
+  return nodes.map(node => {
+    switch (hasAttribute ? attr : 'text') {
+      case 'text': return node.textContent ?? ''
+      case 'html': return node.nodeType === 1 ? chapterHtmlToText((node as Element).innerHTML) : ''
+      case 'ownText':
+      case 'textNodes': return Array.from(node.childNodes).filter(child => child.nodeType === 3)
+        .map(child => child.textContent?.trim() ?? '').filter(Boolean).join('\n')
+      default: return node.nodeType === 1 ? (node as Element).getAttribute(attr) ?? '' : ''
+    }
+  })
+}
+
+function field(scope: Scope, rule?: string): string[] {
+  for (const choice of (rule ?? '').split('||').filter(Boolean)) {
+    try {
+      const result = choice.split('&&').flatMap(part => readNodes(scope, part.trim())).map(value => value.trim()).filter(Boolean)
+      if (result.length) return result
+    } catch { /* 可选字段的选择器不影响其他字段 */ }
+  }
+  return []
+}
+
+const first = (scope: Scope, rule?: string) => field(scope, rule)[0] ?? ''
+const inline = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+function localLink(raw: string, page: string, source: ReadingSource): string | undefined {
+  if (!raw || raw.startsWith('#')) return undefined
+  try { return readingUrl(readingUrl(raw, page).href, source.base).href }
+  catch { return undefined }
+}
+
+function bookKey({ source, bookUrl }: ReadingBookSource): string {
+  return 'reading-' + encodeURIComponent(new URL(source.base).origin + '\n' + bookUrl)
+}
+
+export async function searchReadingSource(source: ReadingSource, keyword: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
+  const request = readingSearchRequest(source, keyword)
+  const doc = parsePage(await readSourcePage(request, signal))
+  const results: FanqieSearchItem[] = []
+  const seen = new Set<string>()
+  for (const node of tryList(doc, source.search.bookList).slice(0, 120)) {
+    const title = inline(first(node, source.search.name))
+    const bookUrl = localLink(first(node, source.search.bookUrl), request.url, source)
+    if (!title || !bookUrl || seen.has(bookUrl)) continue
+    seen.add(bookUrl)
+    const readingSource = { source, bookUrl }
+    results.push({
+      bookId: bookKey(readingSource), title, readingSource,
+      author: inline(first(node, source.search.author)).replace(/^作者[:：]\s*/, ''),
+      abstract: inline(first(node, source.search.intro)).slice(0, 300),
+    })
+  }
+  return results
+}
+
+export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSignal): Promise<FanqieBookInfo> {
+  if (!item.readingSource) throw new Error('缺少书源信息')
+  const { source, bookUrl } = item.readingSource
+  const url = readingUrl(bookUrl, source.base).href
+  const doc = parsePage(await readSourcePage({ url }, signal))
+  const sanwuId = new URL(source.base).hostname === 'www.xkushu.info' ? /\/book\/(\d+)/.exec(url)?.[1] : undefined
+  const tocLink = sanwuId ? '/ajax_novels/chapterlist/' + sanwuId + '.html' : first(doc, source.detail.tocUrl)
+  const tocUrl = localLink(tocLink, url, source) ?? url
+  const chapters: FanqieChapterMeta[] = []
+  const seenChapters = new Set<string>()
+  const queue = new Set([tocUrl])
+  const visited = new Set<string>()
+  for (const pageUrl of queue) {
+    if (visited.size >= 24) throw new Error('目录页数超过当前书源支持的范围')
+    visited.add(pageUrl)
+    const page = pageUrl === url ? doc : parsePage(await readSourcePage({ url: pageUrl }, signal))
+    for (const node of tryList(page, source.toc.chapterList)) {
+      const itemId = localLink(first(node, source.toc.chapterUrl), pageUrl, source)
+      const title = inline(first(node, source.toc.chapterName))
+      if (!itemId || !title || seenChapters.has(itemId)) continue
+      seenChapters.add(itemId)
+      const paid = /^(?:1|true|vip|付费)$/i.test(first(node, source.toc.isPay) || first(node, source.toc.isVip))
+      chapters.push({ itemId, title, index: chapters.length + 1, locked: paid, paid })
+    }
+    for (const raw of field(page, source.toc.nextTocUrl)) {
+      const next = localLink(raw, pageUrl, source)
+      if (next && !visited.has(next)) queue.add(next)
+    }
+  }
+  if (!chapters.length) throw new Error('书源没有返回可识别的章节目录')
+  return {
+    bookId: bookKey(item.readingSource),
+    title: inline(first(doc, source.detail.name)) || item.title,
+    author: inline(first(doc, source.detail.author)).replace(/^作者[:：]\s*/, '') || item.author || '',
+    abstract: first(doc, source.detail.intro).slice(0, 3000) || item.abstract || '',
+    status: '', statusKind: 'unknown', tags: [source.name], chapterCount: chapters.length, chapters,
+    fetchedAt: Date.now(), fontChanged: false, readingSource: item.readingSource,
+  }
+}
+
+export async function fetchReadingChapter(
+  source: ReadingSource, meta: FanqieChapterMeta, catalog: ReadonlySet<string>, signal?: AbortSignal,
+  beforeRequest?: () => Promise<void>,
+): Promise<{ content: string; unknownGlyphs: boolean }> {
+  const chunks: string[] = []
+  const visited = new Set<string>()
+  let url: string | undefined = readingUrl(meta.itemId, source.base).href
+  while (url && !visited.has(url)) {
+    if (visited.size >= 10) throw new Error('章节分页过多')
+    visited.add(url)
+    let page: Document
+    await beforeRequest?.()
+    try { page = parsePage(await readSourcePage({ url }, signal)) }
+    catch (error) {
+      if (/HTTP 429\b/.test(String(error))) throw new FqwebError('RATE_LIMITED', '书源请求过多')
+      throw error instanceof Error ? error : new Error(String(error))
+    }
+    const content = field(page, source.chapter.content).join('\n\n')
+    if (!content) throw new Error('书源没有返回可识别的正文')
+    chunks.push(content)
+    const next = localLink(first(page, source.chapter.nextContentUrl), url, source)
+    url = next && !catalog.has(next) ? next : undefined
+  }
+  return { content: chunks.join('\n\n'), unknownGlyphs: false }
+}

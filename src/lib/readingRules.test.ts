@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { fetchReadingBook, fetchReadingChapter, searchReadingSource } from './readingRules'
+import { loadReadingPack, parseReadingPack, readingSearchRequest, readingUrl, READING_SOURCE_PACKS } from './readingSources'
+
+const source = {
+  bookSourceName: '小说站',
+  bookSourceType: 0,
+  bookSourceUrl: 'https://books.example.test',
+  searchUrl: '/search.html,{"method":"post","body":"keyword={{key}}&page={{page}}"}',
+  ruleSearch: { bookList: '.result', name: 'a.0@text', bookUrl: 'a.0@href', author: '.author@text' },
+  ruleBookInfo: { name: 'h1@text', tocUrl: '.toc-link@href' },
+  ruleToc: { chapterList: '@css:.chapters a', chapterName: 'text', chapterUrl: 'href', nextTocUrl: '.next@href' },
+  ruleContent: { content: '#content@html', nextContentUrl: 'text.下一页@href' },
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('loads all ten preset URLs and decodes an octet-stream source pack', async () => {
+  expect(READING_SOURCE_PACKS).toHaveLength(10)
+  expect(READING_SOURCE_PACKS.map(pack => pack.url)).toContain('https://cdn.jsdelivr.net/gh/yeyulingfeng01/yuedu.github.io@1.1/202003.txt')
+  const fetchPage = vi.fn(async () => new Response(JSON.stringify([source]), {
+    headers: { 'content-type': 'application/octet-stream' },
+  }))
+  vi.stubGlobal('fetch', fetchPage)
+  const pack = READING_SOURCE_PACKS.find(item => item.id === 'xiu2')!
+  await expect(loadReadingPack(pack, new AbortController().signal)).resolves.toMatchObject({ total: 1, sources: [{ name: '小说站' }] })
+  expect(fetchPage).toHaveBeenCalledWith('https://yuedu.xiu2.xyz/shuyuan', expect.anything())
+})
+
+it('converts legacy .txt rules and skips scripts, media and private/cross-origin addresses', () => {
+  const legacy = {
+    bookSourceName: '旧版书源',
+    bookSourceUrl: source.bookSourceUrl,
+    ruleSearchUrl: '/search?searchKey=searchKey&page=searchPage',
+    ruleSearchList: 'class.result',
+    ruleSearchName: 'tag.a.0@text',
+    ruleSearchNoteUrl: 'tag.a.0@href',
+    ruleChapterList: '.chapters a',
+    ruleChapterName: 'text',
+    ruleChapterUrl: 'href',
+    ruleBookContent: '#content@html',
+  }
+  const summary = parseReadingPack([
+    legacy, legacy, { ...source, bookSourceType: 2 }, { ...source, bookSourceUrl: 'https://127.0.0.1' },
+    { ...source, ruleContent: { content: '@js:throw new Error("do not run")' } },
+    { ...source, searchUrl: 'https://other.example.test/?q={{key}}' },
+  ])
+  expect(summary.total).toBe(6)
+  expect(summary.sources).toHaveLength(1)
+  expect(readingSearchRequest(summary.sources[0], '书&名').url)
+    .toBe('https://books.example.test/search?searchKey=%E4%B9%A6%26%E5%90%8D&page=1')
+  expect(() => readingUrl('https://router.local')).toThrow()
+  expect(() => readingUrl('https://other.example.test', source.bookSourceUrl)).toThrow()
+})
+
+it('runs form search, a paginated directory and chapter downloads without following links to another origin or chapter', async () => {
+  const pages: Record<string, string> = {
+    '/search.html': '<div class="result"><a href="/book/1">测试书</a><span class="author">作者：某某</span></div>',
+    '/book/1': '<h1>测试书</h1><a class="toc-link" href="/toc/1">目录</a>',
+    '/toc/1': '<div class="chapters"><a href="/chapter/1">第一章</a><a href="https://other.test/2">外站</a></div><a class="next" href="/toc/2">下一页</a>',
+    '/toc/2': '<div class="chapters"><a href="/chapter/1">重复</a><a href="/chapter/2">第二章</a></div>',
+    '/chapter/1': '<div id="content"><p>第一页正文</p><script>alert(1)</script></div><a href="/chapter/1/page2">下一页</a>',
+    '/chapter/1/page2': '<div id="content"><p>第二页正文</p></div><a href="/chapter/2">下一页</a>',
+  }
+  const fetchPage = vi.fn(async (url: string, _init: RequestInit) => new Response(pages[new URL(url).pathname], { status: 200 }))
+  vi.stubGlobal('fetch', fetchPage)
+  const [definition] = parseReadingPack([source]).sources
+  const [item] = await searchReadingSource(definition, '测试书')
+  expect(item).toMatchObject({ title: '测试书', author: '某某' })
+  expect(fetchPage.mock.calls[0][1]).toMatchObject({ method: 'POST', body: 'keyword=%E6%B5%8B%E8%AF%95%E4%B9%A6&page=1' })
+  const book = await fetchReadingBook(item)
+  expect(book.chapters.map(row => row.title)).toEqual(['第一章', '第二章'])
+  const catalog = new Set(book.chapters.map(row => row.itemId))
+  const permittedAt: number[] = []
+  const beforeRequest = async () => { permittedAt.push(fetchPage.mock.calls.length) }
+  await expect(fetchReadingChapter(definition, book.chapters[0], catalog, undefined, beforeRequest))
+    .resolves.toMatchObject({ content: '第一页正文\n\n第二页正文' })
+  expect(permittedAt).toEqual([4, 5])
+  expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname))
+    .toEqual(['/search.html', '/book/1', '/toc/1', '/toc/2', '/chapter/1', '/chapter/1/page2'])
+})

@@ -167,18 +167,23 @@ export function ProgressCard({
   processed,
   onPause,
   onResume,
+  resumeDisabled,
   onClose,
 }: {
   job: FanqieJob
   processed: number
   onPause: () => void
   onResume: () => void
+  resumeDisabled?: boolean
   onClose: () => void
 }) {
   const pct = job.total ? Math.min(100, Math.round((processed / job.total) * 100)) : job.phase === 'done' ? 100 : 0
   const running = job.phase === 'running'
-  const lineRatio = job.total ? Math.min(1, processed / job.total) : job.phase === 'done' ? 1 : null
+  const lineRatio = job.savingFile ? null : job.total ? Math.min(1, processed / job.total) : job.phase === 'done' ? 1 : null
   const lineTone = job.phase === 'error' ? 'danger' : job.phase === 'done' ? 'ok' : 'primary'
+  const status = job.savingFile ? '正在保存整本 ' + job.wholeBookFormat?.toUpperCase() + ' · '
+    : running ? (job.wholeBookFormat ? '正在下载整本' : '正在下载')
+      : job.phase === 'paused' ? '已暂停' : job.phase === 'done' ? '下载完成' : '下载中断'
   return (
     <section className="card relative overflow-hidden p-4">
       <TopProgressLine
@@ -190,7 +195,7 @@ export function ProgressCard({
       <div className="flex items-center gap-2 flex-wrap">
         <RefreshCw size={15} className={cn('text-primary shrink-0', running && 'animate-spin')} />
         <p className="text-[13px] font-medium min-w-0 flex-1 truncate">
-          {job.phase === 'running' ? '正在下载' : job.phase === 'paused' ? '已暂停' : job.phase === 'done' ? '下载完成' : '下载中断'}
+          {status}
           《{job.title}》
         </p>
         <span className="text-[11.5px] text-on-surface-2 tabular-nums">{pct}%</span>
@@ -205,14 +210,14 @@ export function ProgressCard({
         <span className="tabular-nums">共 {job.total}</span>
         {job.current && <span className="truncate max-w-[220px]">{job.current}</span>}
         <span className="flex-1" />
-        {running && (
+        {running && !job.savingFile && (
           <Button size="sm" variant="outline" onClick={onPause}>
             <Pause size={13} /> 暂停
           </Button>
         )}
         {(job.phase === 'paused' || job.phase === 'error') && (
-          <Button size="sm" variant="outline" onClick={onResume}>
-            <Play size={13} /> {job.phase === 'error' ? '续传缺失章节' : '继续'}
+          <Button size="sm" variant="outline" disabled={resumeDisabled} onClick={onResume}>
+            <Play size={13} /> {job.wholeBookFormat ? '继续整本下载' : job.phase === 'error' ? '续传缺失章节' : '继续'}
           </Button>
         )}
         {!running && (

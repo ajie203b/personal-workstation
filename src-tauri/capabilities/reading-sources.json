@@ -1,0 +1,6 @@
+{
+  "identifier": "reading-sources",
+  "description": "主界面可以请求用户选择的《阅读》书源",
+  "webviews": ["main"],
+  "permissions": ["allow-reading-source-request"]
+}

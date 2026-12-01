@@ -10,6 +10,7 @@ import {
   parseDirectoryJson,
 } from './fanqie'
 import { decodeFanqieText, hasUnknownFanqieGlyphs } from './fanqieFont'
+import type { ReadingBookSource } from './readingSources'
 
 /**
  * 正文/目录优先来自公开的 FQWeb 节点（番茄 App 协议服务），失败时回退官网 SSR / 目录接口。
@@ -24,6 +25,10 @@ const CUSTOM_NODE_KEY = 'kairos:fqweb-node-url'
 const BING_SEARCH = 'https://cn.bing.com/search'
 const FANQIE_SITE = 'https://fanqienovel.com'
 const SEARCH_TIMEOUT = 5_000
+const CATALOG_FALLBACK_DELAY = 800
+const CATALOG_TTL = 5 * 60_000
+const CATALOG_CACHE_LIMIT = 24
+const catalogCache = new Map<string, { startedAt: number; result: Promise<FanqieBookInfo> }>()
 
 export const FANQIE_WEB_CORS_HINT =
   '网页版受浏览器跨域限制，请使用 Kairos 桌面/安卓版，或在本机运行跨域代理 127.0.0.1:8787'
@@ -54,6 +59,7 @@ export interface FanqieSearchItem {
   status?: string
   wordCount?: number
   chapterCount?: number
+  readingSource?: ReadingBookSource
 }
 
 export interface FqwebChapterContent {
@@ -100,11 +106,14 @@ export function getCustomFqwebBase(): string {
   }
 }
 
-let chapterBase = ''
+const preferredBases = new Map<string, string>()
+let nodeRevision = 0
 
 export function setCustomFqwebBase(raw: string): string {
   const normalized = normalizeFqwebBase(raw)
-  chapterBase = ''
+  preferredBases.clear()
+  catalogCache.clear()
+  nodeRevision++
   try {
     if (typeof localStorage !== 'undefined') {
       if (normalized) localStorage.setItem(CUSTOM_NODE_KEY, normalized)
@@ -171,6 +180,7 @@ async function fetchText(
   timeoutMs: number,
   accept = 'application/json, text/plain, */*',
   proxyFallback = !url.startsWith(LOCAL_PROXY),
+  signal?: AbortSignal,
 ) {
   const target = dedupeQueryParams(url)
   const headers: Record<string, string> = isNative() || isTauri() ? { 'User-Agent': BROWSER_UA, Accept: accept } : { Accept: accept }
@@ -179,6 +189,7 @@ async function fetchText(
     timeoutMs,
     connectTimeoutMs: Math.min(timeoutMs, 5_000),
     proxyFallback,
+    signal,
     onStatus: checkStatus,
   })
   return body
@@ -189,15 +200,19 @@ async function fqwebRequest<T>(
   params: Record<string, string | number>,
   timeoutMs: number,
   parse: (raw: unknown) => T,
+  signal?: AbortSignal,
 ): Promise<T> {
   const allBases = getFqwebBases()
-  const preferred = path === '/content' && chapterBase && allBases.includes(chapterBase) ? chapterBase : allBases[0]
+  const revision = nodeRevision
+  const lastWorking = preferredBases.get(path)
+  const preferred = lastWorking && allBases.includes(lastWorking) ? lastWorking : allBases[0]
   const bases = [preferred, ...allBases.filter((base) => base !== preferred)]
   let dataError: FqwebError | undefined
   let sawWebCors = false
   for (const base of bases) {
     try {
-      const text = await fetchText(buildFqwebUrl(base, path, params), timeoutMs)
+      const text = await fetchText(buildFqwebUrl(base, path, params), timeoutMs, undefined, true, signal)
+      signal?.throwIfAborted()
       let raw: unknown
       try {
         raw = JSON.parse(text)
@@ -205,9 +220,10 @@ async function fqwebRequest<T>(
         throw new FqwebError('BAD_DATA', '书源返回的不是有效 JSON')
       }
       const result = parse(raw)
-      if (path === '/content' && base !== preferred) chapterBase = base
+      if (revision === nodeRevision) preferredBases.set(path, base)
       return result
     } catch (e) {
+      signal?.throwIfAborted()
       if (e instanceof FqwebError) {
         if (e.code === 'RATE_LIMITED') throw e
         if (!dataError || e.code === 'NOT_FOUND') dataError = e
@@ -356,13 +372,13 @@ export function parseFqwebCatalog(raw: unknown): FanqieBookInfo {
   return bookFromRaw(infoRaw, chapters)
 }
 
-async function fetchOfficialBookById(bookId: string): Promise<FanqieBookInfo> {
-  const html = await fetchText(`${FANQIE_SITE}/page/${bookId}`, 15_000, 'text/html,*/*')
+async function fetchOfficialBookById(bookId: string, signal: AbortSignal): Promise<FanqieBookInfo> {
+  const html = await fetchText(`${FANQIE_SITE}/page/${bookId}`, 12_000, 'text/html,*/*', true, signal)
   const info = parseBookPage(html)
   if (!info.chapters.length) {
     try {
       const dirRaw = JSON.parse(
-        await fetchText(`${FANQIE_SITE}/api/reader/directory/detail?bookId=${bookId}`, 15_000),
+        await fetchText(`${FANQIE_SITE}/api/reader/directory/detail?bookId=${bookId}`, 12_000, undefined, true, signal),
       ) as unknown
       const chapters = parseDirectoryJson(dirRaw)
       if (chapters.length) {
@@ -370,23 +386,53 @@ async function fetchOfficialBookById(bookId: string): Promise<FanqieBookInfo> {
         info.chapterCount = chapters.length
       }
     } catch {
-      /* 保留已解析到的书籍元信息 */
+      signal.throwIfAborted()
     }
   }
   if (!info.chapters.length) throw new FqwebError('NOT_FOUND', '官网书籍页没有返回章节目录')
   return info
 }
 
-export async function fetchFanqieBookById(bookId: string): Promise<FanqieBookInfo> {
-  try {
-    return await fqwebRequest('/catalog', { book_id: bookId }, 30_000, parseFqwebCatalog)
-  } catch (fqErr) {
-    try {
-      return await fetchOfficialBookById(bookId)
-    } catch {
-      throw fqErr
+/** 书源响应快时只使用书源，等待过久时并行尝试官网目录。 */
+async function loadCatalog(bookId: string): Promise<FanqieBookInfo> {
+  const controller = new AbortController()
+  const { signal } = controller
+  let startFallback = () => {}
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const fallback = new Promise<FanqieBookInfo>((resolve, reject) => {
+    startFallback = () => {
+      clearTimeout(timer)
+      startFallback = () => {}
+      void fetchOfficialBookById(bookId, signal).then(resolve, reject)
     }
+    timer = setTimeout(() => startFallback(), CATALOG_FALLBACK_DELAY)
+  })
+  const primary = fqwebRequest('/catalog', { book_id: bookId }, 12_000, parseFqwebCatalog, signal).catch(error => {
+    if (!signal.aborted) startFallback()
+    throw error
+  })
+  try {
+    return await Promise.any([primary, fallback])
+  } catch {
+    return await primary
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
   }
+}
+
+export function fetchFanqieBookById(bookId: string, refresh = false): Promise<FanqieBookInfo> {
+  const key = `${getCustomFqwebBase()}\n${bookId}`
+  const previous = catalogCache.get(key)
+  if (!refresh && previous && Date.now() - previous.startedAt < CATALOG_TTL) return previous.result
+  const result = loadCatalog(bookId).catch(error => {
+    if (catalogCache.get(key)?.result === result) catalogCache.delete(key)
+    throw error
+  })
+  catalogCache.delete(key)
+  catalogCache.set(key, { startedAt: Date.now(), result })
+  if (catalogCache.size > CATALOG_CACHE_LIMIT) catalogCache.delete(catalogCache.keys().next().value!)
+  return result
 }
 
 function cleanContent(raw: string, title: string): string {
@@ -422,9 +468,9 @@ export function parseFqwebContent(raw: unknown): FqwebChapterContent {
   }
 }
 
-async function fetchOfficialChapterContent(itemId: string): Promise<FqwebChapterContent> {
+async function fetchOfficialChapterContent(itemId: string, signal?: AbortSignal): Promise<FqwebChapterContent> {
   try {
-    const jsonText = await fetchText(`${FANQIE_SITE}/api/reader/full?itemId=${itemId}`, 12_000)
+    const jsonText = await fetchText(`${FANQIE_SITE}/api/reader/full?itemId=${itemId}`, 12_000, undefined, true, signal)
     const parsed = parseChapterJson(JSON.parse(jsonText))
     if (parsed && !parsed.truncated && parsed.content.trim()) {
       return {
@@ -435,9 +481,9 @@ async function fetchOfficialChapterContent(itemId: string): Promise<FqwebChapter
       }
     }
   } catch {
-    /* 继续回退到 SSR 阅读页 */
+    signal?.throwIfAborted()
   }
-  const html = await fetchText(`${FANQIE_SITE}/reader/${itemId}`, 12_000, 'text/html,*/*')
+  const html = await fetchText(`${FANQIE_SITE}/reader/${itemId}`, 12_000, 'text/html,*/*', true, signal)
   const pageData = parseChapterPage(html)
   if (pageData.truncated) {
     throw new FqwebError('EMPTY', '该章节在官网仅提供试读片段，且 FQWeb 节点暂不可用')
@@ -453,14 +499,16 @@ async function fetchOfficialChapterContent(itemId: string): Promise<FqwebChapter
   }
 }
 
-export async function fetchFanqieChapterContent(itemId: string): Promise<FqwebChapterContent> {
+export async function fetchFanqieChapterContent(itemId: string, signal?: AbortSignal): Promise<FqwebChapterContent> {
   try {
-    return await fqwebRequest('/content', { item_id: itemId }, 12_000, parseFqwebContent)
+    return await fqwebRequest('/content', { item_id: itemId }, 12_000, parseFqwebContent, signal)
   } catch (fqErr) {
+    signal?.throwIfAborted()
     if (fqErr instanceof FqwebError && fqErr.code === 'RATE_LIMITED') throw fqErr
     try {
-      return await fetchOfficialChapterContent(itemId)
+      return await fetchOfficialChapterContent(itemId, signal)
     } catch (officialErr) {
+      signal?.throwIfAborted()
       if (officialErr instanceof FqwebError && officialErr.code === 'EMPTY') throw officialErr
       throw fqErr
     }
@@ -725,7 +773,7 @@ export async function searchFanqieBooks(
 ): Promise<FanqieSearchItem[]> {
   const keyword = query.normalize('NFKC').trim().replace(/^《(.*)》$/u, '$1').trim().replace(/\s+/g, ' ')
   if (!keyword) return []
-  const key = keyword.toLowerCase()
+  const key = `${getCustomFqwebBase()}\n${keyword.toLowerCase()}`
   const cached = searchCache.get(key)
   if (cached && Date.now() - cached.at < SEARCH_TTL) return cached.items
 

@@ -1,19 +1,30 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FanqieBookInfo, FanqieChapterMeta } from '@/lib/fanqie'
 import { FqwebError, fetchFanqieChapterContent } from '@/lib/fanqieFqweb'
+import { fetchReadingChapter } from '@/lib/readingRules'
+import { SaveCancelledError } from '@/lib/saveFile'
 import { useFanqie } from './fanqie'
 
-const { saved } = vi.hoisted(() => ({ saved: new Set<string>() }))
-vi.mock('@/lib/native', () => ({ isNative: () => false, isTauri: () => true }))
+const { saved, platform, saveBatches, saveBookFile } = vi.hoisted(() => ({
+  saved: new Set<string>(), platform: { name: 'windows' }, saveBatches: [] as number[], saveBookFile: vi.fn(),
+}))
+vi.mock('@/lib/native', () => ({ isNative: () => platform.name === 'android', isTauri: () => platform.name === 'windows' }))
 vi.mock('@/lib/fanqieFqweb', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/fanqieFqweb')>(),
   fetchFanqieChapterContent: vi.fn(),
 }))
+vi.mock('@/lib/readingRules', () => ({ fetchReadingChapter: vi.fn() }))
+vi.mock('@/lib/fanqieExport', () => ({ saveFanqieBookFile: saveBookFile }))
 vi.mock('@/db/fanqie', () => ({
-  countFanqieChapters: async () => saved.size,
   getDownloadedItemIds: async () => new Set(saved),
-  saveFanqieBook: async (book: FanqieBookInfo) => ({ id: book.bookId, title: book.title }),
-  saveFanqieChapter: async (_bookId: string, chapter: FanqieChapterMeta) => { saved.add(chapter.itemId) },
+  getFanqieChapterRows: async (bookId: string) => Array.from(saved, (itemId, index) => ({
+    id: bookId + ':' + itemId, bookId, itemId, index: index + 1, title: '已存章节', content: chapterContent.content, savedAt: 0,
+  })),
+  saveFanqieBook: async (book: FanqieBookInfo) => ({ ...book, id: book.bookId }),
+  saveFanqieChapters: async (_bookId: string, chapters: { meta: FanqieChapterMeta }[]) => {
+    saveBatches.push(chapters.length)
+    for (const { meta } of chapters) saved.add(meta.itemId)
+  },
   updateFanqieProgress: async () => undefined,
 }))
 vi.mock('./ui', () => ({ useUi: { getState: () => ({ toast: vi.fn() }) } }))
@@ -36,7 +47,11 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(0)
   fetchChapter.mockReset()
+  saveBookFile.mockReset().mockResolvedValue('下载目录')
+  vi.mocked(fetchReadingChapter).mockReset()
   saved.clear()
+  saveBatches.length = 0
+  platform.name = 'windows'
   useFanqie.getState().clear()
 })
 
@@ -45,9 +60,12 @@ afterEach(() => {
 })
 
 it.each([
-  { latency: 40, maximumTime: 4_000, expectedPeak: 1 },
-  { latency: 800, maximumTime: 5_600, expectedPeak: 4 },
-])('Windows downloads 24 chapters within $maximumTime ms at $latency ms latency', async ({ latency, maximumTime, expectedPeak }) => {
+  { name: 'windows', latency: 40, expectedTime: 3720, expectedPeak: 1 },
+  { name: 'windows', latency: 800, expectedTime: 5280, expectedPeak: 4 },
+  { name: 'android', latency: 800, expectedTime: 5280, expectedPeak: 4 },
+  { name: 'web', latency: 800, expectedTime: 5280, expectedPeak: 4 },
+])('$name saves 24 chapters in $expectedTime ms with $latency ms network latency', async ({ name, latency, expectedTime, expectedPeak }) => {
+  platform.name = name
   let inFlight = 0
   let peak = 0
   const starts: number[] = []
@@ -62,11 +80,63 @@ it.each([
   const finishedAt = useFanqie.getState().start(book, book.chapters).then(() => Date.now())
   await vi.runAllTimersAsync()
 
-  expect(await finishedAt).toBeLessThan(maximumTime)
+  expect(await finishedAt).toBe(expectedTime)
   expect(peak).toBe(expectedPeak)
   expect(starts.every((time, index) => index === 0 || time - starts[index - 1] >= 160)).toBe(true)
   expect(saved).toEqual(new Set(book.chapters.map(({ itemId }) => itemId)))
+  expect(saveBatches.length).toBeLessThan(24)
   expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 24 })
+})
+
+it('keeps downloading other chapters while failed chapters wait to retry', async () => {
+  const started = new Map<string, number[]>()
+  fetchChapter.mockImplementation(async itemId => {
+    const starts = started.get(itemId) ?? []
+    starts.push(Date.now())
+    started.set(itemId, starts)
+    if (starts.length === 1 && (itemId === '1' || itemId === '2')) {
+      await wait(20)
+      throw new Error('测试网络波动')
+    }
+    await wait(400)
+    return chapterContent
+  })
+  const book = bookWithChapters(12)
+  const finishedAt = useFanqie.getState().start(book, book.chapters).then(() => Date.now())
+  await vi.runAllTimersAsync()
+  const duration = await finishedAt
+  expect(duration).toBeLessThanOrEqual(2480)
+  expect(started.get('5')?.[0]).toBe(640)
+  expect(started.get('1')?.[1]).toBeGreaterThanOrEqual(1020)
+  expect(saved.size).toBe(12)
+})
+
+it('uses four workers for reading sources and keeps the same interval for individual pages', async () => {
+  const starts: { chapter: string; time: number }[] = []
+  vi.mocked(fetchReadingChapter).mockImplementation(async (_source, chapter, _catalog, _signal, beforeRequest) => {
+    for (let page = 0; page < 2; page++) {
+      await beforeRequest?.()
+      starts.push({ chapter: chapter.itemId, time: Date.now() })
+      await wait(1500)
+    }
+    return chapterContent
+  })
+  const book = bookWithChapters(6)
+  book.readingSource = {
+    bookUrl: 'https://fiction.example/book',
+    source: {
+      name: '测试书源', base: 'https://fiction.example/', searchUrl: '/search?q={{key}}',
+      search: {}, detail: {}, toc: {}, chapter: {}, requestGapMs: 500,
+    },
+  }
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(starts.slice(0, 4).map(event => event.chapter)).toEqual(['1', '2', '3', '4'])
+  expect(starts).toHaveLength(12)
+  expect(starts.every((event, index) => index === 0 || event.time - starts[index - 1].time >= 500)).toBe(true)
+  expect(saved.size).toBe(6)
 })
 
 it('cancels queued requests when the source returns a rate limit', async () => {
@@ -97,4 +167,72 @@ it('resumes rate-limited downloads without requesting the chapters already saved
   await resumed
   expect(fetchChapter.mock.calls.map(([itemId]) => itemId)).toEqual(['2', '3', '4', '5', '6'])
   expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 5 })
+})
+
+it('flushes completed chapters on pause and aborts the in-flight request', async () => {
+  fetchChapter.mockResolvedValueOnce(chapterContent).mockImplementation((_id, signal) => new Promise((_, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  const book = bookWithChapters(3)
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.advanceTimersByTimeAsync(170)
+  useFanqie.getState().pause()
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(fetchChapter).toHaveBeenCalledTimes(2)
+  expect(fetchChapter.mock.calls[1][1]?.aborted).toBe(true)
+  expect(saved).toEqual(new Set(['1']))
+  expect(useFanqie.getState().job?.phase).toBe('paused')
+})
+
+it('downloads missing chapters and saves one whole-book file using the current catalog order', async () => {
+  saved.add('3')
+  saved.add('archived')
+  fetchChapter.mockResolvedValue(chapterContent)
+  const book = bookWithChapters(3)
+  const task = useFanqie.getState().start(book, book.chapters.slice(1, 2), 'txt')
+  await vi.runAllTimersAsync()
+  await task
+
+  expect(fetchChapter.mock.calls.map(([itemId]) => itemId)).toEqual(['1', '2'])
+  expect(saveBookFile).toHaveBeenCalledTimes(1)
+  expect(saveBookFile).toHaveBeenCalledWith(expect.objectContaining({ id: '101' }), [
+    expect.objectContaining({ itemId: '1', index: 1, title: '第 1 章' }),
+    expect.objectContaining({ itemId: '2', index: 2, title: '第 2 章' }),
+    expect.objectContaining({ itemId: '3', index: 3, title: '第 3 章' }),
+  ], 'txt')
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 3, total: 3 })
+})
+
+it('waits to create the whole-book file until all chapters are present, even across a retry', async () => {
+  fetchChapter.mockImplementation(async itemId => {
+    if (itemId === '2') throw new Error('章节暂不可读')
+    return chapterContent
+  })
+  const book = bookWithChapters(3)
+  const task = useFanqie.getState().start(book, book.chapters, 'epub')
+  await vi.runAllTimersAsync()
+  await task
+  expect(saveBookFile).not.toHaveBeenCalled()
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'error', error: expect.stringContaining('1 章') })
+
+  fetchChapter.mockClear().mockResolvedValue(chapterContent)
+  const resume = useFanqie.getState().resume()
+  await vi.runAllTimersAsync()
+  await resume
+  expect(fetchChapter.mock.calls.map(([itemId]) => itemId)).toEqual(['2'])
+  expect(saveBookFile).toHaveBeenCalledWith(expect.anything(), expect.any(Array), 'epub')
+})
+
+it('leaves an already cached book available when the user cancels the save dialog', async () => {
+  saved.add('1')
+  saveBookFile.mockRejectedValueOnce(new SaveCancelledError())
+  const book = bookWithChapters(1)
+  const task = useFanqie.getState().start(book, book.chapters, 'epub')
+  await vi.runAllTimersAsync()
+  await task
+  expect(fetchChapter).not.toHaveBeenCalled()
+  expect(saved.has('1')).toBe(true)
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 1 })
 })

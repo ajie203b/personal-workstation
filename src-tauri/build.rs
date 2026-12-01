@@ -9,6 +9,7 @@ fn main() {
             "local_markdown_navigate", "local_markdown_linked_folders", "local_markdown_set_linked", "local_markdown_open_linked",
             "archive_browser", "archive_downloads", "archive_download_read", "archive_download_remove",
             "archive_download_link", "archive_set_target", "archive_download_save_local", "archive_open_downloads_dir",
+            "reading_source_request",
         ])),
     ).expect("Kairos 权限清单生成失败");
 }

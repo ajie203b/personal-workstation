@@ -396,6 +396,29 @@ describe('Fanqie requests', () => {
     expect(book.chapters[0].title).toBe('第1章 回退')
   })
 
+  it('opens one shared catalog from the official page while the preferred node is stalled', async () => {
+    platform.windows = true
+    const bookId = '7276384138653862966'
+    const state = { page: { bookId, bookName: '备用目录', chapterListWithVolume: [[{ itemId: '101', title: '第1章' }]] } }
+    let primarySignal: AbortSignal | null | undefined
+    tauriFetch.mockImplementation(async (input: string, options?: RequestInit) => {
+      if (new URL(input).hostname === 'fanqienovel.com') {
+        return new Response(`<script>window.__INITIAL_STATE__=${JSON.stringify(state)};</script>`)
+      }
+      primarySignal = options?.signal
+      return new Promise((_, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true })
+      })
+    })
+    const { fetchFanqieBookById } = await import('./fanqieFqweb')
+    const [first, second] = await Promise.all([fetchFanqieBookById(bookId), fetchFanqieBookById(bookId)])
+    expect(first.title).toBe('备用目录')
+    expect(second).toBe(first)
+    expect(await fetchFanqieBookById(bookId)).toBe(first)
+    expect(primarySignal?.aborted).toBe(true)
+    expect(tauriFetch).toHaveBeenCalledTimes(2)
+  }, 3500)
+
   it('falls back to official chapter parser when FQWeb chapter nodes fail and rejects truncated previews', async () => {
     platform.windows = true
     tauriFetch.mockImplementation(async (input: string) => {

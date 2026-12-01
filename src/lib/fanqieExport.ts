@@ -1,6 +1,9 @@
 import type { FanqieBook, FanqieChapterRow } from '@/db/db'
 import { formatDate, formatWordCount } from './fanqie'
 import { httpBytes } from './http'
+import { saveBlob } from './saveFile'
+
+export type FanqieFileFormat = 'txt' | 'epub'
 
 /** Windows/安卓文件系统不接受的字符换成全角，尽量保住书名原样 */
 export function sanitizeFilename(name: string): string {
@@ -416,7 +419,14 @@ ${spineRefs.join('\n')}
 }
 
 /** 浏览器 / WebView 里的另存为（原生壳内由原生写「下载」，见 lib/saveFile.ts） */
-export { saveBlob } from './saveFile'
+export { saveBlob }
+
+export async function saveFanqieBookFile(
+  book: FanqieBook, chapters: FanqieChapterRow[], format: FanqieFileFormat,
+): Promise<string> {
+  const blob = format === 'txt' ? buildFanqieTxt(book, chapters) : await buildFanqieEpub(book, chapters)
+  return saveBlob(blob, sanitizeFilename(book.title) + '.' + format)
+}
 
 /** 导入文档工作站阅读：同书（sourceUrl = fanqie:<bookId>）原位更新 EPUB 本体并保留阅读进度与批注 */
 export async function importFanqieToDocs(book: FanqieBook, chapters: FanqieChapterRow[]): Promise<string> {
