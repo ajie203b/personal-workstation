@@ -15,7 +15,7 @@ export function sanitizeFilename(name: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/, '')
-  return (cleaned || '番茄小说').slice(0, 80)
+  return (cleaned || '小说').slice(0, 80)
 }
 
 function sortChapters(chapters: FanqieChapterRow[]): FanqieChapterRow[] {

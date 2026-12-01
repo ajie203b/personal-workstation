@@ -83,7 +83,7 @@ export function classifySharePayload(input: {
         rawPayload: rawPayload || extractedUrl,
         primaryRoute: `/tools/fanqie?q=${encodeURIComponent(extractedUrl)}`,
         primaryLabel: '前往小说下载',
-        badge: '番茄小说链接',
+        badge: '小说链接',
       }
     }
 

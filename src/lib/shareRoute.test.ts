@@ -54,11 +54,12 @@ describe('classifySharePayload', () => {
     expect(result.primaryRoute).toBe(`/tools/media?q=${encodeURIComponent(url)}`)
   })
 
-  it('识别番茄小说链接并直达番茄小说下载', () => {
+  it('识别受支持的小说链接并直达下载页', () => {
     const url = 'https://fanqienovel.com/page/7123456789'
     const res = classifySharePayload({ title: '某部小说', url })
     expect(res.kind).toBe('fanqie')
     expect(res.title).toBe('某部小说')
+    expect(res.badge).toBe('小说链接')
     expect(res.primaryRoute).toBe(`/tools/fanqie?q=${encodeURIComponent(url)}`)
   })
 

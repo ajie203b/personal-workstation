@@ -46,7 +46,7 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
         { key: 'trash', label: '回收站文档', count: `${data.trashDocCount} 篇`, bytes: data.trashBlobBytes, color: 'bg-p1' },
         { key: 'orphan', label: '孤儿附件', count: `${data.orphanBlobCount} 个`, bytes: data.orphanBlobBytes, color: 'bg-danger' },
         { key: 'index', label: '全文索引', count: `${data.docTextCount} 篇`, bytes: data.docTextBytes, color: 'bg-p2' },
-        { key: 'fanqie', label: '番茄书架', count: `${data.fanqieBookCount} 本 / ${data.fanqieChapterCount} 章`, bytes: data.fanqieBytes, color: 'bg-ok' },
+        { key: 'fanqie', label: '本地小说书架', count: `${data.fanqieBookCount} 本 / ${data.fanqieChapterCount} 章`, bytes: data.fanqieBytes, color: 'bg-ok' },
         { key: 'math', label: '手写计算', count: `${data.mathNoteCount} 页`, bytes: data.mathNoteBytes, color: 'bg-on-surface-2/70' },
       ]
     : []

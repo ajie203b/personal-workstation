@@ -123,7 +123,7 @@ export function BookCard({
       {book.fontChanged && (
         <div className="mt-3 rounded-[10px] border border-p1/30 bg-p1/10 px-3 py-2 flex items-start gap-2 text-[11.5px] text-p1 leading-relaxed">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-          <span>检测到番茄官网字体映射已更新，直连官网正文可能出现未识别字符；建议优先通过 FQWeb 节点或自定义节点下载。</span>
+          <span>书源的字体映射已更新，下载的正文可能有未识别字符。</span>
         </div>
       )}
 

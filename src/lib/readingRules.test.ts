@@ -80,3 +80,17 @@ it('runs form search, a paginated directory and chapter downloads without follow
   expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname))
     .toEqual(['/search.html', '/book/1', '/toc/1', '/toc/2', '/chapter/1', '/chapter/1/page2'])
 })
+
+it('finds a single character anywhere in returned titles and filters unrelated results', async () => {
+  const unrelated = Array.from({ length: 120 }, (_, index) =>
+    `<div class="result"><a href="/book/${index + 3}">其他小说 ${index}</a></div>`).join('')
+  const html = `${unrelated}
+    <div class="result"><a href="/book/1">山海有灵</a></div>
+    <div class="result"><a href="/book/2">海边故事</a></div>`
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(html)))
+  const [definition] = parseReadingPack([source]).sources
+
+  const results = await searchReadingSource(definition, '海')
+
+  expect(results.map(({ title }) => title)).toEqual(['海边故事', '山海有灵'])
+})

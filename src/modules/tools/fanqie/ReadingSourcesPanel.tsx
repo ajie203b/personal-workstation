@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Copy, ExternalLink } from 'lucide-react'
 import { openExternal } from '@/lib/links'
-import { loadReadingPack, READING_SOURCE_PACKS, type ReadingPackSummary, type ReadingSource, type ReadingSourcePack } from '@/lib/readingSources'
+import { loadReadingPack, readingSourceLabel, READING_SOURCE_PACKS, type ReadingPackSummary, type ReadingSource, type ReadingSourcePack } from '@/lib/readingSources'
 import { Button } from '@/shared/ui/Button'
 
 export function ReadingSourcesPanel({ selected, onChoose }: {
@@ -39,7 +39,7 @@ export function ReadingSourcesPanel({ selected, onChoose }: {
 
   const keyword = filter.trim().toLowerCase()
   const matches = summary?.sources.filter(source =>
-    !keyword || (source.name + ' ' + source.base).toLowerCase().includes(keyword)) ?? []
+    !keyword || (readingSourceLabel(source.name) + ' ' + source.base).toLowerCase().includes(keyword)) ?? []
 
   async function copyLink() {
     if (!pack) return
@@ -55,7 +55,7 @@ export function ReadingSourcesPanel({ selected, onChoose }: {
     <section className="card flex flex-col gap-3 p-4" aria-labelledby="reading-sources-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="reading-sources-heading" className="text-sm font-semibold">书源</h2>
-        {selected && <Button size="sm" variant="outline" onClick={() => onChoose(null)}>切回番茄书源</Button>}
+        {selected && <Button size="sm" variant="outline" onClick={() => onChoose(null)}>切回内置书源</Button>}
       </div>
       <ul className="grid gap-x-5 divide-y divide-outline sm:grid-cols-2 sm:divide-y-0">
         {READING_SOURCE_PACKS.map(item => (
@@ -94,14 +94,14 @@ export function ReadingSourcesPanel({ selected, onChoose }: {
               }} className="h-9 rounded-[10px] border border-outline bg-surface px-2 text-sm">
                 <option value="" disabled>{matches.length ? '选择小说书源' : '没有符合条件的书源'}</option>
                 {matches.slice(0, 100).map((source, index) => (
-                  <option key={source.base + ' ' + source.name} value={index}>{source.name} · {new URL(source.base).hostname}</option>
+                  <option key={source.base + ' ' + source.name} value={index}>{readingSourceLabel(source.name)} · {new URL(source.base).hostname}</option>
                 ))}
               </select>
               {matches.length > 100 && <p className="text-xs text-on-surface-2">当前显示前 100 项，输入名称可查找其余书源。</p>}
             </>
           ) : (
             <p className="text-xs text-on-surface-2">
-              {summary.total === 1 && summary.firstSourceName && <>原始条目为「{summary.firstSourceName}」。</>}
+              {summary.total === 1 && summary.firstSourceName && <>原始条目为「{readingSourceLabel(summary.firstSourceName)}」。</>}
               可复制链接，在《阅读》中导入这个书源包。
             </p>
           )}

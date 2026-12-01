@@ -10,18 +10,18 @@ import {
   parseDirectoryJson,
 } from './fanqie'
 import { decodeFanqieText, hasUnknownFanqieGlyphs } from './fanqieFont'
+import { compactNovelSearchText as compact, normalizeNovelSearchQuery, novelSearchScore, rankNovelSearchItems } from './novelSearch'
 import type { ReadingBookSource } from './readingSources'
 
 /**
  * 正文/目录优先来自公开的 FQWeb 节点（番茄 App 协议服务），失败时回退官网 SSR / 目录接口。
- * 公共节点可用性会变化，用户也可配置自定义 FQWeb 节点；搜索同时参考 FQWeb 与搜索引擎索引。
+ * 搜索同时参考 FQWeb 与搜索引擎索引。
  */
-export const FQWEB_BASES = [
+const FQWEB_BASES = [
   'https://fq-book.nat.netsite.cc:8043',
   'https://fq-book.netsite.cc',
 ] as const
 
-const CUSTOM_NODE_KEY = 'kairos:fqweb-node-url'
 const BING_SEARCH = 'https://cn.bing.com/search'
 const FANQIE_SITE = 'https://fanqienovel.com'
 const SEARCH_TIMEOUT = 5_000
@@ -69,67 +69,7 @@ export interface FqwebChapterContent {
   unknownGlyphs: boolean
 }
 
-export interface FqwebNodeTestResult {
-  ok: boolean
-  base: string
-  latencyMs: number
-  message: string
-}
-
-/* ---------------- 自定义节点管理 ---------------- */
-
-export function normalizeFqwebBase(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
-  let url: URL
-  try {
-    url = new URL(withScheme)
-  } catch {
-    throw new Error('请输入有效的 HTTP(S) 节点地址')
-  }
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('节点地址仅支持 http 或 https')
-  }
-  url.search = ''
-  url.hash = ''
-  url.pathname = url.pathname.replace(/\/(?:catalog|content|search|info)\/?$/i, '').replace(/\/+$/, '')
-  return url.toString().replace(/\/+$/, '')
-}
-
-export function getCustomFqwebBase(): string {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CUSTOM_NODE_KEY) : null
-    return raw ? normalizeFqwebBase(raw) : ''
-  } catch {
-    return ''
-  }
-}
-
 const preferredBases = new Map<string, string>()
-let nodeRevision = 0
-
-export function setCustomFqwebBase(raw: string): string {
-  const normalized = normalizeFqwebBase(raw)
-  preferredBases.clear()
-  catalogCache.clear()
-  nodeRevision++
-  try {
-    if (typeof localStorage !== 'undefined') {
-      if (normalized) localStorage.setItem(CUSTOM_NODE_KEY, normalized)
-      else localStorage.removeItem(CUSTOM_NODE_KEY)
-    }
-  } catch {
-    /* ignore storage failures */
-  }
-  return normalized
-}
-
-export function getFqwebBases(): string[] {
-  const custom = getCustomFqwebBase()
-  if (!custom) return [...FQWEB_BASES]
-  return [custom, ...FQWEB_BASES.filter((b) => b !== custom)]
-}
 
 /* ---------------- 基础请求与 URL 去重 ---------------- */
 
@@ -153,7 +93,7 @@ export function buildFqwebUrl(base: string, path: string, params?: Record<string
   const cleanBasePath = url.pathname.replace(/\/+$/, '')
   const cleanPath = path.replace(/^\/+/, '')
   url.pathname = cleanPath ? `${cleanBasePath}/${cleanPath}` : cleanBasePath || '/'
-  // 先去重（例如自定义节点或跳转前已附带 nt=），再按最新参数覆盖
+  // 先去重（例如跳转前已附带 nt=），再按最新参数覆盖
   const merged = new URLSearchParams()
   for (const [k, v] of url.searchParams.entries()) {
     if (k !== 'nt') merged.set(k, v)
@@ -202,11 +142,8 @@ async function fqwebRequest<T>(
   parse: (raw: unknown) => T,
   signal?: AbortSignal,
 ): Promise<T> {
-  const allBases = getFqwebBases()
-  const revision = nodeRevision
-  const lastWorking = preferredBases.get(path)
-  const preferred = lastWorking && allBases.includes(lastWorking) ? lastWorking : allBases[0]
-  const bases = [preferred, ...allBases.filter((base) => base !== preferred)]
+  const preferred = preferredBases.get(path) ?? FQWEB_BASES[0]
+  const bases = [preferred, ...FQWEB_BASES.filter((base) => base !== preferred)]
   let dataError: FqwebError | undefined
   let sawWebCors = false
   for (const base of bases) {
@@ -220,7 +157,7 @@ async function fqwebRequest<T>(
         throw new FqwebError('BAD_DATA', '书源返回的不是有效 JSON')
       }
       const result = parse(raw)
-      if (revision === nodeRevision) preferredBases.set(path, base)
+      preferredBases.set(path, base)
       return result
     } catch (e) {
       signal?.throwIfAborted()
@@ -235,36 +172,6 @@ async function fqwebRequest<T>(
   if (dataError) throw dataError
   if (sawWebCors) throw new FqwebError('UNAVAILABLE', FANQIE_WEB_CORS_HINT)
   throw new FqwebError('UNAVAILABLE', '书源暂时连不上')
-}
-
-/** 测试单个 FQWeb 节点连通性 */
-export async function testFqwebNode(baseInput?: string): Promise<FqwebNodeTestResult> {
-  const base = baseInput?.trim() ? normalizeFqwebBase(baseInput) : getFqwebBases()[0]
-  const started = Date.now()
-  try {
-    const url = buildFqwebUrl(base, '/search', { query: '戏神', page: 1 })
-    const text = await fetchText(url, 6_000)
-    const raw = JSON.parse(text) as unknown
-    const outer = obj(obj(raw)?.data)
-    if (!outer) throw new Error('返回结构异常')
-    if (String(outer.code) === '429') {
-      return { ok: false, base, latencyMs: Date.now() - started, message: '节点触发限流（HTTP/Code 429）' }
-    }
-    return {
-      ok: true,
-      base,
-      latencyMs: Date.now() - started,
-      message: `节点可用 · ${Date.now() - started}ms`,
-    }
-  } catch (e) {
-    const latencyMs = Date.now() - started
-    const message = isWebCorsFailure(e)
-      ? FANQIE_WEB_CORS_HINT
-      : e instanceof Error
-        ? e.message
-        : '连接失败'
-    return { ok: false, base, latencyMs, message }
-  }
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -316,7 +223,7 @@ function bookFromRaw(raw: Record<string, unknown>, chapters: FanqieChapterMeta[]
   const completed = num(raw.creation_status) === 0
   return {
     bookId,
-    title: str(raw.book_name) || str(raw.book_short_name) || `番茄小说 ${bookId}`,
+    title: str(raw.book_name) || str(raw.book_short_name) || `小说 ${bookId}`,
     author: str(raw.author) || '佚名',
     cover: str(raw.detail_page_thumb_url) || str(raw.thumb_url) || str(raw.audio_thumb_uri) || undefined,
     abstract: str(raw.abstract) || str(raw.book_abstract_v2) || '',
@@ -422,15 +329,14 @@ async function loadCatalog(bookId: string): Promise<FanqieBookInfo> {
 }
 
 export function fetchFanqieBookById(bookId: string, refresh = false): Promise<FanqieBookInfo> {
-  const key = `${getCustomFqwebBase()}\n${bookId}`
-  const previous = catalogCache.get(key)
+  const previous = catalogCache.get(bookId)
   if (!refresh && previous && Date.now() - previous.startedAt < CATALOG_TTL) return previous.result
   const result = loadCatalog(bookId).catch(error => {
-    if (catalogCache.get(key)?.result === result) catalogCache.delete(key)
+    if (catalogCache.get(bookId)?.result === result) catalogCache.delete(bookId)
     throw error
   })
-  catalogCache.delete(key)
-  catalogCache.set(key, { startedAt: Date.now(), result })
+  catalogCache.delete(bookId)
+  catalogCache.set(bookId, { startedAt: Date.now(), result })
   if (catalogCache.size > CATALOG_CACHE_LIMIT) catalogCache.delete(catalogCache.keys().next().value!)
   return result
 }
@@ -486,7 +392,7 @@ async function fetchOfficialChapterContent(itemId: string, signal?: AbortSignal)
   const html = await fetchText(`${FANQIE_SITE}/reader/${itemId}`, 12_000, 'text/html,*/*', true, signal)
   const pageData = parseChapterPage(html)
   if (pageData.truncated) {
-    throw new FqwebError('EMPTY', '该章节在官网仅提供试读片段，且 FQWeb 节点暂不可用')
+    throw new FqwebError('EMPTY', '原网页仅提供试读，暂时无法获取该章节的完整正文')
   }
   if (!pageData.content.trim()) {
     throw new FqwebError('EMPTY', '官网章节正文为空')
@@ -520,7 +426,7 @@ export async function fetchFanqieBookByRef(ref: FanqieRef): Promise<FanqieBookIn
   if (ref.kind === 'book') return fetchFanqieBookById(ref.id)
   if (ref.kind === 'topic') {
     const item = await fetchTopicBook(ref.id)
-    if (!item) throw new FqwebError('NOT_FOUND', '这个番茄话题没有关联一部明确的作品')
+    if (!item) throw new FqwebError('NOT_FOUND', '没有找到该链接对应的书籍')
     return fetchFanqieBookById(item.bookId)
   }
   if (ref.kind === 'chapter') {
@@ -611,7 +517,7 @@ function parseBingLinks(xml: string, page: 'page' | 'author-page' | 'keyword'): 
 }
 
 export function parseBingRss(xml: string): Array<{ bookId: string; title: string }> {
-  return parseBingLinks(xml, 'page').map(({ id, title }) => ({ bookId: id, title: stripIndexedTitle(title) || `番茄小说 ${id}` }))
+  return parseBingLinks(xml, 'page').map(({ id, title }) => ({ bookId: id, title: stripIndexedTitle(title) || `小说 ${id}` }))
 }
 
 export function fanqieWebSearchUrl(query: string): string {
@@ -688,7 +594,7 @@ async function searchSoBooks(query: string): Promise<FanqieSearchItem[]> {
   const html = await fetchText(url.href, SEARCH_TIMEOUT, 'text/html')
   const links = html.matchAll(/<a\b[^>]*\bdata-mdurl=["']https?:\/\/(?:www\.)?fanqienovel\.com\/page\/(\d{6,20})(?:[/?#][^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)
   const items = Array.from(links, ([, bookId, title]) => ({ bookId, title: stripIndexedTitle(titleText(title)) }))
-  return rankFanqieSearchItems(query, items, true)
+  return items
 }
 
 async function searchAuthorBooks(query: string): Promise<FanqieSearchItem[]> {
@@ -709,7 +615,7 @@ async function searchAuthorBooks(query: string): Promise<FanqieSearchItem[]> {
   const items = Array.from(cards, ([, bookId, title]) => ({
     bookId, title: decodeFanqieText(titleText(title)), author: match.name,
   }))
-  return rankFanqieSearchItems(query, items, true)
+  return items
 }
 
 async function searchFqweb(query: string): Promise<FanqieSearchItem[]> {
@@ -728,40 +634,18 @@ async function searchFqweb(query: string): Promise<FanqieSearchItem[]> {
   })
 }
 
-const compact = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-
-function searchScore(query: string): (item: FanqieSearchItem) => number {
-  const key = compact(query)
-  const terms = query.split(/\s+/).map(compact).filter(Boolean)
-  return (item) => {
-    if (!key || !item.title) return 0
-    const titles = [item.title, ...(item.aliases ?? [])].map(compact)
-    const author = compact(item.author ?? '')
-    if (titles.includes(key)) return 5
-    if (author === key || titles.some((title) => title.startsWith(key))) return 4
-    if (author.includes(key) || titles.some((title) => title.includes(key))) return 3
-    if (terms.every((term) => author.includes(term) || titles.some((title) => title.includes(term)))) return 2
-    return 0
-  }
-}
-
-export function rankFanqieSearchItems(query: string, items: FanqieSearchItem[], onlyMatches = false): FanqieSearchItem[] {
-  const score = searchScore(query)
-  const ranked = items.map((item) => ({ item, score: score(item) }))
-  return (onlyMatches ? ranked.filter((entry) => entry.score > 0) : ranked)
-    .sort((a, b) => b.score - a.score).map(({ item }) => item)
-}
-
 const searchCache = new Map<string, { at: number; items: FanqieSearchItem[] }>()
 const SEARCH_TTL = 10 * 60_000
 
-function mergeSearchItem(items: Map<string, FanqieSearchItem>, item: FanqieSearchItem) {
+function mergeSearchItem(items: Map<string, FanqieSearchItem>, item: FanqieSearchItem, score: (item: FanqieSearchItem) => number) {
   const previous = items.get(item.bookId)
   if (!previous) items.set(item.bookId, item)
-  else if (item.aliases?.length) {
+  else {
     items.set(item.bookId, {
-      ...previous, title: item.title, author: item.author ?? previous.author,
-      aliases: [...new Set([...(previous.aliases ?? []), ...item.aliases])],
+      ...previous,
+      title: score(item) > score(previous) ? item.title : previous.title,
+      author: previous.author ?? item.author,
+      aliases: item.aliases?.length ? [...new Set([...(previous.aliases ?? []), ...item.aliases])] : previous.aliases,
     })
   }
 }
@@ -771,24 +655,24 @@ export async function searchFanqieBooks(
   query: string,
   onResults?: (items: FanqieSearchItem[]) => void,
 ): Promise<FanqieSearchItem[]> {
-  const keyword = query.normalize('NFKC').trim().replace(/^《(.*)》$/u, '$1').trim().replace(/\s+/g, ' ')
-  if (!keyword) return []
-  const key = `${getCustomFqwebBase()}\n${keyword.toLowerCase()}`
+  const keyword = normalizeNovelSearchQuery(query)
+  if (!compact(keyword)) return []
+  const key = keyword.toLowerCase()
   const cached = searchCache.get(key)
   if (cached && Date.now() - cached.at < SEARCH_TTL) return cached.items
 
-  const score = searchScore(keyword)
+  const score = novelSearchScore(keyword)
   const preview = new Map<string, FanqieSearchItem>()
   const collect = (requests: Promise<FanqieSearchItem[]>[]) => Promise.allSettled(requests.map(async (request) => {
     const found = await request
     if (onResults && found.some((item) => score(item) > 0)) {
-      for (const item of found) mergeSearchItem(preview, item)
-      onResults(rankFanqieSearchItems(keyword, [...preview.values()], true))
+      for (const item of found) mergeSearchItem(preview, item, score)
+      onResults(rankNovelSearchItems(keyword, [...preview.values()]))
     }
     return found
   }))
   const nativeSearch = isNative() || isTauri()
-  const shortQuery = nativeSearch && compact(keyword).length === 2
+  const shortQuery = nativeSearch && compact(keyword).length <= 2
   const primary = [searchFqweb(keyword), searchBing(keyword)]
   if (shortQuery) primary.push(searchSoBooks(keyword))
   const sources = await collect(primary)
@@ -815,9 +699,9 @@ export async function searchFanqieBooks(
   const byId = new Map<string, FanqieSearchItem>()
   for (const source of sources) {
     if (source.status !== 'fulfilled') continue
-    for (const item of source.value) mergeSearchItem(byId, item)
+    for (const item of source.value) mergeSearchItem(byId, item, score)
   }
-  const items = rankFanqieSearchItems(keyword, [...byId.values()])
-  if (items.some((item) => score(item) > 0)) searchCache.set(key, { at: Date.now(), items })
+  const items = rankNovelSearchItems(keyword, [...byId.values()])
+  if (items.length) searchCache.set(key, { at: Date.now(), items })
   return items
 }

@@ -5,7 +5,7 @@ const RAW_REPOSITORY = 'https://raw.githubusercontent.com/yuedu520/yuedu/main/'
 
 export const READING_SOURCE_PACKS = [
   { id: '250422', title: '新手书源', count: 2159, kind: '小说', url: REPOSITORY + '250422.json' },
-  { id: '250410', title: '番茄小说书源', count: 1, kind: '小说', url: REPOSITORY + '250410.json' },
+  { id: '250410', title: '单站小说书源', count: 1, kind: '小说', url: REPOSITORY + '250410.json' },
   { id: '250412', title: '69书源（起点）', count: 1, kind: '小说', url: REPOSITORY + '250412.json' },
   { id: '250415', title: '超级精品书源', count: 997, kind: '小说', url: REPOSITORY + '250415.json' },
   { id: '250416', title: '三五中文网书源', count: 1, kind: '小说', url: REPOSITORY + '250416.json' },
@@ -17,6 +17,10 @@ export const READING_SOURCE_PACKS = [
 ] as const
 
 export type ReadingSourcePack = typeof READING_SOURCE_PACKS[number]
+
+export function readingSourceLabel(name: string): string {
+  return name.replace(/番茄(?:小说)?/gu, '小说站')
+}
 
 export interface ReadingSource {
   name: string

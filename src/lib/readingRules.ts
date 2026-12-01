@@ -1,5 +1,6 @@
 import { chapterHtmlToText, type FanqieBookInfo, type FanqieChapterMeta } from './fanqie'
 import { FqwebError, type FanqieSearchItem } from './fanqieFqweb'
+import { compactNovelSearchText, normalizeNovelSearchQuery, rankNovelSearchItems } from './novelSearch'
 import { readSourcePage } from './readingSourceHttp'
 import { readingSearchRequest, readingUrl, type ReadingBookSource, type ReadingSource } from './readingSources'
 
@@ -103,15 +104,15 @@ function bookKey({ source, bookUrl }: ReadingBookSource): string {
 }
 
 export async function searchReadingSource(source: ReadingSource, keyword: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
-  const request = readingSearchRequest(source, keyword)
+  const query = normalizeNovelSearchQuery(keyword)
+  if (!compactNovelSearchText(query)) return []
+  const request = readingSearchRequest(source, query)
   const doc = parsePage(await readSourcePage(request, signal))
   const results: FanqieSearchItem[] = []
-  const seen = new Set<string>()
-  for (const node of tryList(doc, source.search.bookList).slice(0, 120)) {
+  for (const node of tryList(doc, source.search.bookList)) {
     const title = inline(first(node, source.search.name))
     const bookUrl = localLink(first(node, source.search.bookUrl), request.url, source)
-    if (!title || !bookUrl || seen.has(bookUrl)) continue
-    seen.add(bookUrl)
+    if (!title || !bookUrl) continue
     const readingSource = { source, bookUrl }
     results.push({
       bookId: bookKey(readingSource), title, readingSource,
@@ -119,7 +120,12 @@ export async function searchReadingSource(source: ReadingSource, keyword: string
       abstract: inline(first(node, source.search.intro)).slice(0, 300),
     })
   }
-  return results
+  const seen = new Set<string>()
+  return rankNovelSearchItems(query, results).filter(({ bookId }) => {
+    if (seen.has(bookId)) return false
+    seen.add(bookId)
+    return true
+  })
 }
 
 export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSignal): Promise<FanqieBookInfo> {

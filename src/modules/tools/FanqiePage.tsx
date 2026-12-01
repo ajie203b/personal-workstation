@@ -4,7 +4,6 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import {
   AlertTriangle,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,7 +14,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Server,
 } from 'lucide-react'
 import { IconToolNovel } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
@@ -34,15 +32,10 @@ import {
   fanqieWebSearchUrl,
   fetchFanqieBookById,
   fetchFanqieBookByRef,
-  getCustomFqwebBase,
-  getFqwebBases,
-  rankFanqieSearchItems,
   searchFanqieBooks,
-  setCustomFqwebBase,
-  testFqwebNode,
   type FanqieSearchItem,
-  type FqwebNodeTestResult,
 } from '@/lib/fanqieFqweb'
+import { rankNovelSearchItems } from '@/lib/novelSearch'
 import { importFanqieToDocs, saveFanqieBookFile, type FanqieFileFormat } from '@/lib/fanqieExport'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
 import { openExternal } from '@/lib/links'
@@ -51,7 +44,7 @@ import { cn } from '@/lib/cn'
 import { BookCard, LibraryRow, ProgressCard, SearchResultCard } from './fanqie/FanqieCards'
 import { bookErrorMessage, clamp, libraryToInfo, searchErrorMessage } from './fanqie/fanqieHelpers'
 import { ReadingSourcesPanel } from './fanqie/ReadingSourcesPanel'
-import type { ReadingSource } from '@/lib/readingSources'
+import { readingSourceLabel, type ReadingSource } from '@/lib/readingSources'
 
 const INITIAL_PREVIEW_LIMIT = 120
 const NO_DOWNLOADED_IDS = new Set<string>()
@@ -165,7 +158,7 @@ const ChapterDirectorySection = memo(function ChapterDirectorySection({
                           <span className="text-[11px] text-on-surface-2 tabular-nums w-10 shrink-0">#{ch.index}</span>
                           <span className="min-w-0 flex-1 truncate">{ch.title}</span>
                           {ch.locked && (
-                            <span title="官网标记锁定（FQWeb 节点通常可正常获取）" className="text-on-surface-2 shrink-0">
+                            <span title="书源标记为锁定" className="text-on-surface-2 shrink-0">
                               <Lock size={12} />
                             </span>
                           )}
@@ -228,14 +221,9 @@ export function FanqiePage() {
   const [busyAction, setBusyAction] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<FanqieBook | null>(null)
 
-  const [showNodes, setShowNodes] = useState(false)
   const [showSources, setShowSources] = useState(false)
   const [readingSource, setReadingSource] = useState<ReadingSource | null>(null)
   const sourceRequest = useRef<AbortController | null>(null)
-  const [customNodeInput, setCustomNodeInput] = useState(() => getCustomFqwebBase())
-  const [savedCustomNode, setSavedCustomNode] = useState(() => getCustomFqwebBase())
-  const [testingNode, setTestingNode] = useState(false)
-  const [nodeTestResult, setNodeTestResult] = useState<FqwebNodeTestResult | null>(null)
   const lastAutoQueryRef = useRef('')
   const searchRequest = useRef(0)
   const bookRequest = useRef(0)
@@ -265,13 +253,13 @@ export function FanqiePage() {
           bookId: id, title, author, cover, status, chapterCount,
         }))
     }
-    if (keyword.length < 2 || ref) return []
+    if (ref) return []
     const items = library
       .filter(({ id }) => !onlineIds.has(id))
       .map(({ id, title, author, cover, status, chapterCount }) => ({
         bookId: id, title, author, cover, status, chapterCount,
       }))
-    return rankFanqieSearchItems(keyword, items, true).slice(0, 4)
+    return rankNovelSearchItems(keyword, items)
   }, [library, query, results, readingSource])
 
   const downloadedIds = useLiveQuery(
@@ -528,45 +516,6 @@ export function FanqiePage() {
     }
   }
 
-  const saveCustomNode = () => {
-    try {
-      const next = setCustomFqwebBase(customNodeInput)
-      setCustomNodeInput(next)
-      setSavedCustomNode(next)
-      setNodeTestResult(null)
-      toast(next ? `已保存自定义节点：${next}` : '已清除自定义节点，使用默认节点')
-    } catch (e) {
-      toast(e instanceof Error ? e.message : '节点地址无效')
-    }
-  }
-
-  const clearCustomNode = () => {
-    setCustomNodeInput('')
-    setCustomFqwebBase('')
-    setSavedCustomNode('')
-    setNodeTestResult(null)
-    toast('已恢复默认 FQWeb 节点')
-  }
-
-  const runNodeTest = async () => {
-    if (testingNode) return
-    setTestingNode(true)
-    setNodeTestResult(null)
-    try {
-      const res = await testFqwebNode(customNodeInput.trim() || undefined)
-      setNodeTestResult(res)
-    } catch (e) {
-      setNodeTestResult({
-        ok: false,
-        base: customNodeInput.trim(),
-        latencyMs: 0,
-        message: e instanceof Error ? e.message : '节点测试失败',
-      })
-    } finally {
-      setTestingNode(false)
-    }
-  }
-
   return (
     <div className="mx-auto w-full max-w-5xl px-4 md:px-8 pt-4 pb-24 md:pb-14 flex flex-col gap-4 enter">
       <BackButton text="工具" label="返回工具" onClick={() => navigate('/tools')} className="hidden md:inline-flex -mt-1 w-fit" />
@@ -576,79 +525,15 @@ export function FanqiePage() {
         <div className="min-w-0 flex-1">
           <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">小说下载</h1>
           <p className="text-[12.5px] text-on-surface-2 mt-0.5 leading-relaxed">
-            搜书名 / 作者，下载全本到本地书架 · TXT / EPUB
+            搜索、下载和离线阅读 · TXT / EPUB
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-expanded={showNodes}
-          onClick={() => setShowNodes((v) => !v)}
-          className="shrink-0"
-        >
-          <Server size={14} />
-          番茄节点{savedCustomNode ? ' · 自定义' : ''}
-        </Button>
-        <Button variant="outline" size="sm" aria-expanded={showSources} onClick={() => setShowSources(open => !open)}>
+        <Button variant="outline" size="sm" className="shrink-0" aria-expanded={showSources} onClick={() => setShowSources(open => !open)}>
           <List size={14} /> 书源
         </Button>
       </header>
 
       {showSources && <ReadingSourcesPanel selected={readingSource} onChoose={chooseSource} />}
-
-      {showNodes && (
-        <section className="card p-4 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h2 className="text-[13px] font-semibold">自定义 FQWeb 节点</h2>
-            <span className="text-[11px] text-on-surface-2">默认：{getFqwebBases().join(' → ')}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="url"
-              value={customNodeInput}
-              onChange={(e) => setCustomNodeInput(e.target.value)}
-              placeholder="例如 https://your-fqweb-node.example.com"
-              aria-label="自定义 FQWeb 节点地址"
-              className="h-9 min-w-[200px] flex-1 rounded-[9px] border border-outline bg-surface px-3 text-[13px] outline-none focus:border-primary/60"
-            />
-            <Button size="sm" variant="primary" onClick={saveCustomNode} className="shrink-0">
-              保存节点
-            </Button>
-            {savedCustomNode && (
-              <Button size="sm" variant="ghost" onClick={clearCustomNode} className="shrink-0">
-                清除
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              state={testingNode ? 'loading' : 'idle'}
-              onClick={() => void runNodeTest()}
-              className="shrink-0"
-            >
-              测试连通性
-            </Button>
-          </div>
-          {nodeTestResult && (
-            <p
-              role="status"
-              className={cn(
-                'inline-flex items-center gap-1.5 text-[12px] leading-relaxed',
-                nodeTestResult.ok ? 'text-ok' : 'text-danger',
-              )}
-            >
-              {nodeTestResult.ok ? <CheckCircle2 size={14} className="shrink-0" /> : <AlertTriangle size={14} className="shrink-0" />}
-              <span className="break-all">
-                {nodeTestResult.base ? `${nodeTestResult.base}：` : ''}
-                {nodeTestResult.message}
-              </span>
-            </p>
-          )}
-          <p className="text-[11px] text-on-surface-2 leading-relaxed">
-            优先尝试自定义节点，其次官方公共 FQWeb 节点；若全部不可用，将自动回退到番茄小说官方网页解析。
-          </p>
-        </section>
-      )}
 
       {job && (
         <ProgressCard
@@ -668,9 +553,9 @@ export function FanqiePage() {
           void doSearch()
         }}
       >
-        <TopProgressLine active={searching || loadingBook} label="查找番茄书籍" />
+        <TopProgressLine active={busy} label="查找小说" />
         <label htmlFor="fq-search" className="text-[13px] font-medium">
-          搜书名 / 作者 · {readingSource?.name ?? '番茄'}
+          书名关键词{readingSource ? ` · ${readingSourceLabel(readingSource.name)}` : ''}
         </label>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-[1_1_12rem]">
@@ -679,7 +564,7 @@ export function FanqiePage() {
               id="fq-search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="例如：戏神 / 三九音域"
+              placeholder="例如：戏神"
               aria-describedby="fq-search-hint"
               enterKeyHint="search"
               className="w-full h-10 pl-9 pr-3 rounded-[10px] bg-surface border border-outline text-[13.5px] outline-none focus:border-primary/60 placeholder:text-on-surface-2/70"
@@ -690,7 +575,7 @@ export function FanqiePage() {
           </Button>
         </div>
         <p id="fq-search-hint" className="text-[11.5px] text-on-surface-2 mt-2 leading-relaxed">
-          支持部分书名、别名和作者，也可粘贴番茄链接或纯数字 ID。
+          输入一个字或一段书名即可搜索，也支持别名和作者。
         </p>
       </form>
 
@@ -754,9 +639,9 @@ export function FanqiePage() {
             onClick={(e) => { e.preventDefault(); openExternal(webSearchUrl) }}
             className="inline-flex items-center gap-1.5 text-[12.5px] text-primary hover:underline"
           >
-            <ExternalLink size={14} aria-hidden /> 去浏览器找书
+            <ExternalLink size={14} aria-hidden /> 在网页查找书籍
           </a>
-          <p className="text-[11.5px] text-on-surface-2">找到后，将番茄书籍详情页链接粘贴到搜索框。</p>
+          <p className="text-[11.5px] text-on-surface-2">找到后，将书籍详情页链接粘贴到搜索框。</p>
         </div>
       )}
 
@@ -955,7 +840,7 @@ export function FanqiePage() {
       </section>
 
       <p className="text-[11px] text-on-surface-2 leading-relaxed px-1">
-        仅用于个人离线阅读，请支持正版、不要传播下载内容。正文接口来自公开 FQWeb 节点（支持自定义节点），失败时回退官网页面，可能限流或临时不可用。
+        仅用于个人离线阅读，请支持正版、不要传播下载内容。
       </p>
 
       <Dialog

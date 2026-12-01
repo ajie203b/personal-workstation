@@ -202,17 +202,21 @@ describe('Fanqie requests', () => {
         return new Response(`<rss><channel>
           <item><title>通神者：一斩苍穹</title><link>https://fanqienovel.com/page/123456</link></item>
           <item><title>重复</title><link>https://fanqienovel.com/page/234567</link></item>
+          <item><title>再见通神者</title><link>https://fanqienovel.com/page/456789</link></item>
         </channel></rss>`)
       }
       expect(url.searchParams.get('query')).toBe('通神者')
       return Response.json({ data: { code: '0', data: { list: [
         { book_id: '345678', book_name: '同类书' },
         { book_id: '234567', book_name: '通神者', author: '作者' },
+        { book_id: '456789', book_name: '另一个名字' },
       ] } } })
     })
     const { searchFanqieBooks } = await import('./fanqieFqweb')
     const hits = await searchFanqieBooks('《通神者》')
-    expect(hits.map(({ bookId }) => bookId)).toEqual(['234567', '123456', '345678'])
+    expect(hits.map(({ bookId, title }) => [bookId, title])).toEqual([
+      ['234567', '通神者'], ['123456', '通神者：一斩苍穹'], ['456789', '再见通神者'],
+    ])
     expect(hits[0].author).toBe('作者')
     expect(tauriFetch).toHaveBeenCalledTimes(2)
     expect(webFetch).not.toHaveBeenCalled()
@@ -460,26 +464,16 @@ describe('Fanqie requests', () => {
     await expect(fetchFanqieChapterContent('666')).rejects.toMatchObject({ code: 'EMPTY' })
   })
 
-  it('persists custom FQWeb node first and tests node connectivity', async () => {
+  it('ignores node settings left by an older installation', async () => {
     platform.windows = true
-    const store = new Map<string, string>()
     vi.stubGlobal('localStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => { store.set(k, v) },
-      removeItem: (k: string) => { store.delete(k) },
+      getItem: (key: string) => key === 'kairos:fqweb-node-url' ? 'https://custom.fq.test/api' : null,
     })
-    tauriFetch.mockImplementation(async () => Response.json({ data: { code: '0', data: { list: [] } } }))
-    const { getCustomFqwebBase, getFqwebBases, setCustomFqwebBase, testFqwebNode } = await import('./fanqieFqweb')
-    expect(setCustomFqwebBase('https://custom.fq.test/api/catalog')).toBe('https://custom.fq.test/api')
-    expect(getCustomFqwebBase()).toBe('https://custom.fq.test/api')
-    expect(getFqwebBases()[0]).toBe('https://custom.fq.test/api')
-
-    const res = await testFqwebNode()
-    expect(res.ok).toBe(true)
-    expect(res.base).toBe('https://custom.fq.test/api')
-    expect(tauriFetch.mock.calls[0][0]).toContain('https://custom.fq.test/api/search')
-
-    setCustomFqwebBase('')
-    expect(getCustomFqwebBase()).toBe('')
+    tauriFetch.mockImplementation(async (input: string) => new URL(input).pathname === '/search'
+      ? Response.json({ data: { code: '0', data: { list: [bookInfo] } } })
+      : new Response('<rss><channel /></rss>'))
+    const { searchFanqieBooks } = await import('./fanqieFqweb')
+    await expect(searchFanqieBooks('戏神')).resolves.toMatchObject([{ title: '我不是戏神' }])
+    expect(tauriFetch.mock.calls.map(([url]) => new URL(url).hostname)).not.toContain('custom.fq.test')
   })
 })

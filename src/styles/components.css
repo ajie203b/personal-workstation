@@ -176,6 +176,7 @@ select:focus-visible {
 [data-tool-icon="article"] { --tool-tint: #946319; }
 [data-tool-icon="report"] { --tool-tint: #775598; }
 [data-tool-icon="media"] { --tool-tint: #94557e; }
+[data-tool-icon="novel"] { --tool-tint: #34687d; }
 .dark [data-tool-icon] { color: color-mix(in srgb, var(--tool-tint) 50%, white); }
 
 .tool-list-card {

@@ -48,7 +48,7 @@ const rows: FanqieChapterRow[] = [
 describe('sanitizeFilename', () => {
   it('replaces illegal characters and caps length', () => {
     expect(sanitizeFilename('a/b:c*?')).toBe('a／b：c＊？')
-    expect(sanitizeFilename('   ')).toBe('番茄小说')
+    expect(sanitizeFilename('   ')).toBe('小说')
     expect(sanitizeFilename('x'.repeat(200)).length).toBe(80)
   })
 })

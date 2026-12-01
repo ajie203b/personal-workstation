@@ -114,11 +114,11 @@ export const TOOL_CATALOG: ToolEntry[] = [
     to: '/tools/fanqie',
     icon: IconToolNovel,
     title: '小说下载',
-    sub: '搜书或贴链接下载到本地书架，导出 EPUB',
+    sub: '按书名关键词搜书，下载到本地阅读',
     badge: 'TXT / EPUB',
     category: 'media',
     offline: false,
-    keywords: 'fanqie novel book epub txt legado 下载 小说 书架 番茄 阅读 书源',
+    keywords: 'novel book epub txt legado 下载 小说 书架 阅读 书源',
   },
   {
     to: '/tools/media',

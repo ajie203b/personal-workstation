@@ -123,7 +123,12 @@ function assetIcon(path: string, inset = 0): AppIcon {
   }
 }
 
-export const IconToolNovel = assetIcon('brands/fanqie', 0.4)
+export const IconToolNovel = makeStroke(
+  <>
+    <path d="M12 6.5C9.6 4.2 6.4 3.8 3 4.8v14c3.4-1 6.6-.6 9 1.7 2.4-2.3 5.6-2.7 9-1.7v-14c-3.4-1-6.6-.6-9 1.7Z" fill="currentColor" fillOpacity=".14" />
+    <path d="M12 6.5v14M6 8.8c1.2-.1 2.2.1 3.2.6M6 12.8c1.2-.1 2.2.1 3.2.6m8.8-4.6c-1.2-.1-2.2.1-3.2.6m3.2 3.4c-1.2-.1-2.2.1-3.2.6" />
+  </>, 'novel',
+)
 export const IconToolArchive = assetIcon('brands/annas-archive', 1.2)
 export const IconToolDownload = makeStroke(
   <>

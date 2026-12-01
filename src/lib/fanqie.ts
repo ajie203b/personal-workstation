@@ -57,7 +57,7 @@ export interface FanqieChapterData {
 }
 
 export class FanqieParseError extends Error {
-  constructor(message = '番茄页面结构无法解析') {
+  constructor(message = '无法解析书籍页面') {
     super(message)
     this.name = 'FanqieParseError'
   }
