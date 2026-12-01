@@ -3,9 +3,12 @@ import { isNative, isTauri } from './native'
 import { sanitizeFilename } from './fanqieExport'
 import { downloadUrlToDownloads, saveBlob } from './saveFile'
 import { mapWithConcurrency } from './concurrency'
+import { MEDIA_FORMATS, mediaExtension, mediaUrlExtension, type MediaExtension } from './mediaFormats'
+import { detectPlatform, extractBareMediaUrl, MEDIA_PLATFORM_NAMES, mediaPlatformByHost, mediaUrl, telegramPostPath, xStatusId, type MediaPlatform } from './mediaPlatforms'
+import { parseWithCobalt, type CobaltConfig } from './cobaltMedia'
 
 /**
- * 无水印解析（抖音 / B站）。
+ * 无水印下载及抖音、B站直连解析。
  *
  * 两个平台的取流配方都来自 GitHub 上 2026-10 仍在维护的开源实现，并在本机实测过：
  * - 抖音：移动端 feed 协议 `/aweme/v1/feed/`（免签名、免 Cookie）——2026-08 起
@@ -18,15 +21,20 @@ import { mapWithConcurrency } from './concurrency'
  * 仅供个人离线收藏，请支持原作者。
  */
 
-export type MediaPlatform = 'douyin' | 'bilibili'
+export { detectPlatform } from './mediaPlatforms'
+export type { MediaPlatform } from './mediaPlatforms'
+export type { CobaltConfig } from './cobaltMedia'
 
 export interface ParsedAsset {
-  kind: 'video' | 'image' | 'audio'
+  kind: 'video' | 'image' | 'audio' | 'document'
   url: string
   /** 展示用标签：画质档位或序号 */
   label: string
   filename: string
   page?: number
+  extension?: MediaExtension
+  referer?: string
+  content?: string
 }
 
 export interface BiliPageInfo {
@@ -56,8 +64,10 @@ export interface ParseShareOptions {
   page?: number
   /** B站一次拉取全部分 P */
   allPages?: boolean
-  /** B站仅提取纯音频（DASH .m4a） */
+  /** B站或扩展解析服务仅提取音频 */
   audioOnly?: boolean
+  cobalt?: CobaltConfig
+  knownPlatformsOnly?: boolean
 }
 
 /* ---------------- 错误诊断、取消控制与 HTTP ---------------- */
@@ -146,7 +156,10 @@ async function httpGetAssetBytes(
 ): Promise<ArrayBuffer> {
   throwIfAborted(signal)
   const request = httpBytes(url, { headers, timeoutMs: 120_000, proxyFallback: true, onProgress, signal })
-  const { bytes } = await (isNative() ? raceAbort(request, signal) : request)
+  const { bytes, contentType } = await (isNative() ? raceAbort(request, signal) : request)
+  if (!bytes.byteLength || /^(?:text\/html|application\/(?:json|xhtml\+xml))\b/i.test(contentType)) {
+    throw new Error('素材链接返回了网页或错误响应，请重新解析')
+  }
   return bytes
 }
 
@@ -155,28 +168,7 @@ async function httpGetAssetBytes(
 /** 从分享文案里取第一条链接（结尾的中文标点/括号不算链接） */
 export function extractUrl(text: string): string | null {
   const m = /https?:\/\/[^\s<>"'，。；！？、）)】]+/i.exec(text)
-  return m ? m[0] : null
-}
-
-function extractBareDomainUrl(text: string): string | null {
-  const m =
-    /(?:^|[\s，。；！？、：（(【])((?:www\.|v\.|m\.)?(?:douyin|iesdouyin|amemv)\.com\/[^\s<>"'，。；！？、）)】]+|(?:www\.|m\.)?bilibili\.com\/[^\s<>"'，。；！？、）)】]+|(?:b23\.tv|bili2233\.cn)\/[^\s<>"'，。；！？、）)】]+)/i.exec(
-      text,
-    )
-  return m ? `https://${m[1]}` : null
-}
-
-export function detectPlatform(url: string): MediaPlatform | null {
-  const host = url.toLowerCase()
-  if (/(^|\/\/|\.)((v|www)\.)?(douyin|iesdouyin|amemv)\.com/.test(host) || host.includes('douyinvod.com')) return 'douyin'
-  if (
-    /(^|\/\/|\.)((www|m)\.)?bilibili\.com/.test(host) ||
-    host.includes('b23.tv') ||
-    host.includes('bili2233.cn')
-  ) {
-    return 'bilibili'
-  }
-  return null
+  return m ? m[0].replace(/[,.;!?\]》」』]+$/, '') : null
 }
 
 /* ---------------- 抖音 ---------------- */
@@ -337,7 +329,7 @@ export function douyinMediaFromItem(item: Record<string, unknown>, awemeId: stri
 
 export async function parseDouyin(input: string, opts?: { signal?: AbortSignal }): Promise<ParsedMedia> {
   const signal = opts?.signal
-  const url = extractUrl(input) ?? extractBareDomainUrl(input) ?? input.trim()
+  const url = extractUrl(input) ?? extractBareMediaUrl(input) ?? input.trim()
   if (!url) throw new Error('没找到链接，粘贴整段分享文案即可')
 
   // 短链先跟随重定向拿作品 ID；长链/裸 ID 直接提取
@@ -524,7 +516,7 @@ export function biliMediaFromData(
 
 export async function parseBilibili(input: string, opts?: ParseShareOptions): Promise<ParsedMedia> {
   const signal = opts?.signal
-  const url = extractUrl(input) ?? extractBareDomainUrl(input) ?? input.trim()
+  const url = extractUrl(input) ?? extractBareMediaUrl(input) ?? input.trim()
   if (!url) throw new Error('没找到链接，粘贴整段分享文案即可')
 
   let ref = extractBiliRef(url)
@@ -625,11 +617,18 @@ export async function parseBilibili(input: string, opts?: ParseShareOptions): Pr
 
 /* ---------------- 统一入口与下载 ---------------- */
 
-function resolveInputTarget(text: string): { platform: MediaPlatform; target: string } | null {
-  const url = extractUrl(text) ?? extractBareDomainUrl(text)
+function resolveInputTarget(text: string, knownPlatformsOnly?: boolean): { platform: MediaPlatform; target: string } | null {
+  const url = extractUrl(text) ?? extractBareMediaUrl(text)
   if (url) {
+    const parsed = mediaUrl(url)
+    if (!parsed) throw new Error('请输入有效的公开 HTTP 或 HTTPS 链接')
     const platform = detectPlatform(url)
-    return platform ? { platform, target: url } : null
+    if (platform) return { platform, target: parsed.href }
+    const hostPlatform = mediaPlatformByHost(parsed)
+    if (hostPlatform === 'x' || hostPlatform === 'telegram') {
+      throw new Error(`请粘贴 ${MEDIA_PLATFORM_NAMES[hostPlatform]} 的公开帖子链接`)
+    }
+    return knownPlatformsOnly ? null : { platform: 'web', target: parsed.href }
   }
   const trimmed = text.trim()
   if (extractBiliRef(trimmed)) return { platform: 'bilibili', target: trimmed }
@@ -638,44 +637,109 @@ function resolveInputTarget(text: string): { platform: MediaPlatform; target: st
 }
 
 function assignFilenames(media: ParsedMedia): ParsedMedia {
-  const prefix = media.platform === 'douyin' ? '抖音' : 'B站'
+  const prefix = MEDIA_PLATFORM_NAMES[media.platform]
   const base = sanitizeFilename(media.title)
   const multi = media.assets.length > 1
   const hasMultiPage = Boolean(media.pages && media.pages.length > 1)
   media.assets.forEach((a, i) => {
-    const ext = a.kind === 'video' ? 'mp4' : a.kind === 'audio' ? guessAudioExt(a.url) : guessExt(a.url)
+    const ext = a.extension ?? (a.kind === 'video' ? 'mp4' : a.kind === 'audio' ? guessAudioExt(a.url)
+      : a.kind === 'document' ? 'md' : guessExt(a.url))
     const pagePart = a.page && hasMultiPage ? `-P${a.page}` : ''
     const idxPart = multi ? `-${i + 1}` : ''
     a.filename = `${prefix}-${base}${pagePart}${idxPart}.${ext}`
+    a.referer ??= legacyReferer(media.platform)
   })
   return media
 }
 
 export async function parseShareText(text: string, opts?: ParseShareOptions): Promise<ParsedMedia> {
-  throwIfAborted(opts?.signal)
-  const resolved = resolveInputTarget(text)
-  if (!resolved) throw new Error('只支持抖音和 B站的链接、BV/av 号或作品 ID')
-  const media = resolved.platform === 'douyin'
-    ? await parseDouyin(resolved.target, { signal: opts?.signal })
-    : await parseBilibili(resolved.target, opts)
-  return assignFilenames(media)
+  const signal = opts?.signal
+  throwIfAborted(signal)
+  const resolved = resolveInputTarget(text, opts?.knownPlatformsOnly)
+  if (!resolved) throw new Error(opts?.knownPlatformsOnly ? '请点击「解析」读取此网页链接' : '请粘贴公开帖子链接、BV/av 号或抖音作品 ID')
+  const { platform, target } = resolved
+  if (platform === 'douyin') return assignFilenames(await parseDouyin(target, { signal }))
+  if (platform === 'bilibili') return assignFilenames(await parseBilibili(target, opts))
+  if (platform === 'telegram' || platform === 'x' || platform === 'web') {
+    return assignFilenames(await parsePublicPost(platform, new URL(target), opts))
+  }
+  return assignFilenames(await raceAbort(parseWithCobalt(target, platform, opts?.cobalt, opts?.audioOnly, signal), signal))
+}
+
+async function parsePublicPost(platform: 'x' | 'telegram' | 'web', url: URL, opts?: ParseShareOptions): Promise<ParsedMedia> {
+  const { directFileMedia, telegramMediaFromWidget, webArticleMedia, xMediaFromEmbed } = await import('./publicPostMedia')
+  const signal = opts?.signal
+  const htmlHeaders = { 'User-Agent': DESKTOP_UA, Accept: 'text/html' }
+  if (platform === 'telegram') {
+    const source = new URL(`https://t.me/${telegramPostPath(url)}`)
+    const { body } = await httpGetText(`${source.href}?embed=1`, htmlHeaders, signal)
+    return telegramMediaFromWidget(body, source)
+  }
+  const id = platform === 'x' ? xStatusId(url) : undefined
+  if (id) {
+    const source = `https://x.com/i/web/status/${id}`
+    // X 的公开嵌入接口要求由帖子 ID 派生的 token，参见 vercel/react-tweet 的 fetch-tweet.ts。
+    const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/[0.]/g, '')
+    const query = new URLSearchParams({ id, token, lang: 'en' })
+    let original: ParsedMedia | undefined
+    let missingAttachments = false
+    let originalError: unknown
+    try {
+      const data = await httpGetJson(`https://cdn.syndication.twimg.com/tweet-result?${query}`, { Accept: 'application/json' }, signal)
+      const embedded = xMediaFromEmbed(data, source, id)
+      original = embedded.media
+      missingAttachments = embedded.missingAttachments
+      if (!missingAttachments && original.assets.length) return original
+    } catch (error) {
+      if (isAbortError(error)) throw error
+      originalError = error
+    }
+    if (opts?.cobalt?.endpoint.trim()) {
+      try {
+        const fallback = await raceAbort(parseWithCobalt(url.href, 'x', opts.cobalt, false, signal), signal)
+        if (!original) return fallback
+        const documents = original.assets.filter(asset => asset.kind === 'document')
+        if (fallback.assets.length >= original.assets.length - documents.length) {
+          return {
+            ...original, cover: original.cover ?? fallback.cover,
+            assets: [...fallback.assets, ...documents],
+            note: [original.note, fallback.note].filter(Boolean).join('。'),
+          }
+        }
+      } catch (error) {
+        if (isAbortError(error) || !original?.assets.length) throw error
+      }
+    }
+    if (original?.assets.length) {
+      if (missingAttachments) original.note = [original.note, '公开嵌入接口未提供全部附件'].filter(Boolean).join('。')
+      return original
+    }
+    if (originalError) throw originalError
+    throw new Error('X 没有公开可下载的资源，可在「扩展解析服务」中配置 Cobalt 后重试')
+  }
+  const direct = platform === 'web' ? directFileMedia(url) : null
+  if (direct) return direct
+  const { body, finalUrl } = await httpGetText(url.href, htmlHeaders, signal)
+  return webArticleMedia(body, mediaUrl(finalUrl) ?? url, platform)
 }
 
 export function buildCoverAsset(media: ParsedMedia): ParsedAsset | null {
-  if (!media.cover) return null
-  const prefix = media.platform === 'douyin' ? '抖音' : 'B站'
+  if (!media.cover || media.assets.some(asset => asset.kind === 'image' && asset.url === media.cover)) return null
+  const prefix = MEDIA_PLATFORM_NAMES[media.platform]
   const base = sanitizeFilename(media.title)
   return {
     kind: 'image',
     url: toHttps(media.cover),
     label: '视频封面',
     filename: `${prefix}-${base}-封面.${guessExt(media.cover)}`,
+    referer: legacyReferer(media.platform),
   }
 }
 
 function guessExt(url: string): string {
-  const m = /\.(jpe?g|png|webp|gif)(?:[?#]|$)/i.exec(url)
-  return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg'
+  const parsed = mediaUrl(url)
+  const ext = parsed ? mediaUrlExtension(parsed) : undefined
+  return ext && MEDIA_FORMATS[ext].startsWith('image/') ? ext : 'jpg'
 }
 
 function guessAudioExt(url: string): string {
@@ -683,14 +747,16 @@ function guessAudioExt(url: string): string {
   return 'm4a'
 }
 
-function assetHeaders(url: string): Record<string, string> {
+function legacyReferer(platform: MediaPlatform): string | undefined {
+  if (platform === 'douyin') return 'https://www.douyin.com/'
+  if (platform === 'bilibili') return 'https://www.bilibili.com/'
+}
+
+function assetHeaders(asset: ParsedAsset): Record<string, string> {
   return {
     'User-Agent': DESKTOP_UA,
     Accept: '*/*',
-    Referer:
-      url.includes('bilibili') || url.includes('hdslb') || url.includes('akamaized') || url.includes('bilivideo')
-        ? 'https://www.bilibili.com/'
-        : 'https://www.douyin.com/',
+    ...(asset.referer ? { Referer: asset.referer } : {}),
   }
 }
 
@@ -701,22 +767,19 @@ export async function downloadAsset(
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<string> {
   throwIfAborted(signal)
-  const headers = assetHeaders(asset.url)
+  if (asset.kind === 'document') {
+    return saveBlob(new Blob([asset.content ?? ''], { type: 'text/markdown;charset=utf-8' }), asset.filename)
+  }
+  const headers = assetHeaders(asset)
+  const ext = mediaExtension(asset.filename)
+  const mimeType = ext ? MEDIA_FORMATS[ext] : 'application/octet-stream'
   if (isNative()) {
-    const mimeType =
-      asset.kind === 'video'
-        ? 'video/mp4'
-        : asset.kind === 'audio'
-          ? asset.filename.endsWith('.mp3')
-            ? 'audio/mpeg'
-            : 'audio/mp4'
-          : `image/${guessExt(asset.url).replace('jpg', 'jpeg')}`
     return downloadUrlToDownloads(asset.url, asset.filename, headers, mimeType, onProgress)
   }
   try {
     const bytes = await httpGetAssetBytes(asset.url, headers, signal, onProgress)
     throwIfAborted(signal)
-    return saveBlob(new Blob([bytes]), asset.filename)
+    return saveBlob(new Blob([bytes], { type: mimeType }), asset.filename)
   } catch (e) {
     if (isAbortError(e)) throw e
     throw new Error(formatMediaError(e, '下载失败'))
@@ -743,7 +806,7 @@ export async function downloadImagesAsZip(
       mapWithConcurrency(images, 3, async (img, index) => {
         let bytes: ArrayBuffer
         try {
-          bytes = await httpGetAssetBytes(img.url, assetHeaders(img.url), controller.signal)
+          bytes = await httpGetAssetBytes(img.url, assetHeaders(img), controller.signal)
         } catch (error) {
           if (isAbortError(error)) throw error
           throw new Error(`${img.label}：${formatMediaError(error, '下载失败')}`)
@@ -764,7 +827,7 @@ export async function downloadImagesAsZip(
   } finally {
     signal?.removeEventListener('abort', cancel)
   }
-  const prefix = media.platform === 'douyin' ? '抖音' : 'B站'
+  const prefix = MEDIA_PLATFORM_NAMES[media.platform]
   const zipName = `${prefix}-${sanitizeFilename(media.title)}-图集.zip`
   return saveBlob(zipBlob, zipName)
 }

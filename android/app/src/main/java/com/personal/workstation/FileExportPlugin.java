@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -157,6 +158,12 @@ public class FileExportPlugin extends Plugin {
                 ResponseBody body = res.body();
                 if (body == null) {
                     call.reject("空响应");
+                    return;
+                }
+                String responseType = res.header("Content-Type", "").toLowerCase(Locale.ROOT).split(";", 2)[0].trim();
+                if (body.contentLength() == 0 || responseType.equals("text/html")
+                    || responseType.equals("application/xhtml+xml") || responseType.equals("application/json")) {
+                    call.reject("素材链接返回了网页或错误响应，请重新解析");
                     return;
                 }
                 final long total = Math.max(0L, body.contentLength());

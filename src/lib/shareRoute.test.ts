@@ -36,6 +36,24 @@ describe('classifySharePayload', () => {
     expect(byBv.primaryRoute).toContain('BV1ab411c7mD')
   })
 
+  it.each([
+    ['https://x.com/example/status/123', 'X'],
+    ['t.me/s/example/123', 'Telegram'],
+    ['https://youtu.be/aqz-KE-bpKQ', 'YouTube'],
+    ['https://www.instagram.com/reel/example/', 'Instagram'],
+  ])('将 %s 分流到媒体解析', (url, platform) => {
+    const result = classifySharePayload({ text: `分享 ${url}` })
+    expect(result.kind).toBe('media')
+    expect(result.badge).toBe(`${platform} 链接`)
+    expect(result.primaryRoute).toContain('/tools/media?q=')
+  })
+
+  it('优先解析系统分享提供的媒体 URL', () => {
+    const url = 'https://x.com/example/status/123'
+    const result = classifySharePayload({ url, text: '相关链接 https://example.com/article' })
+    expect(result.primaryRoute).toBe(`/tools/media?q=${encodeURIComponent(url)}`)
+  })
+
   it('识别番茄小说链接并直达番茄小说下载', () => {
     const url = 'https://fanqienovel.com/page/7123456789'
     const res = classifySharePayload({ title: '某部小说', url })

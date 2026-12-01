@@ -5,6 +5,7 @@ import {
   Clapperboard,
   ClipboardPaste,
   Download,
+  FileText,
   History,
   Image as ImageIcon,
   Layers,
@@ -25,6 +26,8 @@ import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { formatBytes } from '@/lib/format'
 import { isNative } from '@/lib/native'
+import { cobaltEndpoint } from '@/lib/cobaltMedia'
+import { MEDIA_PLATFORM_NAMES } from '@/lib/mediaPlatforms'
 import {
   buildCoverAsset,
   downloadAsset,
@@ -39,8 +42,8 @@ import {
 } from '@/lib/mediaParse'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
 
-const PLATFORM_LABEL: Record<string, string> = { douyin: '抖音', bilibili: 'B站' }
 const HISTORY_KEY = 'kairos:media-history-v1'
+const COBALT_ENDPOINT_KEY = 'kairos:media-cobalt-endpoint'
 const MAX_HISTORY = 8
 
 interface MediaHistoryEntry {
@@ -100,12 +103,14 @@ function CoverThumb({ src, className }: { src?: string; className?: string }) {
 function assetIcon(kind: ParsedAsset['kind']) {
   if (kind === 'video') return <Video size={15} />
   if (kind === 'audio') return <Music size={15} />
+  if (kind === 'document') return <FileText size={15} />
   return <ImageIcon size={15} />
 }
 
-/**
- * 无水印下载：粘贴抖音 / B站分享文案、BV/av 号或作品 ID，解析出无水印视频、图集与音频。
- */
+function loadCobaltEndpoint(): string {
+  try { return localStorage.getItem(COBALT_ENDPOINT_KEY) ?? '' } catch { return '' }
+}
+
 export function MediaParsePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -127,6 +132,10 @@ export function MediaParsePage() {
   const [media, setMedia] = useState<ParsedMedia | null>(null)
   const [previewImg, setPreviewImg] = useState<string | null>(null)
   const [history, setHistory] = useState<MediaHistoryEntry[]>(() => loadHistory())
+  const [endpoint, setEndpoint] = useState(loadCobaltEndpoint)
+  const [apiKey, setApiKey] = useState('')
+  const [endpointError, setEndpointError] = useState('')
+  const cobaltDetails = useRef<HTMLDetailsElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const zipAbortRef = useRef<AbortController | null>(null)
   const lastAutoQueryRef = useRef('')
@@ -147,7 +156,7 @@ export function MediaParsePage() {
     if (!incomingParam || lastAutoQueryRef.current === incomingParam) return
     lastAutoQueryRef.current = incomingParam
     setText(incomingParam)
-    void runParse(incomingParam)
+    void runParse(incomingParam, { knownPlatformsOnly: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingParam])
 
@@ -180,7 +189,7 @@ export function MediaParsePage() {
   const runParse = async (rawInput: string, opts?: Omit<ParseShareOptions, 'signal'>) => {
     const input = rawInput.trim()
     if (!input) {
-      setParseError('请粘贴分享链接、BV/av 号或作品 ID')
+      setParseError('请粘贴公开帖子链接、BV/av 号或抖音作品 ID')
       return
     }
     abortRef.current?.abort()
@@ -188,20 +197,36 @@ export function MediaParsePage() {
     abortRef.current = ctrl
     setBusy(true)
     setParseError('')
-    if (!opts) setMedia(null)
+    if (!opts || opts.knownPlatformsOnly) setMedia(null)
     try {
-      const result = await parseShareText(input, { ...opts, signal: ctrl.signal })
+      const result = await parseShareText(input, { ...opts, signal: ctrl.signal, cobalt: { endpoint, apiKey } })
       if (ctrl.signal.aborted) return
       setMedia(result)
       setLastInput(input)
       recordHistory(input, result)
     } catch (e) {
-      if (!ctrl.signal.aborted) setParseError(formatMediaError(e, '解析失败'))
+      if (!ctrl.signal.aborted) {
+        const message = formatMediaError(e, '解析失败')
+        setParseError(message)
+        if (message.includes('扩展解析服务') && cobaltDetails.current) cobaltDetails.current.open = true
+      }
     } finally {
       if (abortRef.current === ctrl) {
         abortRef.current = null
         setBusy(false)
       }
+    }
+  }
+
+  const saveEndpoint = () => {
+    try {
+      const value = endpoint.trim() ? cobaltEndpoint(endpoint) : ''
+      setEndpoint(value)
+      setEndpointError('')
+      if (value) localStorage.setItem(COBALT_ENDPOINT_KEY, value)
+      else localStorage.removeItem(COBALT_ENDPOINT_KEY)
+    } catch (error) {
+      setEndpointError(error instanceof Error ? error.message : '无法保存解析服务地址')
     }
   }
 
@@ -341,7 +366,7 @@ export function MediaParsePage() {
         <div className="min-w-0">
           <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">无水印下载</h1>
           <p className="text-[12.5px] text-on-surface-2 mt-0.5 leading-relaxed">
-            抖音 / B站分享链接一键解析，视频、图集与音频保存到{saveLocationText}
+            下载公开帖子的原图、动图、视频、音频和正文，保存到{saveLocationText}
           </p>
         </div>
       </header>
@@ -353,7 +378,7 @@ export function MediaParsePage() {
           onChange={(e) => setText(e.target.value)}
           rows={4}
           aria-label="分享文案、链接或作品 ID"
-          placeholder={'粘贴分享文案、链接或作品 ID\n例如：https://v.douyin.com/xxxxx/\nBV1xx411c7mD / av170001'}
+          placeholder={'粘贴分享文案、公开帖子链接或作品 ID\n例如：https://x.com/用户/status/帖子编号\nhttps://t.me/频道/消息编号'}
           className="w-full rounded-[12px] border border-outline bg-surface-2 px-3 py-2.5 text-[13.5px] leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[96px]"
         />
         <div className="flex flex-wrap items-center gap-2">
@@ -374,7 +399,7 @@ export function MediaParsePage() {
             </Button>
           )}
           <p className="text-[11.5px] text-on-surface-2 leading-relaxed sm:ml-auto">
-            支持整段文案、短链（b23.tv / bili2233.cn）、BV / av 号及纯数字 ID
+            支持抖音、B站、X、Telegram 和公开网页。更多平台见下方。
           </p>
         </div>
 
@@ -388,6 +413,34 @@ export function MediaParsePage() {
             )}
           </div>
         )}
+
+        <details ref={cobaltDetails} className="border-t border-outline/60 pt-2">
+          <summary className="cursor-pointer py-1 text-[12px] font-medium text-on-surface">
+            扩展解析服务（YouTube、TikTok、Instagram 等）
+          </summary>
+          <div className="mt-1.5 grid gap-2.5">
+            <p className="text-[11.5px] leading-relaxed text-on-surface-2">
+              使用自建或已获授权的 Cobalt 实例。解析扩展平台时，帖子链接会发送到该实例。
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="grid min-w-0 gap-1 text-[12px] text-on-surface-2">
+                Cobalt API 地址
+                <input type="url" value={endpoint} placeholder="https://cobalt.example.com"
+                  disabled={busy} onBlur={saveEndpoint}
+                  onChange={(e) => { setEndpoint(e.target.value); setApiKey(''); setEndpointError('') }}
+                  className="min-w-0 rounded-lg border border-outline bg-surface-2 px-2.5 py-2 text-on-surface"
+                  aria-invalid={Boolean(endpointError)} />
+              </label>
+              <label className="grid min-w-0 gap-1 text-[12px] text-on-surface-2">
+                API 密钥（实例要求时填写）
+                <input type="password" autoComplete="off" value={apiKey} disabled={busy}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  className="min-w-0 rounded-lg border border-outline bg-surface-2 px-2.5 py-2 text-on-surface" />
+              </label>
+            </div>
+            {endpointError && <p role="alert" className="text-[11.5px] text-danger">{endpointError}</p>}
+          </div>
+        </details>
       </section>
 
       {media ? (
@@ -410,7 +463,7 @@ export function MediaParsePage() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-[10.5px] px-1.5 py-0.5 rounded-full bg-primary-soft text-primary font-medium shrink-0">
-                  {PLATFORM_LABEL[media.platform] ?? media.platform}
+                  {MEDIA_PLATFORM_NAMES[media.platform] ?? media.platform}
                 </span>
                 <span className="text-[11px] text-on-surface-2 truncate">{media.author || '未知作者'}</span>
               </div>
@@ -419,7 +472,16 @@ export function MediaParsePage() {
             </div>
           </div>
 
-          {!media.assets.length && <p role="status" className="text-[12.5px] text-on-surface-2">未找到可下载的视频、图片或音频。</p>}
+          {!media.assets.length && <p role="status" className="text-[12.5px] text-on-surface-2">未找到可下载的正文或媒体。</p>}
+
+          {media.platform === 'youtube' && (
+            <div className="flex flex-wrap gap-2 pt-1 border-t border-outline/60">
+              <Button variant="outline" size="sm" disabled={busy || downloadBusy}
+                onClick={() => void runParse(lastInput, { audioOnly: true })}>
+                <Music size={13} /> 仅提取音频
+              </Button>
+            </div>
+          )}
 
           {media.platform === 'bilibili' && (
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-outline/60">
@@ -535,7 +597,7 @@ export function MediaParsePage() {
         </section>
       ) : (
         !busy && (
-          <EmptyState icon={Clapperboard} title="还没有解析结果" hint="粘贴抖音或 B站的分享链接、BV/av 号或作品 ID，点「解析」试试。" />
+          <EmptyState icon={Clapperboard} title="还没有解析结果" hint="粘贴公开帖子链接，点击「解析」查看可下载内容。" />
         )
       )}
 
@@ -572,7 +634,7 @@ export function MediaParsePage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary-soft text-primary font-medium shrink-0">
-                      {PLATFORM_LABEL[item.platform] ?? item.platform}
+                      {MEDIA_PLATFORM_NAMES[item.platform] ?? item.platform}
                     </span>
                     <span className="text-[12.5px] font-medium truncate">{item.title}</span>
                   </div>
@@ -585,13 +647,12 @@ export function MediaParsePage() {
       )}
 
       <p className="text-[11px] text-on-surface-2 leading-relaxed px-1">
-        仅用于个人离线收藏，请支持原作者、不要传播下载内容。抖音走移动端公开接口（常见 720P 档），B站未登录上限 720P；
-        平台接口变动可能导致解析失败，届时会明确报错。
+        可下载内容取决于平台公开提供的素材。原文件里已有的水印会随文件保留。
       </p>
 
       {previewImg && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 grid place-items-center p-4 cursor-zoom-out"
+          className="fixed inset-0 z-50 flex flex-col overflow-auto overscroll-contain bg-black/80 p-4 cursor-zoom-out"
           role="dialog"
           aria-modal="true"
           aria-label="图片预览"
@@ -601,7 +662,7 @@ export function MediaParsePage() {
             type="button"
             aria-label="关闭"
             onClick={() => setPreviewImg(null)}
-            className="absolute top-4 right-4 grid place-items-center w-9 h-9 rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+            className="fixed top-4 right-4 grid place-items-center w-9 h-9 rounded-full bg-black/60 text-white hover:bg-black/75 transition-colors cursor-pointer"
           >
             <X size={18} aria-hidden />
           </button>
@@ -609,7 +670,7 @@ export function MediaParsePage() {
             src={previewImg}
             alt="图集大图预览"
             referrerPolicy="no-referrer"
-            className="max-w-full max-h-[88dvh] rounded-[10px] shadow-2xl object-contain"
+            className="mx-auto my-auto h-auto max-w-full shrink-0 rounded-[10px] shadow-2xl sm:max-w-[min(100%,960px)]"
             onClick={(e) => e.stopPropagation()}
           />
         </div>

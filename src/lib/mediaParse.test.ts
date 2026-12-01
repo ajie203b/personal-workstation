@@ -1,9 +1,11 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   biliMediaFromData,
   buildCoverAsset,
   detectPlatform,
   douyinMediaFromItem,
+  downloadAsset,
   downloadImagesAsZip,
   extractBiliRef,
   extractDouyinId,
@@ -13,6 +15,153 @@ import {
 } from './mediaParse'
 import * as fileExport from './saveFile'
 import JSZip from 'jszip'
+import { BLOG_HTML } from '@/modules/tools/article/fixtures'
+
+describe('公开帖子和媒体服务', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('识别 X、Telegram、YouTube 并排除相似域名和私有消息链接', () => {
+    expect(detectPlatform('https://twitter.com/example/status/123')).toBe('x')
+    expect(detectPlatform('https://t.me/s/example/123')).toBe('telegram')
+    expect(detectPlatform('https://youtu.be/aqz-KE-bpKQ')).toBe('youtube')
+    expect(detectPlatform('https://x.com.example.test/example/status/123')).toBeNull()
+    expect(detectPlatform('https://t.me/c/123/456')).toBeNull()
+  })
+
+  it('按顺序提取 X 原图、MP4 动图和可落盘的 Markdown 正文', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      expect(url).toContain('cdn.syndication.twimg.com/tweet-result?id=123')
+      return Response.json({
+        id_str: '123',
+        text: '第一段\n\n第二段',
+        user: { name: '作者' },
+        mediaDetails: [
+          { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/photo?format=png&name=small' },
+          { type: 'animated_gif', video_info: { variants: [
+            { url: 'https://video.twimg.com/a.m3u8', content_type: 'application/x-mpegURL' },
+            { url: 'https://video.twimg.com/a.mp4', content_type: 'video/mp4' },
+          ] } },
+        ],
+      })
+    })
+    const result = await parseShareText('转发 twitter.com/example/status/123')
+    expect(result).toMatchObject({ platform: 'x', author: '作者' })
+    expect(result.assets.map(asset => asset.kind)).toEqual(['image', 'video', 'document'])
+    expect(result.assets[0].url).toContain('name=orig')
+    expect(result.assets[0].filename).toMatch(/\.png$/)
+    expect(result.assets[1].label).toBe('动图（MP4）')
+    const save = vi.spyOn(fileExport, 'saveBlob').mockResolvedValue('下载目录')
+    await expect(downloadAsset(result.assets[2])).resolves.toBe('下载目录')
+    const [blob, filename] = save.mock.calls[0]
+    expect(filename).toMatch(/\.md$/)
+    expect(new TextDecoder().decode(await blob.arrayBuffer())).toContain('第一段\n\n第二段')
+  })
+
+  it('从 Telegram 公开嵌入页读取指定帖子的图集、视频和格式化正文', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      expect(url).toBe('https://t.me/example/42?embed=1')
+      return new Response(`<div class="tgme_widget_message" data-post="example/42">
+        <div class="tgme_widget_message_owner_name">频道</div>
+        <div class="tgme_widget_message_text">第一段<br><b>第二段</b></div>
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/image.webp')"></a>
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/other.jpg')"></a>
+        <video class="tgme_widget_message_video" src="https://cdn4.telesco.pe/video.mp4"></video>
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('javascript:alert(1)')"></a>
+      </div>
+      <div class="tgme_widget_message" data-post="example/43">
+        <video src="https://cdn4.telesco.pe/unrelated.mp4"></video>
+      </div>`)
+    })
+    const result = await parseShareText('https://t.me/s/example/42')
+    expect(result.author).toBe('频道')
+    expect(result.assets.map(a => a.kind)).toEqual(['image', 'image', 'video', 'document'])
+    expect(result.assets[3].content).toContain('**第二段**')
+  })
+
+  it('通过配置的 Cobalt 接口解析 YouTube 并保留容器格式', async () => {
+    const request = vi.fn(async () => Response.json({
+      status: 'tunnel', filename: '视频标题.webm', url: 'https://cobalt.example.test/tunnel?id=42',
+    }))
+    vi.stubGlobal('fetch', request)
+    const link = 'https://youtu.be/aqz-KE-bpKQ'
+    await expect(parseShareText(link)).rejects.toThrow('Cobalt')
+    expect(request).not.toHaveBeenCalled()
+    const result = await parseShareText(link, { cobalt: { endpoint: 'https://cobalt.example.test', apiKey: 'test-key' } })
+    expect(request).toHaveBeenCalledWith('https://cobalt.example.test/', expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining({ Authorization: 'Api-Key test-key' }),
+      redirect: 'error', credentials: 'omit',
+      body: JSON.stringify({ url: link, downloadMode: 'auto', localProcessing: 'disabled' }),
+    }))
+    expect(result).toMatchObject({ platform: 'youtube', title: '视频标题', assets: [{ kind: 'video', filename: 'YouTube-视频标题.webm' }] })
+  })
+
+  it('识别作为图集成员分享的 Telegram 链接，保留同组图片', async () => {
+    vi.stubGlobal('fetch', async () => new Response(`
+      <div class="tgme_widget_message" data-post="example/41">
+        <div class="tgme_widget_message_grouped_wrap">
+          <a class="tgme_widget_message_photo_wrap" href="/example/41?single" style="background-image:url('https://cdn4.telesco.pe/1.jpg')"></a>
+          <a class="tgme_widget_message_photo_wrap" href="/example/42?single" style="background-image:url('https://cdn4.telesco.pe/2.jpg')"></a>
+        </div>
+      </div>`))
+    const result = await parseShareText('https://t.me/example/42?single')
+    expect(result.assets.map(asset => asset.url)).toEqual([
+      'https://cdn4.telesco.pe/1.jpg', 'https://cdn4.telesco.pe/2.jpg',
+    ])
+  })
+
+  it('通过 Cobalt 补齐 X 的流式视频，同时保留公开正文和摘要提示', async () => {
+    vi.stubGlobal('fetch', async (url: string) => url.includes('syndication.twimg.com')
+      ? Response.json({
+        id_str: '123', text: '摘要内容', note_tweet: { id: '123' },
+        mediaDetails: [{ type: 'video', video_info: { variants: [{ url: 'https://video.twimg.com/a.m3u8' }] } }],
+      })
+      : Response.json({ status: 'tunnel', url: 'https://cobalt.example.test/tunnel?id=42', filename: '完整视频.mp4' }))
+    const result = await parseShareText('https://x.com/example/status/123', { cobalt: { endpoint: 'https://cobalt.example.test' } })
+    expect(result.assets.map(asset => asset.kind)).toEqual(['video', 'document'])
+    expect(result.note).toContain('仅提供这条长帖的摘要')
+  })
+
+  it('保留 Cobalt 图集的顺序、动图格式和背景音乐，并舍弃无效链接', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({
+      status: 'picker',
+      picker: [
+        { type: 'photo', url: 'https://cdn.example.test/long-image.webp' },
+        { type: 'gif', url: 'https://cdn.example.test/animation.gif' },
+        { type: 'video', url: 'https://cdn.example.test/video.mov' },
+        { type: 'photo', url: 'https://cdn.example.test/long-image.webp' },
+        { type: 'video', url: 'https://cdn.example.test/manifest.m3u8' },
+        { type: 'photo', url: 'javascript:alert(1)' },
+      ],
+      audio: 'https://cobalt.example.test/tunnel?id=audio',
+      audioFilename: 'music.opus',
+    }))
+    const { assets } = await parseShareText('https://www.tiktok.com/@example/photo/42', { cobalt: { endpoint: 'https://cobalt.example.test' } })
+    expect(assets.map(asset => [asset.kind, asset.filename.split('.').at(-1)])).toEqual([
+      ['image', 'webp'], ['image', 'gif'], ['video', 'mov'], ['audio', 'opus'],
+    ])
+  })
+
+  it('手动解析网页的长文和配图，也支持保留直链动图格式', async () => {
+    const request = vi.fn(async () => new Response(BLOG_HTML, { headers: { 'Content-Type': 'text/html' } }))
+    vi.stubGlobal('fetch', request)
+    await expect(parseShareText('https://example.test/post', { knownPlatformsOnly: true })).rejects.toThrow('点击「解析」')
+    const gif = await parseShareText('https://cdn.example.test/image.gif?token=abc')
+    expect(gif.assets[0]).toMatchObject({ kind: 'image', filename: '网页-image.gif' })
+    expect(request).not.toHaveBeenCalled()
+    const article = await parseShareText('https://example.test/post')
+    expect(article.assets.map(asset => asset.kind)).toEqual(['image', 'document'])
+    expect(article.assets[1].content).toContain('原站存活')
+  })
+
+  it('素材链接返回 HTML 时提示重新解析', async () => {
+    vi.stubGlobal('fetch', async () => new Response('<h1>链接已失效</h1>', { headers: { 'Content-Type': 'text/html' } }))
+    const media = await parseShareText('https://cdn.example.test/sample.mp4')
+    await expect(downloadAsset(media.assets[0])).rejects.toThrow('请重新解析')
+  })
+})
 
 describe('图集下载', () => {
   const media = {

@@ -1,8 +1,9 @@
 /**
  * 智能分享收件箱分类器（Phase 3）：
  * 统一解析 Web Share Target 与安卓 ACTION_SEND 传入的 title / text / url，
- * 识别抖音/B站、番茄小说、网页文章与纯文本并生成直达目标路由。
+ * 识别媒体帖子、小说、网页文章与纯文本并生成直达目标路由。
  */
+import { detectPlatform, extractBareMediaUrl, MEDIA_PLATFORM_NAMES } from './mediaPlatforms'
 
 export type ShareIntentKind = 'media' | 'fanqie' | 'article' | 'text'
 
@@ -21,7 +22,6 @@ export interface ShareClassification {
 
 const URL_RE = /https?:\/\/[^\s"'<>]+/i
 const TRAILING_PUNCT_RE = /[),.;!?，。；！？、）】》」』’”\]]+$/
-const MEDIA_HOST_RE = /(?:^|\.)(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|acg\.tv)$/i
 const FANQIE_HOST_RE = /(?:^|\.)(?:fanqienovel\.com|changdunovel\.com|fqnovel\.com)$/i
 const BV_RE = /\bBV1[0-9A-Za-z]{9}\b/
 
@@ -48,6 +48,7 @@ export function classifySharePayload(input: {
   const rawUrl = (input.url ?? '').trim()
 
   const extractedUrl = extractFirstHttpUrl(rawUrl) || extractFirstHttpUrl(rawText)
+    || extractFirstHttpUrl(extractBareMediaUrl(rawUrl) ?? extractBareMediaUrl(rawText) ?? '')
   const rawPayload = [rawText, rawUrl && !rawText.includes(rawUrl) ? rawUrl : ''].filter(Boolean).join('\n\n')
   const fallbackTitle = rawTitle || (extractedUrl ? (() => {
     try { return new URL(extractedUrl).hostname.replace(/^www\./, '') } catch { return '分享链接' }
@@ -57,8 +58,10 @@ export function classifySharePayload(input: {
     let host: string
     try { host = new URL(extractedUrl).hostname.toLowerCase() } catch { host = '' }
 
-    if (MEDIA_HOST_RE.test(host)) {
-      const q = rawPayload || extractedUrl
+    const platform = detectPlatform(extractedUrl)
+    if (platform) {
+      const payloadUrl = extractFirstHttpUrl(rawPayload) || extractFirstHttpUrl(extractBareMediaUrl(rawPayload) ?? '')
+      const q = payloadUrl === extractedUrl ? rawPayload : extractedUrl
       return {
         kind: 'media',
         title: fallbackTitle,
@@ -67,7 +70,7 @@ export function classifySharePayload(input: {
         rawPayload: q,
         primaryRoute: `/tools/media?q=${encodeURIComponent(q)}`,
         primaryLabel: '前往无水印解析',
-        badge: '抖音 / B 站链接',
+        badge: platform === 'douyin' || platform === 'bilibili' ? '抖音 / B 站链接' : `${MEDIA_PLATFORM_NAMES[platform]} 链接`,
       }
     }
 

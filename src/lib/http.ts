@@ -64,6 +64,7 @@ function assertStatus(status: number, ok: boolean, onStatus?: (status: number) =
 async function readFetchResponse<T>(
   url: string, opts: HttpOptions, timeoutMs: number, connectTimeoutMs: number,
   read: (response: Response) => Promise<T>,
+  postBody?: string,
 ): Promise<T> {
   opts.signal?.throwIfAborted()
   const tauri = isTauri()
@@ -74,11 +75,13 @@ async function readFetchResponse<T>(
     ctrl.abort(tauri ? undefined : new DOMException('请求超时', 'TimeoutError'))
   }, timeoutMs)
   try {
-    const init = { headers: opts.headers, signal: ctrl.signal }
+    const init: RequestInit = postBody === undefined
+      ? { headers: opts.headers, signal: ctrl.signal, redirect: 'follow' }
+      : { headers: opts.headers, signal: ctrl.signal, method: 'POST', body: postBody, redirect: 'error', credentials: 'omit' }
     const res = tauri
-      ? await tauriFetch(url, { ...init, connectTimeout: connectTimeoutMs })
-      : await fetch(url, { ...init, cache: opts.cache ?? 'no-store', redirect: 'follow' })
-    assertStatus(res.status, res.ok, opts.onStatus)
+      ? await tauriFetch(url, { ...init, connectTimeout: connectTimeoutMs, maxRedirections: postBody === undefined ? undefined : 0 })
+      : await fetch(url, { ...init, cache: opts.cache ?? 'no-store' })
+    if (postBody === undefined) assertStatus(res.status, res.ok, opts.onStatus)
     return await read(res)
   } finally {
     globalThis.clearTimeout(timer)
@@ -207,4 +210,23 @@ export async function httpJson<T = unknown>(url: string, opts: HttpOptions = {})
   const { body } = await httpText(url, opts)
   if (!body.trim()) throw new Error('空响应')
   return JSON.parse(body) as T
+}
+
+/** POST 到已配置的服务。不经本地 GET 代理，也不跟随带有密钥的重定向。 */
+export async function httpPostJson(url: string, data: object, opts: HttpOptions): Promise<{ status: number; data: unknown }> {
+  const headers = { ...opts.headers, 'Content-Type': 'application/json', Accept: 'application/json' }
+  const timeoutMs = opts.timeoutMs ?? 30_000
+  opts.signal?.throwIfAborted()
+  if (isNative()) {
+    const res = await CapacitorHttp.post({
+      url, headers, data, responseType: 'json', disableRedirects: true,
+      connectTimeout: Math.min(timeoutMs, 15_000), readTimeout: timeoutMs,
+    })
+    opts.signal?.throwIfAborted()
+    return { status: res.status, data: res.data }
+  }
+  return readFetchResponse(url, { ...opts, headers }, timeoutMs, Math.min(timeoutMs, 15_000), async res => ({
+    status: res.status,
+    data: await res.json().catch(() => null),
+  }), JSON.stringify(data))
 }
