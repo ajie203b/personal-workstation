@@ -4,10 +4,17 @@ import { searchFanqieCatalog } from './fanqieCatalogSearch'
 import { fetchFanqieBookById, searchFanqieBooks, type FanqieSearchItem } from './fanqieFqweb'
 import { fetchReadingBook, search17kCatalog, searchReadingSource } from './readingRules'
 import { loadReadingPack, type ReadingSource } from './readingSources'
+import { searchIreaderCatalog, suggestNovelTitleCorrection } from './novelPublicCatalog'
 
-vi.mock('./fanqieFqweb', () => ({ searchFanqieBooks: vi.fn(), fetchFanqieBookById: vi.fn() }))
+vi.mock('./fanqieFqweb', () => ({
+  searchFanqieBooks: vi.fn(), fetchFanqieBookById: vi.fn(), searchFanqieTitleClue: async () => [],
+  completeFanqieResultCard: async (item: FanqieSearchItem) => item,
+}))
 vi.mock('./fanqieCatalogSearch', () => ({ searchFanqieCatalog: vi.fn() }))
 vi.mock('./readingRules', () => ({ searchReadingSource: vi.fn(), fetchReadingBook: vi.fn(), search17kCatalog: vi.fn() }))
+vi.mock('./novelPublicCatalog', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./novelPublicCatalog')>(), searchIreaderCatalog: vi.fn(), suggestNovelTitleCorrection: vi.fn(),
+}))
 vi.mock('./readingSources', async (importOriginal) => ({
   ...await importOriginal<typeof import('./readingSources')>(), loadReadingPack: vi.fn(),
 }))
@@ -27,6 +34,8 @@ describe('自动查找小说书源', () => {
     vi.mocked(searchFanqieBooks).mockResolvedValue([])
     vi.mocked(searchFanqieCatalog).mockResolvedValue([])
     vi.mocked(search17kCatalog).mockResolvedValue([])
+    vi.mocked(searchIreaderCatalog).mockResolvedValue([])
+    vi.mocked(suggestNovelTitleCorrection).mockResolvedValue(undefined)
   })
 
   it('并行查询不同站点，一个返回 403 时仍逐步合并「重生」的结果', async () => {
@@ -60,7 +69,7 @@ describe('自动查找小说书源', () => {
     finishSecond(more)
     const final = await result
     expect(final.items).toHaveLength(32)
-    expect(final).toMatchObject({ searched: 6, failed: 1, forbidden: 1, failedPacks: 0 })
+    expect(final).toMatchObject({ searched: 7, failed: 1, forbidden: 1, failedPacks: 0 })
     expect(searchFanqieBooks).toHaveBeenCalledTimes(1)
     expect(loadReadingPack).toHaveBeenCalledTimes(8)
   })
@@ -79,6 +88,16 @@ describe('自动查找小说书源', () => {
     expect(fetchReadingBook).toHaveBeenCalledWith(fallback, expect.any(AbortSignal))
   })
 
+  it('优先展示精确书名，来源可信度只用于同等匹配的结果', async () => {
+    const indexed = { ...item('101', '目标书名', ''), indexedTitle: true as const }
+    const prefix = item('102', '目标书名续篇', '作者甲')
+    const authorMatch = item('103', '另一部作品', '目标书名')
+    vi.mocked(searchFanqieBooks).mockResolvedValue([authorMatch, prefix])
+    vi.mocked(searchFanqieCatalog).mockResolvedValue([indexed])
+    const result = await searchNovelSources('目标书名', new AbortController().signal)
+    expect(result.items.map(book => book.bookId)).toEqual(['101', '102', '103'])
+  })
+
   it('区分成功但没有命中、书源请求失败和书源包加载失败', async () => {
     vi.mocked(searchFanqieBooks).mockRejectedValue(new Error('内置搜索失败'))
     vi.mocked(loadReadingPack).mockImplementation(async pack => {
@@ -88,7 +107,22 @@ describe('自动查找小说书源', () => {
     })
     vi.mocked(searchReadingSource).mockResolvedValue([])
     await expect(searchNovelSources('重生', new AbortController().signal))
-      .resolves.toMatchObject({ items: [], searched: 4, failed: 1, forbidden: 0, failedPacks: 1 })
+      .resolves.toMatchObject({ items: [], searched: 5, failed: 1, forbidden: 0, failedPacks: 1 })
+  })
+
+  it('连续换词时暂缓刚超时的站点，同时保持其他书源可查', async () => {
+    const slow = source('timeout-site')
+    const available = source('working-site')
+    vi.mocked(loadReadingPack).mockImplementation(async pack =>
+      pack.id === '250416' ? { total: 2, sources: [slow, available] } : { total: 0, sources: [] })
+    vi.mocked(searchReadingSource).mockImplementation(async (site, query) => {
+      if (site === slow) throw new Error('书源请求超时')
+      return [item('101', query + '传', '作者', available)]
+    })
+    const signal = new AbortController().signal
+    await expect(searchNovelSources('武侠', signal)).resolves.toMatchObject({ failed: 1 })
+    await expect(searchNovelSources('玄幻', signal)).resolves.toMatchObject({ failed: 0, items: [{ title: '玄幻传' }] })
+    expect(vi.mocked(searchReadingSource).mock.calls.filter(([site]) => site === slow)).toHaveLength(1)
   })
 
   it('不打开索引书名已经失效的记录', async () => {
@@ -98,5 +132,55 @@ describe('自动查找小说书源', () => {
     })
     const result = { ...item('101', '重生之路', ''), indexedTitle: true } as const
     await expect(fetchNovelSearchResult(result, new AbortController().signal)).rejects.toThrow('书名已更新')
+  })
+
+  it('从题名线索补查，按初始输入相关性筛选并标记近似结果', async () => {
+    const intended = { ...item('ireader:1', '十日终焉', '杀虫队队员'), external: { name: '掌阅', href: 'https://ireader.com.cn/' } }
+    vi.mocked(searchIreaderCatalog).mockImplementation(async q => q === '十日终'
+      ? [item('2', '十日终极训练手册', '无关作者'), intended]
+      : [])
+    const result = await searchNovelSources('有本小说叫《十日终烟》', new AbortController().signal)
+    expect(result.items).toEqual([{ ...intended, approximate: true }])
+    expect(vi.mocked(searchIreaderCatalog).mock.calls.length).toBeLessThanOrEqual(3)
+  })
+
+  it('不把掌阅版和可在应用内打开的同名作品混为一个来源', async () => {
+    const external = { ...item('ireader:1', '目标书名', '作者'), external: { name: '掌阅', href: 'https://ireader.com.cn/' } }
+    vi.mocked(searchIreaderCatalog).mockResolvedValue([external])
+    vi.mocked(searchFanqieBooks).mockResolvedValue([item('101', '目标书名', '作者')])
+    const result = await searchNovelSources('目标书名', new AbortController().signal)
+    expect(result.items.map(i => i.bookId)).toEqual(['101', 'ireader:1'])
+  })
+
+  it('把纠错提示用作补查词，并且只展示书目确认过的候选', async () => {
+    vi.mocked(suggestNovelTitleCorrection).mockResolvedValue('白夜行')
+    const confirmed = { ...item('ireader:1', '白夜行（电影原著）', '东野圭吾'), external: { name: '掌阅', href: 'https://ireader.com.cn/' } }
+    vi.mocked(searchIreaderCatalog).mockImplementation(async q => q === '白夜行' ? [confirmed] : [])
+    await expect(searchNovelSources('白页行', new AbortController().signal))
+      .resolves.toMatchObject({ items: [{ ...confirmed, approximate: true }] })
+    vi.mocked(searchIreaderCatalog).mockResolvedValue([])
+    await expect(searchNovelSources('白页行', new AbortController().signal)).resolves.toMatchObject({ items: [] })
+  })
+
+  it('主书源慢时提前补查，快速书源的候选抵达后立即发布', async () => {
+    vi.useFakeTimers()
+    try {
+      let finishSlow!: () => void
+      vi.mocked(searchFanqieBooks).mockImplementation(() => new Promise(resolve => {
+        finishSlow = () => resolve([])
+      }))
+      vi.mocked(suggestNovelTitleCorrection).mockResolvedValue('白夜行')
+      const corrected = { ...item('ireader:fast', '白夜行', '东野圭吾'),
+        external: { name: '掌阅', href: 'https://ireader.com.cn/' } }
+      vi.mocked(searchIreaderCatalog).mockImplementation(async q => q === '白夜行' ? [corrected] : [])
+      const updates = vi.fn()
+      const search = searchNovelSources('白页行', new AbortController().signal, updates)
+      await vi.advanceTimersByTimeAsync(700)
+      expect(updates.mock.calls.some(([snapshot]) => snapshot.items.some((row: FanqieSearchItem) => row.bookId === corrected.bookId))).toBe(true)
+      finishSlow()
+      await expect(search).resolves.toMatchObject({ items: [{ ...corrected, approximate: true }] })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

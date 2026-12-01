@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchReadingBook, fetchReadingChapter, search17kCatalog, searchReadingSource } from './readingRules'
+import { fetchReadingBook, fetchReadingChapter, parse17kBookLink, search17kCatalog, searchReadingSource } from './readingRules'
 import { loadReadingPack, parseReadingPack, readingSearchRequest, readingUrl, READING_SOURCE_PACKS } from './readingSources'
 
 const source = {
@@ -121,4 +121,23 @@ it('通过 17K 公开书库找到匹配题材，并用同站来源打开目录',
   const book = await fetchReadingBook(results[1], signal)
   expect(book.bookId).toBe(results[1].bookId)
   expect(book.chapters.map(chapter => chapter.title)).toEqual(['公开章节'])
+})
+
+it('把 17K 桌面详情、移动目录和分享文本归到同一书架条目，并读取作者', async () => {
+  const canonicalUrl = 'https://www.17k.com/list/471287.html'
+  const links = [
+    'https://www.17k.com/book/471287.html?from=share',
+    'https://h5.17k.com/list/471287.html#目录',
+    '分享《斩龙》 https://www.17k.com/book/471287.html，欢迎阅读',
+  ]
+  const items = links.map(parse17kBookLink)
+  expect(items.map(item => item?.readingSource.bookUrl)).toEqual(links.map(() => canonicalUrl))
+  expect(new Set(items.map(item => item?.bookId)).size).toBe(1)
+  expect(parse17kBookLink('https://www.17k.com.example.org/book/471287.html')).toBeNull()
+  expect(parse17kBookLink('https://www.17k.com/all/book/22.html')).toBeNull()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(`<h1>斩龙</h1><div class="Author">作者：<a>失落叶</a></div>
+    <dl class="Volume"><dd><a href="/chapter/471287/1.html"><span class="ellipsis">第一章</span></a>
+    <a href="/chapter/471287/2.html" class="vip"><span class="ellipsis">付费章</span></a></dd></dl>`)))
+  const book = await fetchReadingBook(items[0]!)
+  expect(book).toMatchObject({ title: '斩龙', author: '失落叶', bookId: items[0]?.bookId, chapterCount: 1 })
 })

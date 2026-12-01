@@ -110,7 +110,7 @@ const seventeenKSource: ReadingSource = {
   base: SEVENTEEN_K_BASE,
   searchUrl: '',
   search: {},
-  detail: { name: 'h1@text' },
+  detail: { name: 'h1@text', author: '.Author a@text' },
   toc: {
     chapterList: '.Volume dd a[href^="/chapter/"]:not([class*="vip" i]):not(:has([class*="vip" i], .lock, [title*="付费"]))',
     chapterName: '.ellipsis@text',
@@ -118,6 +118,16 @@ const seventeenKSource: ReadingSource = {
   },
   chapter: { content: '#readArea .p@html' },
   requestGapMs: 1000,
+}
+
+function seventeenKBook(id: string) {
+  const readingSource = { source: seventeenKSource, bookUrl: `${SEVENTEEN_K_BASE}list/${id}.html` }
+  return { bookId: bookKey(readingSource), readingSource }
+}
+
+export function parse17kBookLink(text: string) {
+  const id = /https?:\/\/(?:www\.|h5\.)?17k\.com\/(?:book|list)\/(\d{1,16})\.html(?=$|[?#\s，。；！、）】》<>"'])/i.exec(text)?.[1]
+  return id ? { ...seventeenKBook(id), title: '' } : null
 }
 
 async function load17kCatalog(path: string, signal: AbortSignal) {
@@ -135,9 +145,8 @@ async function load17kCatalog(path: string, signal: AbortSignal) {
     const topic = inline(first(row, '.td2 a@text'))
     const topicLink = first(row, '.td2 a@href')
     if (topic && /^\/all\/book\/[\d_]+\.html$/.test(topicLink)) topics.set(topic, topicLink)
-    const readingSource = { source: seventeenKSource, bookUrl: `${SEVENTEEN_K_BASE}list/${bookId}.html` }
     items.push({
-      bookId: bookKey(readingSource), title, readingSource,
+      ...seventeenKBook(bookId), title,
       author: inline(first(row, '.td6 a@text||.zz a@text')) || undefined,
       topics: topic ? [topic] : undefined,
     })

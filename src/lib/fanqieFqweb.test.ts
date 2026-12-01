@@ -116,6 +116,17 @@ describe('parseFqwebContent', () => {
   it('rejects empty content', () => {
     expect(() => parseFqwebContent({ data: { code: '0', data: { content: '   ' } } })).toThrow(FqwebError)
   })
+
+  it.each(['上部 出延津记', '下部 回延津记'])('keeps the title of an empty division page (%s)', title => {
+    expect(parseFqwebContent({ data: { code: 0, data: { title, content: '本章节内容为空，请翻页' } } }))
+      .toMatchObject({ title, content: title, sectionHeading: true })
+  })
+
+  it('rejects the empty-content marker on an ordinary chapter', () => {
+    expect(() => parseFqwebContent({
+      data: { code: 0, data: { title: '第十章', content: '本章节内容为空，请翻页' } },
+    })).toThrow(FqwebError)
+  })
 })
 
 describe('parseFqwebSearch', () => {
@@ -333,6 +344,97 @@ describe('Fanqie requests', () => {
     await expect(searchFanqieBooks('三九音域')).resolves.toEqual([
       { bookId: '7276384138653862966', title: '我不是戏神', author: '三九音域' },
     ])
+  })
+
+  it('recovers an exact book hit from the topic index and fills its card from the official book page', async () => {
+    const bookId = '7276384138653862966'
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const incoming = new URL(input)
+      const url = new URL(incoming.searchParams.get('url') ?? incoming.href)
+      if (url.hostname === 'cn.bing.com') {
+        const topics = url.searchParams.get('q')?.includes('/keyword')
+        return new Response(`<rss><channel>${topics ? `<item><title>我不是戏神完整版在线免费阅读</title>
+          <link>https://fanqienovel.com/page/${bookId}</link></item>` : ''}</channel></rss>`)
+      }
+      if (url.pathname === '/page/' + bookId) {
+        return new Response(`<script>window.__INITIAL_STATE__=${JSON.stringify({ page: {
+          bookId, bookName: '我不是戏神', authorName: '三九音域', chapterTotal: 1928, thumbUrl: 'https://example.test/cover.jpg',
+        } })}</script>`)
+      }
+      return Response.json({ data: { code: '0', data: { list: [] } } })
+    }))
+    const { searchFanqieBooks } = await import('./fanqieFqweb')
+    await expect(searchFanqieBooks('《 我不是戏神 》')).resolves.toMatchObject([
+      { bookId, title: '我不是戏神', author: '三九音域', chapterCount: 1928, cover: 'https://example.test/cover.jpg' },
+    ])
+  })
+
+  it('finds books by author and book keywords when only the topic index shows the author page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const incoming = new URL(input)
+      const url = new URL(incoming.searchParams.get('url') ?? incoming.href)
+      if (url.hostname === 'cn.bing.com') {
+        const author = url.searchParams.get('q') === 'site:fanqienovel.com/keyword 三九音域'
+        return new Response(`<rss><channel>${author ? `<item><title>番茄小说网签约作者三九音域-番茄小说旗下原创文学平台</title>
+          <link>https://fanqienovel.com/author-page/104957777655</link></item>` : ''}</channel></rss>`)
+      }
+      if (url.pathname === '/author-page/104957777655') {
+        return new Response('<h2><a href="/page/7276384138653862966">我不是戏神</a></h2><h2><a href="/page/123456">别的书</a></h2>')
+      }
+      return Response.json({ data: { code: '0', data: { list: [] } } })
+    }))
+    const { searchFanqieBooks } = await import('./fanqieFqweb')
+    await expect(searchFanqieBooks('三九音域 戏神')).resolves.toEqual([
+      { bookId: '7276384138653862966', title: '我不是戏神', author: '三九音域' },
+    ])
+  })
+
+  it('does not present an author topic as a book alias', async () => {
+    platform.windows = true
+    tauriFetch.mockImplementation(async (input: string) => {
+      const url = new URL(input)
+      if (url.hostname === 'cn.bing.com') {
+        const topic = url.searchParams.get('q')?.includes('/keyword')
+        return new Response(`<rss><channel>${topic ? `<item><title>三九音域的全部作品-番茄小说</title>
+          <link>https://fanqienovel.com/keyword/9974187</link></item>` : ''}</channel></rss>`)
+      }
+      if (url.pathname === '/keyword/9974187') {
+        return new Response('<title>三九音域的全部作品-番茄小说</title><div class="book-detail"><a class="book-title" href="/page/7276384138653862966"><h3>我不是戏神</h3></a><div class="author">三九音域 / 著</div></div>')
+      }
+      return Response.json({ data: { code: '0', data: { list: [] } } })
+    })
+    const { searchFanqieBooks } = await import('./fanqieFqweb')
+    const hits = await searchFanqieBooks('三九音域')
+    expect(hits[0]).toMatchObject({ title: '我不是戏神', author: '三九音域' })
+    expect(hits[0].aliases).toBeUndefined()
+  })
+
+  it.each([
+    ['来自远古星星的危机', '远古星星', '生化战场之末日来袭',
+      '来自远古星星的危机，原名生化战场之末日来袭，手稿写于多年前。'],
+    ['种田：农门寡嫂有系统', '农门寡嫂', '带着商城穿越后，我靠种田成了首富',
+      '又名:带着商城穿越后，我靠种田成了首富。简介正文。'],
+  ])('用已打开的官方目录识别《%s》的片段和已声明别名', async (title, part, alias, abstract) => {
+    platform.windows = true
+    const bookId = '7123456789012345678'
+    tauriFetch.mockImplementation(async (input: string) => {
+      const url = new URL(input)
+      if (url.pathname === '/catalog') return Response.json({ data: { code: '0', data: {
+        book_info: { book_id: bookId, book_name: title, author: '原作者', abstract },
+        item_data_list: [{ item_id: '7234567890123456789', title: '第一章' }],
+      } } })
+      if (url.hostname === 'cn.bing.com') return new Response('<rss><channel /></rss>')
+      if (url.hostname === 'www.so.com') return new Response('<html></html>')
+      return Response.json({ data: { code: '0', data: { list: [] } } })
+    })
+    const { fetchFanqieBookById, searchFanqieBooks } = await import('./fanqieFqweb')
+    await fetchFanqieBookById(bookId)
+    for (const query of [part, alias]) {
+      const progress = vi.fn()
+      const expected = [{ bookId, title, author: '原作者', aliases: [alias] }]
+      await expect(searchFanqieBooks(query, progress)).resolves.toMatchObject(expected)
+      expect(progress.mock.calls[0]?.[0]).toMatchObject(expected)
+    }
   })
 
   it('resolves a different app title through the official topic and keeps the alias when results share a book ID', async () => {

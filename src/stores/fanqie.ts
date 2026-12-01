@@ -14,8 +14,9 @@ import {
 } from '@/db/fanqie'
 import { useUi } from './ui'
 
-const DOWNLOAD_CONCURRENCY = 4
-const REQUEST_GAP_MS = 160
+const BUILTIN_CONCURRENCY = 6
+const READING_SOURCE_CONCURRENCY = 4
+const BUILTIN_REQUEST_GAP_MS = 125
 const RETRY_DELAY_MS = 1_000
 const SAVE_BATCH_SIZE = 8
 const SAVE_INTERVAL_MS = 750
@@ -118,6 +119,7 @@ async function runPool(token: number): Promise<void> {
   let retryCursor = 0
   let fatal = ''
   let lastError = ''
+  let lastSkipped = ''
   let nextRequestSlot = Promise.resolve()
   const catalog = new Set(source ? book.chapters.map(chapter => chapter.itemId) : [])
 
@@ -129,7 +131,7 @@ async function runPool(token: number): Promise<void> {
   // 所有工作线程共用请求间隔。慢请求可以并行，快请求也不会集中发出。
   const waitForRequestSlot = async () => {
     const slot = nextRequestSlot.then(() => !shouldStop())
-    nextRequestSlot = slot.then(ready => ready ? sleep(source?.requestGapMs ?? REQUEST_GAP_MS, scheduler.signal) : undefined)
+    nextRequestSlot = slot.then(ready => ready ? sleep(source?.requestGapMs ?? BUILTIN_REQUEST_GAP_MS, scheduler.signal) : undefined)
     if (!(await slot) || shouldStop()) throw new DOMException('下载已暂停', 'AbortError')
   }
 
@@ -187,6 +189,7 @@ async function runPool(token: number): Promise<void> {
         cursor++
       }
       if (source && (meta.paid || meta.locked)) {
+        lastSkipped = '《' + meta.title + '》需解锁后阅读'
         patchJob({ skipped: ++skipped })
         continue
       }
@@ -206,8 +209,11 @@ async function runPool(token: number): Promise<void> {
         if (paused || token !== runToken) return
         failureStreak = 0
         const visible = data.content.replace(/\s/g, '').length
+        const sectionHeading = 'sectionHeading' in data && data.sectionHeading
+          && data.content.replace(/\s/g, '') === meta.title.replace(/\s/g, '')
         // 目录里给了字数就核对一下，防止试读片段被当作完整正文入库。
-        if (visible < (source ? 1 : 30) || (meta.wordCount && meta.wordCount > 100 && visible < meta.wordCount * 0.45)) {
+        if ((!sectionHeading && visible < (source ? 1 : 30)) || (meta.wordCount && meta.wordCount > 100 && visible < meta.wordCount * 0.45)) {
+          lastSkipped = '《' + meta.title + '》的正文为空或不完整'
           patchJob({ skipped: ++skipped })
           continue
         }
@@ -228,18 +234,21 @@ async function runPool(token: number): Promise<void> {
           retries.push({ meta, readyAt: Date.now() + RETRY_DELAY_MS })
           continue
         }
-        lastError = error instanceof Error ? error.message : '章节下载失败'
+        lastError = '《' + meta.title + '》：' + (error instanceof Error ? error.message : '章节下载失败')
         patchJob({ failed: ++failed, error: lastError })
       }
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, pending.length) }, () => worker()))
+  const concurrency = source ? READING_SOURCE_CONCURRENCY : BUILTIN_CONCURRENCY
+  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, () => worker()))
   await flush()
   scheduler.abort()
   if (activeController === controller) activeController = null
+  const remaining = failed + skipped
+  const incomplete = remaining ? `${remaining} 章尚未下载。${lastError || lastSkipped}` : undefined
   if (token === runToken) {
-    await updateFanqieProgress(book.id, fatal || lastError || undefined).catch(() => undefined)
+    await updateFanqieProgress(book.id, fatal || incomplete).catch(() => undefined)
   }
   if (token !== runToken) return
 
@@ -257,17 +266,17 @@ async function runPool(token: number): Promise<void> {
     await saveWholeBook(book, wholeBookFormat)
     return
   }
+  if (incomplete) {
+    patchJob({ phase: 'error', current: '', error: incomplete })
+    useUi.getState().toast(incomplete)
+    return
+  }
 
   useFanqie.setState((s) => ({
     job: s.job ? { ...s.job, phase: 'done', current: '', unknownGlyphs } : s.job,
   }))
-  const tail = [
-    failed ? `${failed} 章失败` : '',
-    skipped ? `${skipped} 章内容异常已跳过` : '',
-    unknownGlyphs ? `${unknownGlyphs} 章有未识别字形` : '',
-  ].filter(Boolean)
   useUi.getState().toast(
-    `《${book.title}》下载完成：${done} 章${tail.length ? ` · ${tail.join(' · ')}` : ''}`,
+    `《${book.title}》下载完成：${done} 章${unknownGlyphs ? ` · ${unknownGlyphs} 章有未识别字形` : ''}`,
   )
 }
 

@@ -70,6 +70,7 @@ export function FlowReader({ hash, flow, settings, annotations, jump, onSelectio
   const lastWriteRef = useRef(0)
   const lastJumpTs = useRef(0)
   const lastReportedPct = useRef(-1)
+  const lastReportedSegment = useRef(-1)
   const segRefs = useRef<(HTMLElement | null)[]>([])
   const [flashSeg, setFlashSeg] = useState<number | null>(null)
   /** 正文图片点开看大图（Word 扫描件、截图缩略图都靠它看清） */
@@ -251,18 +252,22 @@ export function FlowReader({ hash, flow, settings, annotations, jump, onSelectio
     const viewH = container.clientHeight
     const totalH = container.scrollHeight - viewH
     const pct = totalH > 0 ? Math.min(1, Math.max(0, top / totalH)) : 0
+    // EPUB 扉页很短。长视口下用比例线会在扉页刚对齐顶部时提前亮起下一章。
+    const sectionOffset = flow.unit === 'chapter' ? 16 : viewH * 0.35
     let idx = 0
     for (let i = 0; i < segRefs.current.length; i++) {
       const el = segRefs.current[i]
-      if (el && el.offsetTop <= top + viewH * 0.35) idx = i
+      if (el && el.offsetTop <= top + sectionOffset) idx = i
     }
+    if (flow.unit === 'chapter' && totalH > 0 && top >= totalH - 1) idx = flow.segments.length - 1
     const el = segRefs.current[idx]
     const ratio = el && el.offsetHeight > 0
       ? Math.min(1, Math.max(0, (top - el.offsetTop) / el.offsetHeight))
       : 0
     const intPct = Math.round(pct * 100)
-    if (intPct !== lastReportedPct.current) {
+    if (intPct !== lastReportedPct.current || idx !== lastReportedSegment.current) {
       lastReportedPct.current = intPct
+      lastReportedSegment.current = idx
       onProgress(idx, intPct / 100)
     }
     if (flow.toc?.length && onActiveAnchor && proseRef.current) {
@@ -283,7 +288,7 @@ export function FlowReader({ hash, flow, settings, annotations, jump, onSelectio
       lastWriteRef.current = now
       void saveScrollAndProgress(hash, top, { kind: 'flow', segIdx: idx, ratio }, pct)
     }
-  }, [hash, flow.toc, onActiveAnchor, onProgress, scrollRef])
+  }, [hash, flow.unit, flow.segments.length, flow.toc, onActiveAnchor, onProgress, scrollRef])
 
   useEffect(() => {
     const container = scrollRef.current
@@ -425,6 +430,8 @@ export function FlowReader({ hash, flow, settings, annotations, jump, onSelectio
   useLayoutEffect(() => {
     restoredRef.current = false
     didInit.current = false
+    lastReportedPct.current = -1
+    lastReportedSegment.current = -1
     fontAnchor.current = null
     typoAnchorRef.current = null
     pinchTarget.current = null
@@ -491,16 +498,20 @@ export function FlowReader({ hash, flow, settings, annotations, jump, onSelectio
     const el = segRefs.current[idx]
     if (el) {
       el.style.contentVisibility = 'visible'
-      const targetTop = ratio != null && Number.isFinite(ratio)
-        ? el.offsetTop + el.offsetHeight * ratio
-        : el.offsetTop - 8
-      container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+      // 平滑滚过未排版的章节会改变目标偏移量。目录跳转直接对齐目标元素。
+      if (flow.unit === 'chapter' && ratio == null) el.scrollIntoView({ block: 'start', behavior: 'instant' })
+      else {
+        const targetTop = ratio != null && Number.isFinite(ratio)
+          ? el.offsetTop + el.offsetHeight * ratio
+          : el.offsetTop - 8
+        container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+      }
       if (ratio == null) setFlashSeg(idx)
       const t1 = setTimeout(() => setFlashSeg(null), 1600)
       const t2 = setTimeout(() => el.style.removeProperty('content-visibility'), 2000)
-      return () => { clearTimeout(t1); clearTimeout(t2) }
+      return () => { clearTimeout(t1); clearTimeout(t2); el.style.removeProperty('content-visibility') }
     }
-  }, [jump, annotations, scrollRef])
+  }, [jump, annotations, flow.unit, scrollRef])
 
   // 划词检测（mouse + 移动端 selectionchange/touchend）
   const checkSelection = useCallback(() => {

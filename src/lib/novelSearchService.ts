@@ -1,12 +1,15 @@
 import { mapWithConcurrency } from './concurrency'
 import { searchFanqieCatalog } from './fanqieCatalogSearch'
-import { fetchFanqieBookById, searchFanqieBooks, type FanqieSearchItem } from './fanqieFqweb'
-import { compactNovelSearchText, normalizeNovelSearchQuery, novelSearchScore, rankNovelSearchItems } from './novelSearch'
+import { completeFanqieResultCard, fetchFanqieBookById, searchFanqieBooks, searchFanqieTitleClue, type FanqieSearchItem } from './fanqieFqweb'
+import { compactNovelSearchText, normalizeNovelSearchQuery, novelQueryClues, novelSearchScore, rankNovelSearchItems } from './novelSearch'
+import { PUBLIC_CLASSICS, searchIreaderCatalog, suggestNovelTitleCorrection } from './novelPublicCatalog'
 import { fetchReadingBook, search17kCatalog, searchReadingSource } from './readingRules'
 import { loadReadingPack, READING_SOURCE_PACKS } from './readingSources'
 
 export interface NovelSearchResult extends FanqieSearchItem {
   otherSources?: FanqieSearchItem[]
+  external?: { name: string; href: string }
+  approximate?: true
 }
 
 export interface NovelSearchSnapshot {
@@ -19,19 +22,27 @@ export interface NovelSearchSnapshot {
 }
 
 const SEARCH_BUDGET_MS = 27_000
+const FIRST_PASS_GRACE_MS = 600
 const PACK_CONCURRENCY = 4
 const SITE_CONCURRENCY_PER_PACK = 2
 const SITES_PER_PACK = 4
 const COOLDOWN_MS = 5 * 60_000
-const rejectedUntil = new Map<string, number>()
+const TIMEOUT_COOLDOWN_MS = 90_000
+const sourceCooldownUntil = new Map<string, number>()
 const packs = READING_SOURCE_PACKS.filter(pack => pack.kind === '小说')
   .sort((a, b) => a.count - b.count)
 
-function groupResults(query: string, items: FanqieSearchItem[]): NovelSearchResult[] {
-  const ordered = rankNovelSearchItems(query, items)
-    .sort((a, b) => Number(Boolean(a.indexedTitle)) - Number(Boolean(b.indexedTitle)))
+function groupResults(query: string, items: NovelSearchResult[]): NovelSearchResult[] {
+  const ordered = rankNovelSearchItems(query, items
+    .sort((a, b) => Number(Boolean(a.indexedTitle)) - Number(Boolean(b.indexedTitle))
+      || Number(Boolean(a.external)) - Number(Boolean(b.external))))
   const groups = new Map<string, NovelSearchResult>()
   for (const item of ordered) {
+    // 不同电子版保留独立书号和原站入口。
+    if (item.external) {
+      groups.set(item.bookId, item)
+      continue
+    }
     const title = compactNovelSearchText(item.title)
     const author = compactNovelSearchText(item.author ?? '')
     const key = author && !/^(?:佚名|未知|不详|未知作者)$/.test(author)
@@ -50,7 +61,10 @@ function groupResults(query: string, items: FanqieSearchItem[]): NovelSearchResu
       group.otherSources.push(item)
     }
   }
-  return [...groups.values()]
+  const score = novelSearchScore(query)
+  let approximateCount = 0
+  return [...groups.values()].flatMap(item => score(item) >= 1 ? [item]
+    : ++approximateCount <= 8 ? [{ ...item, approximate: true as const }] : [])
 }
 
 export async function searchNovelSources(
@@ -69,17 +83,18 @@ export async function searchNovelSources(
     status.timedOut = true
     controller.abort()
   }, SEARCH_BUDGET_MS)
+  let graceTimer: ReturnType<typeof setTimeout> | undefined
   const requestSignal = controller.signal
   const stopped = new Promise<void>(resolve => requestSignal.addEventListener('abort', () => resolve(), { once: true }))
-  const byId = new Map<string, FanqieSearchItem>()
   const score = novelSearchScore(keyword)
+  const byId = new Map<string, NovelSearchResult>(PUBLIC_CLASSICS.filter(item => score(item) > 0).map(item => [item.bookId, item]))
   const tried = new Set<string>()
-  for (const [host, until] of rejectedUntil) {
-    if (until <= Date.now()) rejectedUntil.delete(host)
+  for (const [host, until] of sourceCooldownUntil) {
+    if (until <= Date.now()) sourceCooldownUntil.delete(host)
   }
   const snapshot = (): NovelSearchSnapshot => ({ ...status, items: groupResults(keyword, [...byId.values()]) })
   const update = () => { if (!requestSignal.aborted && onUpdate) onUpdate(snapshot()) }
-  const collect = (items: FanqieSearchItem[]) => {
+  const collect = (items: NovelSearchResult[]) => {
     if (requestSignal.aborted) return
     for (const item of items) {
       const previous = byId.get(item.bookId)
@@ -94,14 +109,14 @@ export async function searchNovelSources(
         title: preferTitle ? item.title : previous.title,
         indexedTitle: previous.indexedTitle && item.indexedTitle,
         author: item.author || previous.author,
-        aliases: item.aliases ?? previous.aliases,
+        aliases: item.aliases?.length ? [...new Set([...(previous.aliases ?? []), ...item.aliases])] : previous.aliases,
         cover: item.cover || previous.cover,
         abstract: item.abstract || previous.abstract,
       })
     }
   }
 
-  const runSource = async (request: () => Promise<FanqieSearchItem[]>, host?: string) => {
+  const runSource = async (request: () => Promise<NovelSearchResult[]>, host?: string) => {
     if (requestSignal.aborted) return
     try {
       collect(await request())
@@ -110,19 +125,60 @@ export async function searchNovelSources(
       status.failed++
       const message = error instanceof Error ? error.message : String(error)
       if (/\bHTTP\s+403\b/i.test(message)) status.forbidden++
-      if (host && /\bHTTP\s+(403|429)\b/i.test(message)) rejectedUntil.set(host, Date.now() + COOLDOWN_MS)
+      if (host && /\bHTTP\s+(403|429)\b/i.test(message)) sourceCooldownUntil.set(host, Date.now() + COOLDOWN_MS)
+      else if (host && /\b(?:timed out|timeout)\b|超时/i.test(message)) sourceCooldownUntil.set(host, Date.now() + TIMEOUT_COOLDOWN_MS)
     }
     if (requestSignal.aborted) return
     status.searched++
     update()
   }
+  const lookupIreader = (text: string) => sourceCooldownUntil.has('ireader.com.cn')
+    ? Promise.resolve([]) : searchIreaderCatalog(text, requestSignal)
 
   try {
+    if (byId.size) update()
+    const primary = Promise.all([
+      runSource(() => searchFanqieBooks(keyword, items => { collect(items); update() }, requestSignal)),
+      runSource(() => searchFanqieCatalog(keyword, requestSignal, items => { collect(items); update() })),
+      runSource(() => search17kCatalog(keyword, requestSignal)),
+      runSource(() => lookupIreader(keyword), 'ireader.com.cn'),
+    ])
+    const clues = novelQueryClues(keyword)
+    const broaden = clues.length ? Promise.race([
+      primary,
+      new Promise<void>(resolve => { graceTimer = setTimeout(resolve, FIRST_PASS_GRACE_MS) }),
+    ]).then(async () => {
+      clearTimeout(graceTimer)
+      const hasTitleMatch = () => [...byId.values()].some(item => score(item) >= 3)
+      if (requestSignal.aborted || hasTitleMatch()) return
+      // 两种线索可以同时取回。任一书源先拿到候选，就立即更新搜索结果。
+      const lookup = (clue: string) => Promise.all([
+        runSource(() => searchFanqieTitleClue(clue, requestSignal)),
+        runSource(() => lookupIreader(clue), 'ireader.com.cn'),
+      ])
+      const [firstClue, secondClue] = clues
+      const correction = [...byId.values()].some(item => score(item) > 0) ? Promise.resolve(undefined)
+        : suggestNovelTitleCorrection(keyword, requestSignal).catch(() => undefined)
+      await Promise.all([
+        lookup(firstClue),
+        correction.then(corrected => {
+          const alternative = corrected && corrected !== firstClue ? corrected : secondClue
+          if (alternative && !requestSignal.aborted && !hasTitleMatch()) return lookup(alternative)
+        }),
+      ])
+      if (requestSignal.aborted) return
+      const [first] = groupResults(keyword, [...byId.values()])
+      if (!first || first.author || first.external || first.readingSource) return
+      const verified = await completeFanqieResultCard(first, requestSignal).catch(() => undefined)
+      if (verified && verified !== first) {
+        collect([verified])
+        update()
+      }
+    }) : undefined
     await Promise.race([
       Promise.all([
-        runSource(() => searchFanqieBooks(keyword, items => { collect(items); update() }, requestSignal)),
-        runSource(() => searchFanqieCatalog(keyword, requestSignal, items => { collect(items); update() })),
-        runSource(() => search17kCatalog(keyword, requestSignal)),
+        primary,
+        broaden,
         mapWithConcurrency(packs, PACK_CONCURRENCY, async pack => {
           if (requestSignal.aborted) return
           let packSources
@@ -136,7 +192,7 @@ export async function searchNovelSources(
           const candidates = []
           for (const source of packSources) {
             const host = new URL(source.base).hostname.replace(/^www\./, '')
-            if (tried.has(host) || rejectedUntil.has(host)) continue
+            if (tried.has(host) || sourceCooldownUntil.has(host)) continue
             tried.add(host)
             candidates.push({ host, source })
             if (candidates.length === SITES_PER_PACK) break
@@ -152,6 +208,7 @@ export async function searchNovelSources(
     return snapshot()
   } finally {
     clearTimeout(timer)
+    clearTimeout(graceTimer)
     signal.removeEventListener('abort', cancel)
   }
 }

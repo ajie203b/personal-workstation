@@ -33,8 +33,9 @@ import {
   fetchFanqieBookById,
   fetchFanqieBookByRef,
 } from '@/lib/fanqieFqweb'
-import { compactNovelSearchText, rankNovelSearchItems } from '@/lib/novelSearch'
+import { compactNovelSearchText, declaredNovelAliases, normalizeNovelSearchQuery, novelPlatformSearchLinks, rankNovelSearchItems } from '@/lib/novelSearch'
 import { fetchNovelSearchResult, searchNovelSources, type NovelSearchResult, type NovelSearchSnapshot } from '@/lib/novelSearchService'
+import { fetchReadingBook, parse17kBookLink } from '@/lib/readingRules'
 import { importFanqieToDocs, saveFanqieBookFile, type FanqieFileFormat } from '@/lib/fanqieExport'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
 import { openExternal } from '@/lib/links'
@@ -46,6 +47,8 @@ import { ReadingSourcesPanel } from './fanqie/ReadingSourcesPanel'
 
 const INITIAL_PREVIEW_LIMIT = 120
 const SEARCH_RESULTS_PAGE_SIZE = 48
+const SEARCH_RESULT_TTL_MS = 90_000
+const SEARCH_RESULT_CACHE_LIMIT = 24
 const NO_DOWNLOADED_IDS = new Set<string>()
 
 const ChapterDirectorySection = memo(function ChapterDirectorySection({
@@ -208,6 +211,7 @@ export function FanqiePage() {
   const clearJob = useFanqie((s) => s.clear)
 
   const [query, setQuery] = useState('')
+  const [submittedQuery, setSubmittedQuery] = useState('')
   const [searchedKeyword, setSearchedKeyword] = useState('')
   const [searching, setSearching] = useState(false)
   const [onlineSearch, setOnlineSearch] = useState<NovelSearchSnapshot | null>(null)
@@ -225,6 +229,7 @@ export function FanqiePage() {
   const [showSources, setShowSources] = useState(false)
   const sourceRequest = useRef<AbortController | null>(null)
   const searchController = useRef<AbortController | null>(null)
+  const recentSearches = useRef(new Map<string, { at: number; snapshot: NovelSearchSnapshot }>())
   const lastAutoQueryRef = useRef('')
   const searchRequest = useRef(0)
   const bookRequest = useRef(0)
@@ -257,8 +262,9 @@ export function FanqiePage() {
     if (ref) return []
     const items = library
       .filter(({ id }) => !onlineIds.has(id))
-      .map(({ id, title, author, cover, status, chapterCount }) => ({
+      .map(({ id, title, author, cover, status, chapterCount, abstract }) => ({
         bookId: id, title, author, cover, status, chapterCount,
+        aliases: declaredNovelAliases(title, abstract),
       }))
     return rankNovelSearchItems(keyword, items)
   }, [library, query, results])
@@ -302,6 +308,7 @@ export function FanqiePage() {
   const wholeBookRunning = job?.phase === 'running' && Boolean(job.wholeBookFormat)
   const processed = job ? job.done + job.failed + job.skipped : 0
   const busy = searching || loadingBook
+  const bookSourceUrl = book ? book.readingSource?.bookUrl ?? `https://fanqienovel.com/page/${book.bookId}` : ''
   const webSearchUrl = searchedKeyword ? fanqieWebSearchUrl(searchedKeyword) : ''
   const sourceFailures = onlineSearch ? onlineSearch.failed - onlineSearch.forbidden : 0
   const searchNotice = onlineSearch && [
@@ -356,6 +363,7 @@ export function FanqiePage() {
   const doSearch = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? query).trim()
     if (!q) return
+    setSubmittedQuery(q)
     const request = ++searchRequest.current
     const detailRequest = ++bookRequest.current
     sourceRequest.current?.abort()
@@ -366,16 +374,17 @@ export function FanqiePage() {
     setOnlineSearch(null)
     setResultLimit(SEARCH_RESULTS_PAGE_SIZE)
     setBook(null)
-    const ref = parseFanqieRef(q)
+    const ref = parse17kBookLink(q) ?? parseFanqieRef(q)
     setSearchedKeyword(ref ? '' : q)
     if (ref) {
       setSearching(false)
       setLoadingBook(true)
       try {
-        let cached: FanqieBook | undefined
-        if (ref.kind === 'book' || ref.kind === 'auto') cached = await getFanqieBook(ref.id).catch(() => undefined)
+        const cachedId = 'readingSource' in ref ? ref.bookId : ref.kind === 'book' || ref.kind === 'auto' ? ref.id : undefined
+        const cached = cachedId ? await getFanqieBook(cachedId).catch(() => undefined) : undefined
         if (bookRequest.current !== detailRequest) return
-        const info = cached?.chapters.length ? libraryToInfo(cached) : await fetchFanqieBookByRef(ref)
+        const info = cached?.chapters.length ? libraryToInfo(cached)
+          : 'readingSource' in ref ? await fetchReadingBook(ref, controller.signal) : await fetchFanqieBookByRef(ref)
         if (bookRequest.current === detailRequest) applyBook(info)
       } catch (e) {
         if (bookRequest.current === detailRequest) setError(searchErrorMessage(e))
@@ -386,12 +395,27 @@ export function FanqiePage() {
     }
 
     setLoadingBook(false)
+    const cacheKey = normalizeNovelSearchQuery(q).toLowerCase()
+    const recent = recentSearches.current.get(cacheKey)
+    if (recent && Date.now() - recent.at < SEARCH_RESULT_TTL_MS) {
+      setOnlineSearch(recent.snapshot)
+      setSearching(false)
+      return
+    }
+    recentSearches.current.delete(cacheKey)
     setSearching(true)
     const applyResults = (snapshot: NovelSearchSnapshot) => {
       if (searchRequest.current === request) setOnlineSearch(snapshot)
     }
     try {
-      applyResults(await searchNovelSources(q, controller.signal, applyResults))
+      const snapshot = await searchNovelSources(q, controller.signal, applyResults)
+      if (searchRequest.current !== request) return
+      if (snapshot.items.length && !snapshot.timedOut) {
+        const cache = recentSearches.current
+        cache.set(cacheKey, { at: Date.now(), snapshot })
+        if (cache.size > SEARCH_RESULT_CACHE_LIMIT) cache.delete(cache.keys().next().value!)
+      }
+      applyResults(snapshot)
     } catch (e) {
       if (searchRequest.current === request && bookRequest.current === detailRequest) setError(searchErrorMessage(e))
     } finally {
@@ -566,12 +590,12 @@ export function FanqiePage() {
               className="w-full h-10 pl-9 pr-3 rounded-[10px] bg-surface border border-outline text-[13.5px] outline-none focus:border-primary/60 placeholder:text-on-surface-2/70"
             />
           </div>
-          <Button type="submit" variant="primary" size="md" state={busy ? 'loading' : 'idle'} className="shrink-0">
+          <Button type="submit" variant="primary" size="md" state={busy && query.trim() === submittedQuery ? 'loading' : 'idle'} className="shrink-0">
             搜索
           </Button>
         </div>
         <p id="fq-search-hint" className="text-[11.5px] text-on-surface-2 mt-2 leading-relaxed">
-          自动并行搜索多个书源，支持书名片段、别名和作者。
+          只记得部分书名也能搜。支持作者、别名、番茄和 17K 链接。
         </p>
       </form>
 
@@ -618,7 +642,10 @@ export function FanqiePage() {
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {results.slice(0, resultLimit).map((item) => (
-              <SearchResultCard key={item.bookId} item={item} showSource onClick={() => void openBook(item.bookId, false, item)} />
+              <SearchResultCard key={item.bookId} item={item} showSource onClick={() => {
+                if (item.external) openExternal(item.external.href)
+                else void openBook(item.bookId, false, item)
+              }} />
             ))}
           </div>
           {results.length > resultLimit && (
@@ -640,16 +667,19 @@ export function FanqiePage() {
 
       {!book && !busy && webSearchUrl && (results || error) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-          <a
-            href={webSearchUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => { e.preventDefault(); openExternal(webSearchUrl) }}
-            className="inline-flex items-center gap-1.5 text-[12.5px] text-primary hover:underline"
-          >
-            <ExternalLink size={14} aria-hidden /> 在网页查找书籍
-          </a>
-          <p className="text-[11.5px] text-on-surface-2">找到后，将书籍详情页链接粘贴到搜索框。</p>
+          <span className="text-[11.5px] text-on-surface-2">在原平台查找</span>
+          {[{ name: '番茄', href: webSearchUrl }, ...novelPlatformSearchLinks(searchedKeyword)].map(({ name, href }) => (
+            <a
+              key={name}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => { e.preventDefault(); openExternal(href) }}
+              className="inline-flex items-center gap-1.5 text-[12.5px] text-primary hover:underline"
+            >
+              {name} <ExternalLink size={12} aria-hidden />
+            </a>
+          ))}
         </div>
       )}
 
@@ -714,12 +744,12 @@ export function FanqiePage() {
               )}
             </div>
             <a
-              href={`https://fanqienovel.com/page/${book.bookId}`}
+              href={bookSourceUrl}
               rel="noreferrer"
-              onClick={(e) => { e.preventDefault(); openExternal(`https://fanqienovel.com/page/${book.bookId}`) }}
+              onClick={(e) => { e.preventDefault(); openExternal(bookSourceUrl) }}
               className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline shrink-0"
             >
-              官网页面 <ExternalLink size={12} />
+              {book.readingSource ? '书源页面' : '官网页面'} <ExternalLink size={12} />
             </a>
           </section>
 
@@ -792,7 +822,10 @@ export function FanqiePage() {
                 className="min-w-[150px] shrink-0"
               >
                 <Download size={16} />
-                {runningThis ? '下载中…' : pending.length ? `开始下载 ${pending.length} 章` : downloadedIds.size ? '已全部下载' : '没有可下载章节'}
+                {runningThis ? '下载中…'
+                  : pending.length ? `开始下载 ${pending.length} 章`
+                    : !selected.length ? '没有可下载章节'
+                      : allBookMissingCount > 0 ? '所选章节已下载' : '已全部下载'}
               </Button>
             </div>
 

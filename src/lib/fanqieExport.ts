@@ -44,7 +44,8 @@ export function buildFanqieTxt(book: FanqieBook, chapters: FanqieChapterRow[]): 
       volume = ch.volume
       parts.push(`\n【${volume}】\n`)
     }
-    parts.push(`\n${ch.title}\n\n${ch.content}\n`)
+    const body = ch.content.trim() === ch.title.trim() ? '' : ch.content
+    parts.push(`\n${ch.title}\n\n${body}\n`)
   }
   return new Blob(['\ufeff' + parts.join('\n')], { type: 'text/plain;charset=utf-8' })
 }
@@ -206,7 +207,8 @@ export async function buildFanqieEpub(
 
   const chapterFiles: ChapterEntry[] = rows.map((ch, i) => {
     const name = `chapter-${String(i + 1).padStart(4, '0')}.xhtml`
-    zip.file(`OEBPS/${name}`, xhtmlDoc(ch.title, `  <h1>${escapeXml(ch.title)}</h1>\n  ${paragraphs(ch.content)}`))
+    const body = ch.content.trim() === ch.title.trim() ? '' : paragraphs(ch.content)
+    zip.file(`OEBPS/${name}`, xhtmlDoc(ch.title, `  <h1>${escapeXml(ch.title)}</h1>\n  ${body}`))
     return { ch, name, id: `c${String(i + 1).padStart(4, '0')}` }
   })
 
@@ -428,6 +430,37 @@ export async function saveFanqieBookFile(
   return saveBlob(blob, sanitizeFilename(book.title) + '.' + format)
 }
 
+/** 旧版导出用连续文件编号。补传插入章节时，用原有页面内容找回新的章节序号。 */
+async function matchFanqieEpubSpine(previous: Blob, next: Blob): Promise<Map<number, number>> {
+  const JSZip = (await import('jszip')).default
+  const readSpine = async (blob: Blob) => {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const opf = await zip.file('OEBPS/content.opf')?.async('string') ?? ''
+    return Promise.all(Array.from(opf.matchAll(/<itemref idref="([^"]+)"\/>/g), async ([, id]) => {
+      if (id === 'cover' || id === 'intro') return id
+      if (/^c\d+$/.test(id)) return zip.file(`OEBPS/chapter-${id.slice(1)}.xhtml`)?.async('string')
+      if (/^v\d+$/.test(id)) {
+        const html = await zip.file(`OEBPS/volume-${id.slice(1)}.xhtml`)?.async('string')
+        return html?.match(/<h1>[^<]*<\/h1>/)?.[0]
+      }
+    }))
+  }
+  const [oldSpine, newSpine] = await Promise.all([readSpine(previous), readSpine(next)])
+  const indices = new Map<string, number[]>()
+  newSpine.forEach((key, i) => {
+    if (!key) return
+    const matches = indices.get(key)
+    if (matches) matches.push(i)
+    else indices.set(key, [i])
+  })
+  const mapping = new Map<number, number>()
+  oldSpine.forEach((key, i) => {
+    const j = key ? indices.get(key)?.shift() : undefined
+    if (j !== undefined) mapping.set(i, j)
+  })
+  return mapping
+}
+
 /** 导入文档工作站阅读：同书（sourceUrl = fanqie:<bookId>）原位更新 EPUB 本体并保留阅读进度与批注 */
 export async function importFanqieToDocs(book: FanqieBook, chapters: FanqieChapterRow[]): Promise<string> {
   const blob = await buildFanqieEpub(book, chapters)
@@ -458,11 +491,17 @@ export async function importFanqieToDocs(book: FanqieBook, chapters: FanqieChapt
   const oldHash = existing.hash
   const now = Date.now()
   const nextBlob = new Blob([buf], { type: 'application/epub+zip' })
+  const previousBlob = (await db.blobs.get(oldHash))?.blob
+  const spine = previousBlob ? await matchFanqieEpubSpine(previousBlob, nextBlob).catch(() => undefined) : undefined
+  const chapterIndex = (index: number) => spine?.get(index) ?? index
 
   await db.transaction(
     'rw',
     [db.docs, db.blobs, db.positions, db.annotations, db.bookmarks, db.docText, db.tombstones],
     async () => {
+      const current = await db.docs.get(existing.id)
+      if (current?.hash === newHash && !current.deletedAt) return
+      if (current?.hash !== oldHash || current.deletedAt) throw new Error('文档已变更，请重新打开书籍')
       await db.blobs.put({ hash: newHash, blob: nextBlob })
       await db.docs.update(existing.id, {
         hash: newHash,
@@ -475,17 +514,31 @@ export async function importFanqieToDocs(book: FanqieBook, chapters: FanqieChapt
       // 迁移阅读进度、批注与书签到新 hash，并刷新 updatedAt 以便多端同步同步新锚点
       const pos = await db.positions.get(oldHash)
       if (pos) {
-        await db.positions.put({ ...pos, hash: newHash, updatedAt: now })
+        const progress = pos.progress?.kind === 'flow'
+          ? { ...pos.progress, segIdx: chapterIndex(pos.progress.segIdx) }
+          : pos.progress
+        await db.positions.put({ ...pos, progress, hash: newHash, updatedAt: now })
         await db.positions.delete(oldHash)
         await db.tombstones.put({ id: oldHash, ts: now })
       }
       const anns = await db.annotations.where('docHash').equals(oldHash).toArray()
       if (anns.length) {
-        await db.annotations.bulkPut(anns.map((a) => ({ ...a, docHash: newHash, updatedAt: now })))
+        await db.annotations.bulkPut(anns.map((a) => ({
+          ...a,
+          docHash: newHash,
+          blockIdx: a.blockIdx == null ? a.blockIdx : chapterIndex(a.blockIdx),
+          textAnchors: a.textAnchors?.map(anchor => ({ ...anchor, blockIdx: chapterIndex(anchor.blockIdx) })),
+          updatedAt: now,
+        })))
       }
       const bms = await db.bookmarks.where('docHash').equals(oldHash).toArray()
       if (bms.length) {
-        await db.bookmarks.bulkPut(bms.map((b) => ({ ...b, docHash: newHash, updatedAt: now })))
+        await db.bookmarks.bulkPut(bms.map((b) => ({
+          ...b,
+          docHash: newHash,
+          anchor: b.anchor.replace(/^f(\d+)(?=@|$)/, (_, idx: string) => `f${chapterIndex(Number(idx))}`),
+          updatedAt: now,
+        })))
       }
 
       const others = await db.docs.where('hash').equals(oldHash).count()

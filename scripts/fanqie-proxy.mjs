@@ -7,7 +7,7 @@
  *
  * 安全约束：
  * - 只监听 127.0.0.1，不暴露到局域网；
- * - 只允许 GET，只放行番茄/图片域名；
+ * - 只允许 GET，只放行已配置的常用域名和掌阅图书搜索；
  * - 不记录 Cookie、不转发请求头白名单以外的内容；
  * - 上游重定向后的域名同样要过白名单，避免被当成任意代理。
  */
@@ -61,7 +61,17 @@ const server = http.createServer(async (req, res) => {
     fail(res, 400, '只支持 http/https')
     return
   }
-  if (!ALLOWED.test(target.hostname)) {
+  const ireaderSearch = target.origin === 'https://ireader.com.cn' && !target.username && !target.password
+    && target.pathname === '/index.php' && target.searchParams.get('ca') === 'search.index'
+    && target.searchParams.getAll('ca').length === 1 && target.searchParams.getAll('keyword').length === 1
+    && (target.searchParams.get('keyword')?.length ?? 0) >= 1 && target.searchParams.get('keyword').length <= 96
+    && [...target.searchParams.keys()].every(key => key === 'ca' || key === 'keyword')
+  const correctionQuery = target.searchParams.get('q') ?? ''
+  const correctionSearch = target.origin === 'https://www.so.com' && !target.username && !target.password
+    && target.pathname === '/s' && /^\p{Script=Han}{3,20} 小说$/u.test(correctionQuery)
+    && target.searchParams.size === 1
+  const publicSearch = ireaderSearch || correctionSearch
+  if (!publicSearch && !ALLOWED.test(target.hostname)) {
     fail(res, 403, `域名不在白名单：${target.hostname}`)
     return
   }
@@ -73,14 +83,15 @@ const server = http.createServer(async (req, res) => {
     Accept: isBing
       ? 'application/rss+xml, application/xml, text/xml, */*'
       : 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8',
-    Referer: isBing ? 'https://cn.bing.com/' : String(req.headers['x-fq-referer'] || 'https://fanqienovel.com/'),
+    Referer: publicSearch ? target.origin + '/' : isBing ? 'https://cn.bing.com/'
+      : String(req.headers['x-fq-referer'] || 'https://fanqienovel.com/'),
   }
   // 只在请求带了这个头时才转发 Cookie（避免把代理变成登录态泄漏点）
-  if (req.headers['x-fq-cookie']) headers.Cookie = String(req.headers['x-fq-cookie'])
+  if (!publicSearch && req.headers['x-fq-cookie']) headers.Cookie = String(req.headers['x-fq-cookie'])
 
   try {
-    const upstream = await fetch(target, { headers, redirect: 'follow' })
-    if (!ALLOWED.test(new URL(upstream.url).hostname)) {
+    const upstream = await fetch(target, { headers, redirect: publicSearch ? 'error' : 'follow' })
+    if (!publicSearch && !ALLOWED.test(new URL(upstream.url).hostname)) {
       fail(res, 502, '上游重定向到了白名单以外的地址')
       return
     }

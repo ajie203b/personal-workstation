@@ -60,10 +60,10 @@ afterEach(() => {
 })
 
 it.each([
-  { name: 'windows', latency: 40, expectedTime: 3720, expectedPeak: 1 },
-  { name: 'windows', latency: 800, expectedTime: 5280, expectedPeak: 4 },
-  { name: 'android', latency: 800, expectedTime: 5280, expectedPeak: 4 },
-  { name: 'web', latency: 800, expectedTime: 5280, expectedPeak: 4 },
+  { name: 'windows', latency: 40, expectedTime: 2915, expectedPeak: 1 },
+  { name: 'windows', latency: 800, expectedTime: 3825, expectedPeak: 6 },
+  { name: 'android', latency: 800, expectedTime: 3825, expectedPeak: 6 },
+  { name: 'web', latency: 800, expectedTime: 3825, expectedPeak: 6 },
 ])('$name saves 24 chapters in $expectedTime ms with $latency ms network latency', async ({ name, latency, expectedTime, expectedPeak }) => {
   platform.name = name
   let inFlight = 0
@@ -82,7 +82,7 @@ it.each([
 
   expect(await finishedAt).toBe(expectedTime)
   expect(peak).toBe(expectedPeak)
-  expect(starts.every((time, index) => index === 0 || time - starts[index - 1] >= 160)).toBe(true)
+  expect(starts.every((time, index) => index === 0 || time - starts[index - 1] >= 125)).toBe(true)
   expect(saved).toEqual(new Set(book.chapters.map(({ itemId }) => itemId)))
   expect(saveBatches.length).toBeLessThan(24)
   expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 24 })
@@ -106,7 +106,7 @@ it('keeps downloading other chapters while failed chapters wait to retry', async
   await vi.runAllTimersAsync()
   const duration = await finishedAt
   expect(duration).toBeLessThanOrEqual(2480)
-  expect(started.get('5')?.[0]).toBe(640)
+  expect(started.get('5')?.[0]).toBe(500)
   expect(started.get('1')?.[1]).toBeGreaterThanOrEqual(1020)
   expect(saved.size).toBe(12)
 })
@@ -223,6 +223,24 @@ it('waits to create the whole-book file until all chapters are present, even acr
   await resume
   expect(fetchChapter.mock.calls.map(([itemId]) => itemId)).toEqual(['2'])
   expect(saveBookFile).toHaveBeenCalledWith(expect.anything(), expect.any(Array), 'epub')
+})
+
+it('adds a short division page when resuming and reports the ordinary chapter still missing', async () => {
+  saved.add('1')
+  const book = bookWithChapters(3)
+  book.chapters[1].title = '下部 回延津记'
+  fetchChapter.mockImplementation(async itemId => itemId === '2'
+    ? { title: '下部 回延津记', content: '下部 回延津记', sectionHeading: true, unknownGlyphs: false }
+    : { title: '第 3 章', content: '试读片段', unknownGlyphs: false })
+
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(saved).toEqual(new Set(['1', '2']))
+  expect(useFanqie.getState().job).toMatchObject({
+    phase: 'error', done: 1, total: 2, skipped: 1, error: expect.stringContaining('第 3 章'),
+  })
 })
 
 it('leaves an already cached book available when the user cancels the save dialog', async () => {

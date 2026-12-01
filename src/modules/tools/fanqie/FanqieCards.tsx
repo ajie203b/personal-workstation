@@ -10,8 +10,8 @@ import { readingSourceLabel } from '@/lib/readingSources'
 import { cn } from '@/lib/cn'
 
 export function Cover({ src, title, className }: { src?: string; title: string; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  if (!src || failed) {
+  const [failedSrc, setFailedSrc] = useState<string>()
+  if (!src || failedSrc === src) {
     return (
       <span className={cn('grid place-items-center bg-surface-3 text-on-surface-2 shrink-0', className)} aria-hidden>
         <BookOpen size={20} />
@@ -25,7 +25,7 @@ export function Cover({ src, title, className }: { src?: string; title: string; 
       referrerPolicy="no-referrer"
       loading="lazy"
       draggable={false}
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={cn('object-cover bg-surface-3 shrink-0', className)}
     />
   )
@@ -52,13 +52,15 @@ export function SearchResultCard({ item, onClick, showSource }: {
   showSource?: boolean
 }) {
   const meta = [formatWordCount(item.wordCount), item.chapterCount ? `${item.chapterCount} 章` : ''].filter(Boolean).join(' · ')
-  const source = item.readingSource ? readingSourceLabel(item.readingSource.source.name)
+  const source = item.external?.name ?? (item.readingSource ? readingSourceLabel(item.readingSource.source.name)
     : item.indexedTitle ? '官网书单 · 待核验' : '内置书源'
+  )
   const sourceText = item.otherSources?.length ? `${1 + item.otherSources.length} 个来源` : source
+  const Card = item.external ? 'a' : 'button'
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <Card
+      {...(item.external ? { href: item.external.href, target: '_blank', rel: 'noopener noreferrer' } : { type: 'button' })}
+      onClick={(event) => { if (item.external) event.preventDefault(); onClick() }}
       className="card card-hover press p-3 flex gap-3 text-left w-full cursor-pointer select-none"
     >
       <Cover src={item.cover} title={item.title} className="w-12 h-16 rounded-[8px]" />
@@ -70,12 +72,12 @@ export function SearchResultCard({ item, onClick, showSource }: {
         <p className="text-[11.5px] text-on-surface-2 mt-0.5 truncate">{item.author || '作者待查询'}</p>
         {item.aliases?.length ? <p className="text-[11px] text-on-surface-2 mt-1 break-words">又名 {item.aliases.join('、')}</p> : null}
         <p className="text-[11px] text-on-surface-2 mt-1 tabular-nums">
-          {[meta, showSource && sourceText, item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
+          {[meta, showSource && sourceText, item.approximate && '近似书名', item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
         </p>
         {item.abstract && <p className="text-[11px] text-on-surface-2 mt-1 line-clamp-2 leading-relaxed">{item.abstract}</p>}
       </div>
-      <span className="self-center text-[11.5px] text-primary shrink-0">查看</span>
-    </button>
+      <span className="self-center text-[11.5px] text-primary shrink-0">{item.external ? '去原站' : '查看'}</span>
+    </Card>
   )
 }
 
@@ -187,9 +189,10 @@ export function ProgressCard({
   resumeDisabled?: boolean
   onClose: () => void
 }) {
-  const pct = job.total ? Math.min(100, Math.round((processed / job.total) * 100)) : job.phase === 'done' ? 100 : 0
   const running = job.phase === 'running'
-  const lineRatio = job.savingFile ? null : job.total ? Math.min(1, processed / job.total) : job.phase === 'done' ? 1 : null
+  const progress = job.total ? Math.min(1, (job.phase === 'error' ? job.done : processed) / job.total) : job.phase === 'done' ? 1 : 0
+  const pct = Math.round(progress * 100)
+  const lineRatio = job.savingFile ? null : progress
   const lineTone = job.phase === 'error' ? 'danger' : job.phase === 'done' ? 'ok' : 'primary'
   const status = job.savingFile ? '正在保存整本 ' + job.wholeBookFormat?.toUpperCase() + ' · '
     : running ? (job.wholeBookFormat ? '正在下载整本' : '正在下载')

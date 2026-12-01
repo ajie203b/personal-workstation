@@ -94,6 +94,17 @@ describe('buildFanqieEpub', () => {
     await expect(buildFanqieEpub(book, [])).rejects.toThrow()
   })
 
+  it('exports a title-only division as a single heading', async () => {
+    const title = '下部 回延津记'
+    const heading = { ...rows[0], title, content: title }
+    const blob = await buildFanqieEpub(book, [heading])
+    const zip = await (await import('jszip')).default.loadAsync(await blob.arrayBuffer())
+    const page = await zip.file('OEBPS/chapter-0001.xhtml')?.async('string')
+    expect(page).toContain('<h1>' + title + '</h1>')
+    expect(page).not.toContain('<p>' + title + '</p>')
+    expect((await buildFanqieTxt(book, [heading]).text()).split(title)).toHaveLength(2)
+  })
+
   it('preserves volume hierarchy in nav.xhtml, toc.ncx (depth=2) and generates intro/volume pages', async () => {
     const multiVolRows: FanqieChapterRow[] = [
       ...rows,
@@ -180,7 +191,7 @@ describe('importFanqieToDocs', () => {
 
     await db.positions.put({
       hash: oldHash,
-      progress: { kind: 'flow', segIdx: 1, ratio: 0.5 },
+      progress: { kind: 'flow', segIdx: 4, ratio: 0.5 },
       progressPct: 0.5,
       updatedAt: 100,
     })
@@ -188,6 +199,8 @@ describe('importFanqieToDocs', () => {
       id: 'ann-fq-1',
       docHash: oldHash,
       text: '关键伏笔',
+      blockIdx: 4,
+      textAnchors: [{ blockIdx: 4, start: 0, end: 4, text: '关键伏笔' }],
       color: 'yellow',
       createdAt: 100,
       updatedAt: 100,
@@ -196,7 +209,7 @@ describe('importFanqieToDocs', () => {
       id: 'bm-fq-1',
       docHash: oldHash,
       label: '第一章重点',
-      anchor: 'b1',
+      anchor: 'f4@0.42',
       createdAt: 100,
       updatedAt: 100,
     })
@@ -208,19 +221,21 @@ describe('importFanqieToDocs', () => {
     })
 
     const nextRows: FanqieChapterRow[] = [
-      ...rows,
+      rows[1],
+      { ...rows[0], index: 3 },
+      { ...rows[0], id: book.id + ':division', itemId: 'division', index: 2, title: '上部 出延津记', content: '上部 出延津记' },
       {
         id: '9999999999999999999:3',
         bookId: book.id,
         itemId: '3',
-        index: 3,
+        index: 4,
         title: '第3章 新篇',
         volume: '第一卷',
         content: '第三章全新内容',
         savedAt: 2,
       },
     ]
-    const secondId = await importFanqieToDocs({ ...book, chapterCount: 3, downloadedCount: 3 }, nextRows)
+    const secondId = await importFanqieToDocs({ ...book, chapterCount: 4, downloadedCount: 4 }, nextRows)
     expect(secondId).toBe(firstId)
     expect(await db.docs.count()).toBe(1)
 
@@ -231,17 +246,21 @@ describe('importFanqieToDocs', () => {
 
     // 阅读进度、批注、书签全部迁移至新 hash，旧 hash 写墓碑且旧孤儿资源释放
     expect((await db.positions.get(newHash))?.progressPct).toBe(0.5)
+    expect((await db.positions.get(newHash))?.progress).toEqual({ kind: 'flow', segIdx: 5, ratio: 0.5 })
     expect(await db.positions.get(oldHash)).toBeUndefined()
     expect(await db.tombstones.get(oldHash)).toBeDefined()
 
     const migratedAnns = await db.annotations.where('docHash').equals(newHash).toArray()
     expect(migratedAnns).toHaveLength(1)
     expect(migratedAnns[0].text).toBe('关键伏笔')
+    expect(migratedAnns[0].blockIdx).toBe(5)
+    expect(migratedAnns[0].textAnchors?.[0].blockIdx).toBe(5)
     expect((migratedAnns[0].updatedAt ?? 0)).toBeGreaterThan(100)
 
     const migratedBms = await db.bookmarks.where('docHash').equals(newHash).toArray()
     expect(migratedBms).toHaveLength(1)
     expect(migratedBms[0].label).toBe('第一章重点')
+    expect(migratedBms[0].anchor).toBe('f5@0.42')
     expect((migratedBms[0].updatedAt ?? 0)).toBeGreaterThan(100)
 
     expect(await db.blobs.get(oldHash)).toBeUndefined()
