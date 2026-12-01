@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchReadingBook, fetchReadingChapter, searchReadingSource } from './readingRules'
+import { fetchReadingBook, fetchReadingChapter, search17kCatalog, searchReadingSource } from './readingRules'
 import { loadReadingPack, parseReadingPack, readingSearchRequest, readingUrl, READING_SOURCE_PACKS } from './readingSources'
 
 const source = {
@@ -93,4 +93,32 @@ it('finds a single character anywhere in returned titles and filters unrelated r
   const results = await searchReadingSource(definition, '海')
 
   expect(results.map(({ title }) => title)).toEqual(['海边故事', '山海有灵'])
+})
+
+it('通过 17K 公开书库找到匹配题材，并用同站来源打开目录', async () => {
+  const basePath = '/all/book/3_0_0_1_1_0_1_0_1.html'
+  const topicPath = '/all/book/3_17_166_1_1_0_1_0_1.html'
+  const bookRow = (id: string, title: string) => `<table><tr>
+    <td class="td2"><a href="${topicPath}">现代重生</a></td>
+    <td class="td3"><a href="//www.17k.com/book/${id}.html">${title}</a></td>
+    <td class="td6"><a>测试作者</a></td>
+  </tr></table>`
+  const fetchPage = vi.fn(async (url: string) => {
+    const path = new URL(url).pathname
+    if (path === basePath) return new Response(bookRow('201', '重生自有路'))
+    if (path === topicPath) return new Response(bookRow('202', '多一寸时光'))
+    if (path === '/list/202.html') return new Response(`<h1>多一寸时光</h1><dl class="Volume"><dd>
+      <a href="/chapter/202/1.html"><span class="ellipsis">公开章节</span></a>
+      <a href="/chapter/202/2.html"><span class="ellipsis">付费章节</span><i class="vip"></i></a>
+    </dd></dl>`)
+    return new Response('', { status: 403 })
+  })
+  vi.stubGlobal('fetch', fetchPage)
+  const signal = new AbortController().signal
+  const results = await search17kCatalog('重生', signal)
+  expect(results.map(book => book.title)).toEqual(['重生自有路', '多一寸时光'])
+  expect(results[1]).toMatchObject({ topics: ['现代重生'], author: '测试作者' })
+  const book = await fetchReadingBook(results[1], signal)
+  expect(book.bookId).toBe(results[1].bookId)
+  expect(book.chapters.map(chapter => chapter.title)).toEqual(['公开章节'])
 })

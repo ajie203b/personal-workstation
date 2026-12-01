@@ -1,5 +1,6 @@
 import { chapterHtmlToText, type FanqieBookInfo, type FanqieChapterMeta } from './fanqie'
 import { FqwebError, type FanqieSearchItem } from './fanqieFqweb'
+import { httpText } from './http'
 import { compactNovelSearchText, normalizeNovelSearchQuery, rankNovelSearchItems } from './novelSearch'
 import { readSourcePage } from './readingSourceHttp'
 import { readingSearchRequest, readingUrl, type ReadingBookSource, type ReadingSource } from './readingSources'
@@ -101,6 +102,67 @@ function localLink(raw: string, page: string, source: ReadingSource): string | u
 
 function bookKey({ source, bookUrl }: ReadingBookSource): string {
   return 'reading-' + encodeURIComponent(new URL(source.base).origin + '\n' + bookUrl)
+}
+
+const SEVENTEEN_K_BASE = 'https://www.17k.com/'
+const seventeenKSource: ReadingSource = {
+  name: '17K 小说网',
+  base: SEVENTEEN_K_BASE,
+  searchUrl: '',
+  search: {},
+  detail: { name: 'h1@text' },
+  toc: {
+    chapterList: '.Volume dd a[href^="/chapter/"]:not([class*="vip" i]):not(:has([class*="vip" i], .lock, [title*="付费"]))',
+    chapterName: '.ellipsis@text',
+    chapterUrl: 'href',
+  },
+  chapter: { content: '#readArea .p@html' },
+  requestGapMs: 1000,
+}
+
+async function load17kCatalog(path: string, signal: AbortSignal) {
+  const { body } = await httpText(new URL(path, SEVENTEEN_K_BASE).href, {
+    headers: { Accept: 'text/html' }, timeoutMs: 5_000, signal, proxyFallback: true,
+  })
+  const doc = parsePage(body)
+  const items: FanqieSearchItem[] = []
+  const topics = new Map<string, string>()
+  for (const row of doc.querySelectorAll('tr:has(.td3 a[href])')) {
+    const title = inline(first(row, '.td3 a@text'))
+    const link = localLink(first(row, '.td3 a@href'), SEVENTEEN_K_BASE, seventeenKSource)
+    const bookId = link && /^\/book\/(\d+)\.html$/.exec(new URL(link).pathname)?.[1]
+    if (!title || !bookId) continue
+    const topic = inline(first(row, '.td2 a@text'))
+    const topicLink = first(row, '.td2 a@href')
+    if (topic && /^\/all\/book\/[\d_]+\.html$/.test(topicLink)) topics.set(topic, topicLink)
+    const readingSource = { source: seventeenKSource, bookUrl: `${SEVENTEEN_K_BASE}list/${bookId}.html` }
+    items.push({
+      bookId: bookKey(readingSource), title, readingSource,
+      author: inline(first(row, '.td6 a@text||.zz a@text')) || undefined,
+      topics: topic ? [topic] : undefined,
+    })
+  }
+  if (!items.length) throw new Error('17K 公开书库未返回可识别的书目')
+  return { items, topics }
+}
+
+export async function search17kCatalog(keyword: string, signal: AbortSignal): Promise<FanqieSearchItem[]> {
+  const basePages = ['/all/book/2_0_0_1_1_0_1_0_1.html', '/all/book/3_0_0_1_1_0_1_0_1.html']
+  const settled = await Promise.allSettled(basePages.map(path => load17kCatalog(path, signal)))
+  signal.throwIfAborted()
+  const pages = settled.flatMap(page => page.status === 'fulfilled' ? [page.value] : [])
+  if (!pages.length) throw new Error('17K 公开书库暂时不可用')
+  const key = compactNovelSearchText(keyword)
+  const topicPages = new Set<string>()
+  for (const { topics } of pages) {
+    for (const [topic, path] of topics) {
+      if (key.length >= 2 && compactNovelSearchText(topic).includes(key)) topicPages.add(path)
+    }
+  }
+  const extraPages = await Promise.allSettled([...topicPages].slice(0, 2).map(path => load17kCatalog(path, signal)))
+  signal.throwIfAborted()
+  const items = [...pages.flatMap(page => page.items), ...extraPages.flatMap(page => page.status === 'fulfilled' ? page.value.items : [])]
+  return rankNovelSearchItems(keyword, [...new Map(items.map(item => [item.bookId, item])).values()])
 }
 
 export async function searchReadingSource(source: ReadingSource, keyword: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {

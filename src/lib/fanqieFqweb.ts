@@ -53,6 +53,8 @@ export interface FanqieSearchItem {
   bookId: string
   title: string
   aliases?: string[]
+  topics?: string[]
+  indexedTitle?: true
   author?: string
   cover?: string
   abstract?: string
@@ -526,16 +528,16 @@ export function fanqieWebSearchUrl(query: string): string {
   return url.toString()
 }
 
-async function fetchBingRss(url: URL): Promise<string> {
+async function fetchBingRss(url: URL, signal?: AbortSignal): Promise<string> {
   url.searchParams.set('format', 'rss')
   const target = isNative() || isTauri() ? url.href : LOCAL_PROXY + encodeURIComponent(url.href)
-  const xml = await fetchText(target, SEARCH_TIMEOUT, 'application/rss+xml, application/xml, text/xml, */*', false)
+  const xml = await fetchText(target, SEARCH_TIMEOUT, 'application/rss+xml, application/xml, text/xml, */*', false, signal)
   if (!/<rss[\s>]/i.test(xml)) throw new FqwebError('BAD_DATA', '网页索引暂时不可用')
   return xml
 }
 
-async function searchBing(query: string): Promise<FanqieSearchItem[]> {
-  return parseBingRss(await fetchBingRss(new URL(fanqieWebSearchUrl(query))))
+async function searchBing(query: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
+  return parseBingRss(await fetchBingRss(new URL(fanqieWebSearchUrl(query)), signal))
 }
 
 const titleText = (html: string) => decodeHtmlEntities(html.replace(/<[^>]*>/g, '')).trim()
@@ -551,10 +553,10 @@ function topicMatch(query: string, title: string): number {
   return key.length >= 4 && alias.includes(key) ? 1 : 0
 }
 
-async function fetchTopicBook(id: string): Promise<FanqieSearchItem | null> {
+async function fetchTopicBook(id: string, signal?: AbortSignal): Promise<FanqieSearchItem | null> {
   if (!/^\d{6,20}$/.test(id)) return null
   const url = `${FANQIE_SITE}/keyword/${id}`
-  const html = await fetchText(url, SEARCH_TIMEOUT, 'text/html')
+  const html = await fetchText(url, SEARCH_TIMEOUT, 'text/html', undefined, signal)
   const alias = topicTitle(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '')
   const detail = /<div\b[^>]*\bclass=["'][^"']*\bbook-detail\b[^"']*["'][^>]*>/i.exec(html)
   if (!detail) return null
@@ -571,16 +573,16 @@ async function fetchTopicBook(id: string): Promise<FanqieSearchItem | null> {
   }
 }
 
-async function searchTopicBooks(query: string): Promise<FanqieSearchItem[]> {
+async function searchTopicBooks(query: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
   if (compact(query).length < 4) return []
   const terms = query.replace(/^[^:：]{1,12}[:：]/u, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
   if (!terms) return []
   const url = new URL(BING_SEARCH)
   url.searchParams.set('q', `site:fanqienovel.com/keyword ${terms}`)
-  const hits = parseBingLinks(await fetchBingRss(url), 'keyword')
+  const hits = parseBingLinks(await fetchBingRss(url, signal), 'keyword')
   const candidates = hits.map(({ id, title }) => ({ id, match: topicMatch(query, topicTitle(title)) }))
     .filter(({ match }) => match > 0).sort((a, b) => b.match - a.match).slice(0, 2)
-  const books = await Promise.allSettled(candidates.map(({ id }) => fetchTopicBook(id)))
+  const books = await Promise.allSettled(candidates.map(({ id }) => fetchTopicBook(id, signal)))
   return books.flatMap((book) => {
     if (book.status !== 'fulfilled' || !book.value) return []
     const item = book.value
@@ -588,29 +590,29 @@ async function searchTopicBooks(query: string): Promise<FanqieSearchItem[]> {
   })
 }
 
-async function searchSoBooks(query: string): Promise<FanqieSearchItem[]> {
+async function searchSoBooks(query: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
   const url = new URL('https://www.so.com/s')
   url.searchParams.set('q', `site:fanqienovel.com ${query}`)
-  const html = await fetchText(url.href, SEARCH_TIMEOUT, 'text/html')
+  const html = await fetchText(url.href, SEARCH_TIMEOUT, 'text/html', undefined, signal)
   const links = html.matchAll(/<a\b[^>]*\bdata-mdurl=["']https?:\/\/(?:www\.)?fanqienovel\.com\/page\/(\d{6,20})(?:[/?#][^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)
   const items = Array.from(links, ([, bookId, title]) => ({ bookId, title: stripIndexedTitle(titleText(title)) }))
   return items
 }
 
-async function searchAuthorBooks(query: string): Promise<FanqieSearchItem[]> {
+async function searchAuthorBooks(query: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
   const firstTerm = query.split(/\s+/, 1)[0]
   const authorKey = compact(firstTerm)
   if (authorKey.length < 2) return []
   const url = new URL(BING_SEARCH)
   url.searchParams.set('q', `site:fanqienovel.com/author-page ${firstTerm}`)
-  const xml = await fetchBingRss(url)
+  const xml = await fetchBingRss(url, signal)
   const authors = parseBingLinks(xml, 'author-page').map(({ id, title }) => ({
     id, name: stripIndexedTitle(title.split(/\s*[_｜|]\s*代表作/u, 1)[0]),
   }))
   const match = authors.find(({ name }) => compact(name) === authorKey)
     ?? authors.find(({ name }) => compact(name).startsWith(authorKey))
   if (!match) return []
-  const html = await fetchText(`${FANQIE_SITE}/author-page/${match.id}`, SEARCH_TIMEOUT, 'text/html')
+  const html = await fetchText(`${FANQIE_SITE}/author-page/${match.id}`, SEARCH_TIMEOUT, 'text/html', undefined, signal)
   const cards = html.matchAll(/<h2\b[^>]*>\s*<a\b[^>]*\bhref=["']\/page\/(\d{6,20})["'][^>]*>([\s\S]*?)<\/a>\s*<\/h2>/gi)
   const items = Array.from(cards, ([, bookId, title]) => ({
     bookId, title: decodeFanqieText(titleText(title)), author: match.name,
@@ -618,7 +620,7 @@ async function searchAuthorBooks(query: string): Promise<FanqieSearchItem[]> {
   return items
 }
 
-async function searchFqweb(query: string): Promise<FanqieSearchItem[]> {
+async function searchFqweb(query: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
   return fqwebRequest('/search', { query, page: 1 }, 2_500, (raw) => {
     const items = parseFqwebSearch(raw)
     if (!items.length) {
@@ -631,7 +633,7 @@ async function searchFqweb(query: string): Promise<FanqieSearchItem[]> {
       }
     }
     return items
-  })
+  }, signal)
 }
 
 const searchCache = new Map<string, { at: number; items: FanqieSearchItem[] }>()
@@ -654,7 +656,9 @@ function mergeSearchItem(items: Map<string, FanqieSearchItem>, item: FanqieSearc
 export async function searchFanqieBooks(
   query: string,
   onResults?: (items: FanqieSearchItem[]) => void,
+  signal?: AbortSignal,
 ): Promise<FanqieSearchItem[]> {
+  signal?.throwIfAborted()
   const keyword = normalizeNovelSearchQuery(query)
   if (!compact(keyword)) return []
   const key = keyword.toLowerCase()
@@ -665,7 +669,7 @@ export async function searchFanqieBooks(
   const preview = new Map<string, FanqieSearchItem>()
   const collect = (requests: Promise<FanqieSearchItem[]>[]) => Promise.allSettled(requests.map(async (request) => {
     const found = await request
-    if (onResults && found.some((item) => score(item) > 0)) {
+    if (!signal?.aborted && onResults && found.some((item) => score(item) > 0)) {
       for (const item of found) mergeSearchItem(preview, item, score)
       onResults(rankNovelSearchItems(keyword, [...preview.values()]))
     }
@@ -673,20 +677,22 @@ export async function searchFanqieBooks(
   }))
   const nativeSearch = isNative() || isTauri()
   const shortQuery = nativeSearch && compact(keyword).length <= 2
-  const primary = [searchFqweb(keyword), searchBing(keyword)]
-  if (shortQuery) primary.push(searchSoBooks(keyword))
+  const primary = [searchFqweb(keyword, signal), searchBing(keyword, signal)]
+  if (shortQuery) primary.push(searchSoBooks(keyword, signal))
   const sources = await collect(primary)
+  signal?.throwIfAborted()
   const primaryResults = sources.flatMap((source) => source.status === 'fulfilled' ? source.value : [])
   const hasMatch = primaryResults.some((item) => score(item) > 0)
   const hasExact = primaryResults.some((item) => score(item) === 5)
   if (nativeSearch && (!hasMatch || (keyword.includes(':') && !hasExact))) {
-    const fallback = [searchTopicBooks(keyword)]
+    const fallback = [searchTopicBooks(keyword, signal)]
     if (!hasMatch) {
-      fallback.push(searchAuthorBooks(keyword))
-      if (!shortQuery) fallback.unshift(searchSoBooks(keyword))
+      fallback.push(searchAuthorBooks(keyword, signal))
+      if (!shortQuery) fallback.unshift(searchSoBooks(keyword, signal))
     }
     sources.push(...await collect(fallback))
   }
+  signal?.throwIfAborted()
   if (sources.every((source) => source.status === 'rejected')) {
     const limited = sources.find((source) => source.status === 'rejected' && source.reason instanceof FqwebError && source.reason.code === 'RATE_LIMITED')
     if (limited?.status === 'rejected') throw limited.reason

@@ -1,4 +1,4 @@
-type SearchableNovel = { title: string; author?: string; aliases?: string[] }
+type SearchableNovel = { title: string; author?: string; aliases?: string[]; topics?: string[] }
 
 export const compactNovelSearchText = (text: string) =>
   text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -10,7 +10,7 @@ export function normalizeNovelSearchQuery(query: string): string {
 export function novelSearchScore(query: string): (item: SearchableNovel) => number {
   const key = compactNovelSearchText(query)
   const terms = query.split(/\s+/).map(compactNovelSearchText).filter(Boolean)
-  return ({ title, aliases = [], author = '' }) => {
+  return ({ title, aliases = [], author = '', topics = [] }) => {
     if (!key || !title) return 0
     const name = compactNovelSearchText(title)
     if (name === key) return 5
@@ -18,7 +18,8 @@ export function novelSearchScore(query: string): (item: SearchableNovel) => numb
     if (name.includes(key)) return 3
     const otherNames = [...aliases, author].map(compactNovelSearchText)
     if (otherNames.some((other) => other.includes(key))) return 2
-    if (terms.every((term) => name.includes(term) || otherNames.some((other) => other.includes(term)))) return 1
+    const related = [...otherNames, ...topics.map(compactNovelSearchText)]
+    if (terms.every((term) => name.includes(term) || related.some((other) => other.includes(term)))) return 1
     return 0
   }
 }

@@ -45,7 +45,8 @@ export interface ReadingPackSummary {
 }
 
 const PACK_LIMIT = 16 * 1024 * 1024
-const cachedPacks = new Map<string, ReadingPackSummary>()
+const PACK_TTL = 30 * 60_000
+const cachedPacks = new Map<string, { loadedAt: number; summary: ReadingPackSummary }>()
 const isRuleObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const sourceText = (value: unknown): string => typeof value === 'string' ? value.trim() : ''
@@ -160,7 +161,7 @@ export function parseReadingPack(raw: unknown): ReadingPackSummary {
 
 export async function loadReadingPack(pack: ReadingSourcePack, signal: AbortSignal): Promise<ReadingPackSummary> {
   const cached = cachedPacks.get(pack.id)
-  if (cached) return cached
+  if (cached && Date.now() - cached.loadedAt < PACK_TTL) return cached.summary
   const urls = pack.url.startsWith(REPOSITORY) ? [pack.url, RAW_REPOSITORY + pack.id + '.json'] : [pack.url]
   let lastError: unknown
   for (const url of urls) {
@@ -174,8 +175,7 @@ export async function loadReadingPack(pack: ReadingSourcePack, signal: AbortSign
       })
       const result = parseReadingPack(JSON.parse(new TextDecoder().decode(bytes)))
       if (pack.kind !== '小说') result.sources = []
-      if (cachedPacks.size >= 2) cachedPacks.delete(cachedPacks.keys().next().value!)
-      cachedPacks.set(pack.id, result)
+      cachedPacks.set(pack.id, { loadedAt: Date.now(), summary: result })
       return result
     } catch (error) {
       signal.throwIfAborted()

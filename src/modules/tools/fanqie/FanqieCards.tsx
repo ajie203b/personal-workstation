@@ -5,7 +5,8 @@ import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import type { FanqieJob } from '@/stores/fanqie'
 import type { FanqieBook } from '@/db/db'
 import { formatDate, formatWordCount, type FanqieBookInfo } from '@/lib/fanqie'
-import type { FanqieSearchItem } from '@/lib/fanqieFqweb'
+import type { NovelSearchResult } from '@/lib/novelSearchService'
+import { readingSourceLabel } from '@/lib/readingSources'
 import { cn } from '@/lib/cn'
 
 export function Cover({ src, title, className }: { src?: string; title: string; className?: string }) {
@@ -45,8 +46,15 @@ function StatusPill({ status }: { status?: string }) {
   )
 }
 
-export function SearchResultCard({ item, onClick }: { item: FanqieSearchItem; onClick: () => void }) {
+export function SearchResultCard({ item, onClick, showSource }: {
+  item: NovelSearchResult
+  onClick: () => void
+  showSource?: boolean
+}) {
   const meta = [formatWordCount(item.wordCount), item.chapterCount ? `${item.chapterCount} 章` : ''].filter(Boolean).join(' · ')
+  const source = item.readingSource ? readingSourceLabel(item.readingSource.source.name)
+    : item.indexedTitle ? '官网书单 · 待核验' : '内置书源'
+  const sourceText = item.otherSources?.length ? `${1 + item.otherSources.length} 个来源` : source
   return (
     <button
       type="button"
@@ -59,9 +67,11 @@ export function SearchResultCard({ item, onClick }: { item: FanqieSearchItem; on
           <p className="text-[13.5px] font-medium leading-5 min-w-0 break-words">{item.title}</p>
           <StatusPill status={item.status} />
         </div>
-        <p className="text-[11.5px] text-on-surface-2 mt-0.5 truncate">{item.author || '佚名'}</p>
+        <p className="text-[11.5px] text-on-surface-2 mt-0.5 truncate">{item.author || '作者待查询'}</p>
         {item.aliases?.length ? <p className="text-[11px] text-on-surface-2 mt-1 break-words">又名 {item.aliases.join('、')}</p> : null}
-        <p className="text-[11px] text-on-surface-2 mt-1 tabular-nums">{meta || '点击查看详情'}</p>
+        <p className="text-[11px] text-on-surface-2 mt-1 tabular-nums">
+          {[meta, showSource && sourceText, item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
+        </p>
         {item.abstract && <p className="text-[11px] text-on-surface-2 mt-1 line-clamp-2 leading-relaxed">{item.abstract}</p>}
       </div>
       <span className="self-center text-[11.5px] text-primary shrink-0">查看</span>
