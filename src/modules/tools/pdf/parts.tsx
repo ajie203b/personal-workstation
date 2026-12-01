@@ -5,6 +5,7 @@ import { Button } from '@/shared/ui/Button'
 import { LibraryDocPickerDialog } from '@/shared/ui/LibraryDocPickerDialog'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { cn } from '@/lib/cn'
+import { isSaveCancelled } from '@/lib/saveFile'
 import { useUi } from '@/stores/ui'
 import { HANDOFF_TARGETS, usePdfHandoffContext, type PdfToolTab } from './handoff'
 import { exportToDownloads, exportToLibrary, isBigFile, type ToolOutput } from './output'
@@ -235,7 +236,7 @@ export function OutputBar({
       if (dest === 'save') await exportToDownloads(out, toast)
       else await exportToLibrary(out, toast)
     } catch (e) {
-      toast(e instanceof Error ? e.message : `${action}失败`)
+      if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : `${action}失败`)
     } finally {
       locked.current = false
       if (mounted.current) setBusy('')

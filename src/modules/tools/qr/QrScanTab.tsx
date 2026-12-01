@@ -68,6 +68,7 @@ export function QrScanTab({
   const [scanError, setScanError] = useState('')
   const [decoding, setDecoding] = useState(false)
   const [camActive, setCamActive] = useState(false)
+  const [camStarting, setCamStarting] = useState(false)
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment')
   const [torchSupported, setTorchSupported] = useState(false)
   const [torchOn, setTorchOn] = useState(false)
@@ -77,15 +78,10 @@ export function QrScanTab({
   const streamRef = useRef<MediaStream | null>(null)
   const camTimerRef = useRef(0)
   const camGenRef = useRef(0)
+  const imageRequestRef = useRef(0)
   const scanCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
-
-  useEffect(() => {
-    if (!prefill) return
-    setScanResult(prefill.value)
-    setScanError('')
-  }, [prefill])
 
   /** 识别成功：展示 + 记一条扫码历史 */
   const onDecoded = useCallback((raw: string) => {
@@ -96,28 +92,29 @@ export function QrScanTab({
     void db.qrHistory
       .add({ id: uid(), action: 'scan', content: raw, createdAt: Date.now() })
       .catch(() => {})
-    toast('识别成功')
-  }, [onSwitchToScan, toast])
+  }, [onSwitchToScan])
 
   /** 图片来源（相册/拍照/粘贴）统一入口 */
   const handleImageSource = async (source: Blob) => {
+    const request = ++imageRequestRef.current
+    stopCamera()
     setDecoding(true)
+    setScanResult(null)
     setScanError('')
     try {
       const pixels = await fileToImageData(source)
+      if (imageRequestRef.current !== request) return
       const hit = await decodeImageData(pixels)
+      if (imageRequestRef.current !== request) return
       if (!hit) {
         setScanError('没有识别到二维码。换一张更清晰、码面完整的图再试。')
-        toast('没有识别到二维码')
         return
       }
       onDecoded(hit)
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '图片读取失败'
-      setScanError(msg)
-      toast(msg)
+      if (imageRequestRef.current === request) setScanError(e instanceof Error ? e.message : '图片读取失败')
     } finally {
-      setDecoding(false)
+      if (imageRequestRef.current === request) setDecoding(false)
     }
   }
 
@@ -150,16 +147,32 @@ export function QrScanTab({
     streamRef.current = null
     if (videoRef.current) videoRef.current.srcObject = null
     setCamActive(false)
+    setCamStarting(false)
     setTorchSupported(false)
     setTorchOn(false)
   }, [])
 
-  // 切离扫码标签页或组件卸载时停相机，防止摄像头常亮耗电
   useEffect(() => {
-    if (!visible) stopCamera()
+    if (!prefill) return
+    stopCamera()
+    imageRequestRef.current++
+    setDecoding(false)
+    setScanResult(prefill.value)
+    setScanError('')
+  }, [prefill, stopCamera])
+
+  // 离开扫码时释放摄像头，并忽略仍在解码的图片。
+  useEffect(() => {
+    if (visible) return
+    stopCamera()
+    imageRequestRef.current++
+    setDecoding(false)
   }, [visible, stopCamera])
 
-  useEffect(() => () => stopCamera(), [stopCamera])
+  useEffect(() => () => {
+    imageRequestRef.current++
+    stopCamera()
+  }, [stopCamera])
 
   const scheduleCamScan = (gen: number) => {
     if (camGenRef.current !== gen) return
@@ -198,14 +211,16 @@ export function QrScanTab({
 
   const startCamera = async (overrideFacing?: 'environment' | 'user') => {
     const targetFacing = overrideFacing ?? facingMode
-    if (camActive && !overrideFacing) return
+    if (camStarting || decoding || (camActive && !overrideFacing)) return
     if (overrideFacing) stopCamera()
     const md = navigator.mediaDevices
     if (!md?.getUserMedia) {
-      toast('当前环境不支持摄像头，请用拍照、相册选图或粘贴图片')
+      setScanError('当前环境不支持摄像头，请从相册选图或粘贴图片。')
       return
     }
     const gen = ++camGenRef.current
+    setCamStarting(true)
+    setScanError('')
     try {
       const stream = await md.getUserMedia({ video: { facingMode: { ideal: targetFacing } } })
       const video = videoRef.current
@@ -217,13 +232,11 @@ export function QrScanTab({
       video.srcObject = stream
       await video.play()
       if (camGenRef.current !== gen) {
-        stream.getTracks().forEach((t) => t.stop())
-        if (streamRef.current === stream) streamRef.current = null
         return
       }
       setFacingMode(targetFacing)
       setCamActive(true)
-      setScanError('')
+      setScanResult(null)
       const track = stream.getVideoTracks()[0]
       const caps = track?.getCapabilities?.() as { torch?: boolean } | undefined
       setTorchSupported(Boolean(caps?.torch))
@@ -231,20 +244,23 @@ export function QrScanTab({
       scheduleCamScan(gen)
     } catch {
       if (camGenRef.current !== gen) return
-      // 安卓 WebView 无相机权限时 getUserMedia 直接失败：退回图片输入，不白屏不卡死
-      toast('无法打开相机（未授权或被占用）。可改用拍照、相册选图或粘贴图片识别')
+      stopCamera()
+      setScanError('无法打开相机。请检查权限或占用情况，也可从相册选图。')
+    } finally {
+      if (camGenRef.current === gen) setCamStarting(false)
     }
   }
 
   const toggleTorch = async () => {
-    const track = streamRef.current?.getVideoTracks()[0]
+    const stream = streamRef.current
+    const track = stream?.getVideoTracks()[0]
     if (!track) return
     const next = !torchOn
     try {
       await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] })
-      setTorchOn(next)
+      if (streamRef.current === stream) setTorchOn(next)
     } catch {
-      toast('当前镜头不支持手电筒控制')
+      if (streamRef.current === stream) toast('当前镜头不支持手电筒控制')
     }
   }
 
@@ -318,11 +334,13 @@ export function QrScanTab({
           {decoding ? <Loader2 size={15} className="animate-spin" /> : <ScanLine size={15} />} 从相册选
         </Button>
         <Button
-          onClick={() => (camActive ? stopCamera() : void startCamera())}
+          onClick={() => (camActive || camStarting ? stopCamera() : void startCamera())}
           variant="outline"
+          disabled={decoding}
           className="h-9 px-4"
         >
-          {camActive ? <CameraOff size={15} /> : <Camera size={15} />} {camActive ? '停止相机' : '实时扫码'}
+          {camStarting ? <Loader2 size={15} className="animate-spin" /> : camActive ? <CameraOff size={15} /> : <Camera size={15} />}
+          {camStarting ? '取消启动' : camActive ? '停止相机' : '实时扫码'}
         </Button>
         {camActive && (
           <Button onClick={switchCamera} variant="outline" className="h-9 px-3">
@@ -348,7 +366,7 @@ export function QrScanTab({
       />
 
       {scanError && (
-        <div className="card p-3.5 flex items-start gap-2.5 border-danger/25">
+        <div role="alert" className="card p-3.5 flex items-start gap-2.5 border-danger/25">
           <AlertTriangle size={16} className="text-danger shrink-0 mt-0.5" />
           <p className="text-[12.5px] leading-relaxed">{scanError}</p>
         </div>

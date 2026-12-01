@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { collectImageUrls, mapWithConcurrency, sniffImageMime } from './articleImages'
+import { mapWithConcurrency } from '@/lib/concurrency'
+import { collectImageUrls, sniffImageMime } from './articleImages'
 
 describe('mapWithConcurrency', () => {
   it('结果按入参顺序回填，且同时在跑的任务不超过上限', async () => {

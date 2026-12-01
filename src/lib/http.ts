@@ -13,6 +13,7 @@ export interface HttpOptions {
   timeoutMs?: number
   connectTimeoutMs?: number
   cache?: RequestCache
+  signal?: AbortSignal
   /** 网页版直连失败后走 LOCAL_PROXY 再试一次（默认关） */
   proxyFallback?: boolean
   /** 状态码前置检查（返回异常前先触发，例如 429 映射） */
@@ -64,29 +65,24 @@ async function readFetchResponse<T>(
   url: string, opts: HttpOptions, timeoutMs: number, connectTimeoutMs: number,
   read: (response: Response) => Promise<T>,
 ): Promise<T> {
-  if (!isTauri()) {
-    const res = await fetch(url, {
-      headers: opts.headers,
-      cache: opts.cache ?? 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'follow',
-    })
-    assertStatus(res.status, res.ok, opts.onStatus)
-    return read(res)
-  }
-
+  opts.signal?.throwIfAborted()
+  const tauri = isTauri()
   const ctrl = new AbortController()
-  const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs)
+  const onAbort = () => ctrl.abort(opts.signal?.reason)
+  opts.signal?.addEventListener('abort', onAbort, { once: true })
+  const timer = globalThis.setTimeout(() => {
+    ctrl.abort(tauri ? undefined : new DOMException('请求超时', 'TimeoutError'))
+  }, timeoutMs)
   try {
-    const res = await tauriFetch(url, {
-      headers: opts.headers,
-      signal: ctrl.signal,
-      connectTimeout: connectTimeoutMs,
-    })
+    const init = { headers: opts.headers, signal: ctrl.signal }
+    const res = tauri
+      ? await tauriFetch(url, { ...init, connectTimeout: connectTimeoutMs })
+      : await fetch(url, { ...init, cache: opts.cache ?? 'no-store', redirect: 'follow' })
     assertStatus(res.status, res.ok, opts.onStatus)
     return await read(res)
   } finally {
     globalThis.clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onAbort)
   }
 }
 
@@ -94,10 +90,12 @@ async function withProxyFallback<T>(url: string, opts: HttpOptions, run: (target
   try {
     return await run(url)
   } catch (e) {
+    opts.signal?.throwIfAborted()
     if (opts.proxyFallback && !isNative() && !isTauri()) {
       try {
         return await run(LOCAL_PROXY + encodeURIComponent(url))
       } catch {
+        opts.signal?.throwIfAborted()
         throw e
       }
     }
@@ -109,6 +107,7 @@ export async function httpText(url: string, opts: HttpOptions = {}): Promise<Htt
   const timeoutMs = opts.timeoutMs ?? 20_000
   const connectTimeoutMs = opts.connectTimeoutMs ?? Math.min(timeoutMs, 15_000)
   if (isNative()) {
+    opts.signal?.throwIfAborted()
     const res = await CapacitorHttp.get({
       url,
       headers: opts.headers,
@@ -116,6 +115,7 @@ export async function httpText(url: string, opts: HttpOptions = {}): Promise<Htt
       connectTimeout: connectTimeoutMs,
       readTimeout: timeoutMs,
     })
+    opts.signal?.throwIfAborted()
     assertStatus(res.status, res.status < 400, opts.onStatus)
     return {
       body: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? ''),
@@ -174,6 +174,7 @@ export async function httpBytes(url: string, opts: HttpOptions = {}): Promise<Ht
   const timeoutMs = opts.timeoutMs ?? 60_000
   const connectTimeoutMs = opts.connectTimeoutMs ?? Math.min(timeoutMs, 15_000)
   if (isNative()) {
+    opts.signal?.throwIfAborted()
     opts.onProgress?.(0, 0)
     const res = await CapacitorHttp.get({
       url,
@@ -182,6 +183,7 @@ export async function httpBytes(url: string, opts: HttpOptions = {}): Promise<Ht
       connectTimeout: connectTimeoutMs,
       readTimeout: timeoutMs,
     })
+    opts.signal?.throwIfAborted()
     assertStatus(res.status, res.status < 400, opts.onStatus)
     const raw = res.data as string | ArrayBuffer
     const bytes = typeof raw === 'string' ? (base64ToBytes(raw).buffer as ArrayBuffer) : raw

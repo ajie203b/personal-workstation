@@ -22,7 +22,7 @@ import { Segmented } from '@/shared/ui/Segmented'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
-import { openSavedAction, saveBlob } from '@/lib/saveFile'
+import { isSaveCancelled, openSavedAction, saveBlob } from '@/lib/saveFile'
 import { IdPhotoPicker } from './IdPhotoPicker'
 import { IdPhotoSpecSection } from './IdPhotoSpecSection'
 import { CHECKERBOARD_STYLE, drawFacePreview } from './idphotoPreview'
@@ -44,7 +44,7 @@ import {
 } from './idphotoCrop'
 import { loadOrientedImage, rotateRgba } from './idphotoImage'
 import { applyPortraitBrighten } from './idphotoAlpha'
-import { detectFacePoints, runMatting, type MattingResult, type RgbaImage } from './idphotoEngine'
+import type { MattingResult, RgbaImage } from './idphotoEngine'
 import { applyJpegDpi, canvasJpegEncoder, compressJpegToKb } from './idphotoCompress'
 import {
   SHEET_PRESETS,
@@ -198,6 +198,8 @@ export function IdPhotoPage() {
 
       // 人脸定位失败不拦路：退回手动框
       try {
+        const { detectFacePoints } = await import('./idphotoEngine')
+        if (pickIdRef.current !== pickId) return
         let pts = await detectFacePoints({ data, width: w, height: h })
         if (pickIdRef.current !== pickId) return
         let leveled = false
@@ -248,17 +250,15 @@ export function IdPhotoPage() {
     setMattingNote('')
     setMattingError('')
     try {
+      const { runMatting } = await import('./idphotoEngine')
       const res = await runMatting(image, (r) => setProgress(Math.round(Math.max(0, r) * 100)))
       setMatte(res)
       setResult(null)
       if (res.engine === 'selfie-segmenter') {
         setMattingNote('精细抠图模型没拉下来，已用降级分割（边缘较粗），换个网络再试效果更好')
       }
-      toast('抠图完成')
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '抠图失败'
-      setMattingError(msg)
-      toast(msg)
+      setMattingError(e instanceof Error ? e.message : '抠图失败')
     } finally {
       setBusy('')
       setProgress(0)
@@ -337,7 +337,7 @@ export function IdPhotoPage() {
       const where = await saveBlob(result.blob, photoFilename(spec, effectiveFormat === 'png' ? 'png' : 'jpg'))
       toast(`证件照已保存 → ${where}`, openSavedAction())
     } catch (e) {
-      toast(e instanceof Error ? e.message : '保存失败')
+      if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : '保存失败')
     }
   }
 
@@ -358,7 +358,7 @@ export function IdPhotoPage() {
         toast(`排版照片已保存 → ${where}`, openSavedAction())
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : '导出失败')
+      if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : '导出失败')
     } finally {
       setBusy('')
     }

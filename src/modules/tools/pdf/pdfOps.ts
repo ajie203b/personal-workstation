@@ -57,9 +57,9 @@ function pageInfos(doc: PDFDocument): PageInfo[] {
 }
 
 /** 多个 PDF 合并成一个（按入参顺序） */
-export async function mergePdfs(sources: Uint8Array[]): Promise<Uint8Array> {
+export async function mergePdfs(sources: Iterable<Uint8Array> | AsyncIterable<Uint8Array>): Promise<Uint8Array> {
   const out = await PDFDocument.create()
-  for (const bytes of sources) {
+  for await (const bytes of sources) {
     const src = await loadPdf(bytes)
     const pages = await out.copyPages(src, src.getPageIndices())
     for (const p of pages) {

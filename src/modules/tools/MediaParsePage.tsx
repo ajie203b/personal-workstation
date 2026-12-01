@@ -123,16 +123,23 @@ export function MediaParsePage() {
     count?: number
   } | null>(null)
   const [zipState, setZipState] = useState<{ done: number; total: number } | null>(null)
-  const zipProgress = zipState ? `${zipState.done}/${zipState.total}` : ''
+  const downloadBusy = Boolean(downloading || zipState)
   const [media, setMedia] = useState<ParsedMedia | null>(null)
   const [previewImg, setPreviewImg] = useState<string | null>(null)
   const [history, setHistory] = useState<MediaHistoryEntry[]>(() => loadHistory())
   const abortRef = useRef<AbortController | null>(null)
+  const zipAbortRef = useRef<AbortController | null>(null)
   const lastAutoQueryRef = useRef('')
 
   const saveLocationText = isNative() ? '「下载/个人工作站」' : '所选保存位置或下载目录'
 
-  useEffect(() => () => { abortRef.current?.abort() }, [])
+  useEffect(() => () => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    zipAbortRef.current?.abort()
+    zipAbortRef.current = null
+    lastAutoQueryRef.current = ''
+  }, [])
 
   // ?q= 或 ?url= 预填并自动解析（从分享收件箱或深链直达）
   const incomingParam = (searchParams.get('q') ?? searchParams.get('url') ?? '').trim()
@@ -171,10 +178,9 @@ export function MediaParsePage() {
   }
 
   const runParse = async (rawInput: string, opts?: Omit<ParseShareOptions, 'signal'>) => {
-    if (busy) return
     const input = rawInput.trim()
     if (!input) {
-      toast('先粘贴分享链接、BV/av 号或作品 ID')
+      setParseError('请粘贴分享链接、BV/av 号或作品 ID')
       return
     }
     abortRef.current?.abort()
@@ -185,23 +191,17 @@ export function MediaParsePage() {
     if (!opts) setMedia(null)
     try {
       const result = await parseShareText(input, { ...opts, signal: ctrl.signal })
-      if (!result.assets.length) {
-        toast('解析出了标题，但没找到可下载的视频、图片或音频')
-      }
+      if (ctrl.signal.aborted) return
       setMedia(result)
       setLastInput(input)
       recordHistory(input, result)
     } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') {
-        toast('已取消解析')
-      } else {
-        const msg = formatMediaError(e, '解析失败')
-        setParseError(msg)
-        toast(msg)
-      }
+      if (!ctrl.signal.aborted) setParseError(formatMediaError(e, '解析失败'))
     } finally {
-      if (abortRef.current === ctrl) abortRef.current = null
-      setBusy(false)
+      if (abortRef.current === ctrl) {
+        abortRef.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -251,35 +251,48 @@ export function MediaParsePage() {
   const doDownloadAll = async () => {
     if (!media || downloading || zipState) return
     const totalCount = media.assets.length
-    for (let i = 0; i < totalCount; i++) {
-      const asset = media.assets[i]
-      setDownloading(asset.filename)
-      setDlProgress({ label: asset.label, loaded: 0, total: 0, index: i + 1, count: totalCount })
-      try {
-        const where = await downloadAsset(asset, undefined, (loaded, total) => {
-          setDlProgress({ label: asset.label, loaded, total, index: i + 1, count: totalCount })
-        })
-        toast(`已保存 ${asset.label} → ${where}`, openSavedAction())
-      } catch (e) {
-        if (isSaveCancelled(e)) break
-        toast(`下载${asset.label}失败：${formatMediaError(e, '网络错误')}`)
+    let saved = 0
+    let failed = 0
+    let firstFailure = ''
+    try {
+      for (const [i, asset] of media.assets.entries()) {
+        setDownloading(asset.filename)
+        setDlProgress({ label: asset.label, loaded: 0, total: 0, index: i + 1, count: totalCount })
+        try {
+          await downloadAsset(asset, undefined, (loaded, total) => {
+            setDlProgress({ label: asset.label, loaded, total, index: i + 1, count: totalCount })
+          })
+          saved++
+        } catch (e) {
+          if (isSaveCancelled(e)) break
+          failed++
+          firstFailure ||= `${asset.label}：${formatMediaError(e, '网络错误')}`
+        }
       }
+      const summary = [saved && `已保存 ${saved} 项`, failed && `${failed} 项失败（${firstFailure}）`].filter(Boolean).join('，')
+      if (summary) toast(summary, saved ? openSavedAction() : undefined)
+    } finally {
+      setDownloading('')
+      setDlProgress(null)
     }
-    setDownloading('')
-    setDlProgress(null)
   }
 
   const doDownloadZip = async () => {
-    if (!media || downloading || zipState) return
+    if (!media || downloading || zipAbortRef.current) return
     const total = media.assets.filter((a) => a.kind === 'image').length
+    const controller = new AbortController()
+    zipAbortRef.current = controller
     setZipState({ done: 0, total })
     try {
-      const where = await downloadImagesAsZip(media, (done, sum) => setZipState({ done, total: sum }))
-      toast(`已保存图集 ZIP → ${where}`, openSavedAction())
+      const where = await downloadImagesAsZip(media, (done, sum) => setZipState({ done, total: sum }), controller.signal)
+      if (!controller.signal.aborted) toast(`已保存图集 ZIP → ${where}`, openSavedAction())
     } catch (e) {
-      if (!isSaveCancelled(e)) toast(`打包图集失败：${formatMediaError(e, '网络错误')}`)
+      if (!controller.signal.aborted && !isSaveCancelled(e)) toast(`打包图集失败：${formatMediaError(e, '网络错误')}`)
     } finally {
-      setZipState(null)
+      if (zipAbortRef.current === controller) {
+        zipAbortRef.current = null
+        setZipState(null)
+      }
     }
   }
 
@@ -305,7 +318,7 @@ export function MediaParsePage() {
       : null
 
   const downloadCaption = zipState
-    ? `正在打包图集 ${zipState.done}/${zipState.total}…`
+    ? zipState.done < zipState.total ? `正在下载图片 ${zipState.done}/${zipState.total}…` : '正在打包图集 ZIP…'
     : dlProgress
       ? (() => {
           const prefix = dlProgress.count && dlProgress.count > 1
@@ -344,7 +357,7 @@ export function MediaParsePage() {
           className="w-full rounded-[12px] border border-outline bg-surface-2 px-3 py-2.5 text-[13.5px] leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[96px]"
         />
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" state={busy ? 'loading' : 'idle'} onClick={() => void runParse(text)} className="h-9 px-4 shrink-0">
+          <Button variant="primary" state={busy ? 'loading' : 'idle'} disabled={downloadBusy} onClick={() => void runParse(text)} className="h-9 px-4 shrink-0">
             <Search size={15} /> 解析
           </Button>
           {busy && (
@@ -356,7 +369,7 @@ export function MediaParsePage() {
             <ClipboardPaste size={14} /> 一键粘贴
           </Button>
           {(text || media || parseError) && (
-            <Button variant="ghost" size="sm" onClick={clearInput} className="h-9 shrink-0">
+            <Button variant="ghost" size="sm" onClick={clearInput} disabled={downloadBusy} className="h-9 shrink-0">
               <X size={14} /> 清空
             </Button>
           )}
@@ -385,9 +398,12 @@ export function MediaParsePage() {
             label={downloadCaption || '媒体下载进度'}
           />
           {downloadCaption && (
-            <p role="status" className="text-[11.5px] text-primary tabular-nums leading-relaxed">
-              {downloadCaption}
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p role="status" className="text-[11.5px] text-primary tabular-nums leading-relaxed">{downloadCaption}</p>
+              {zipState && zipState.done < zipState.total && (
+                <Button variant="ghost" size="sm" onClick={() => zipAbortRef.current?.abort()}>取消下载</Button>
+              )}
+            </div>
           )}
           <div className="flex items-start gap-3">
             <CoverThumb src={media.cover} className="w-16 h-16 rounded-[10px]" />
@@ -403,6 +419,8 @@ export function MediaParsePage() {
             </div>
           </div>
 
+          {!media.assets.length && <p role="status" className="text-[12.5px] text-on-surface-2">未找到可下载的视频、图片或音频。</p>}
+
           {media.platform === 'bilibili' && (
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-outline/60">
               {media.pages && media.pages.length > 1 && (
@@ -412,7 +430,7 @@ export function MediaParsePage() {
                     <select
                       aria-label="选择 B站分 P"
                       value={media.currentPage ?? 1}
-                      disabled={busy}
+                      disabled={busy || downloadBusy}
                       onChange={(e) => void runParse(lastInput || text, { page: Number(e.target.value) })}
                       className="h-8 max-w-[210px] rounded-[8px] border border-outline bg-surface-2 px-2 text-[12px] text-on-surface outline-none focus:border-primary/60 truncate"
                     >
@@ -426,7 +444,7 @@ export function MediaParsePage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={busy}
+                    disabled={busy || downloadBusy}
                     onClick={() => void runParse(lastInput || text, { allPages: true })}
                     className="h-8 shrink-0"
                   >
@@ -437,7 +455,7 @@ export function MediaParsePage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy}
+                disabled={busy || downloadBusy}
                 onClick={() => void runParse(lastInput || text, { page: media.currentPage ?? 1, audioOnly: true })}
                 className="h-8 shrink-0"
               >
@@ -479,7 +497,7 @@ export function MediaParsePage() {
                   variant="outline"
                   size="sm"
                   onClick={() => void doDownload(a)}
-                  disabled={Boolean(downloading) || Boolean(zipProgress)}
+                  disabled={busy || downloadBusy}
                   className={cn('h-8 px-3 text-[12.5px] shrink-0', downloading === a.filename && 'opacity-70')}
                 >
                   {downloading === a.filename ? <Loader2 size={13} className="animate-spin" /> : '下载'}
@@ -494,7 +512,7 @@ export function MediaParsePage() {
                 <Button
                   variant="primary"
                   onClick={() => void doDownloadAll()}
-                  disabled={Boolean(downloading) || Boolean(zipProgress)}
+                  disabled={busy || downloadBusy}
                   className="h-9 flex-1 min-w-[160px] justify-center shrink-0"
                 >
                   {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
@@ -505,11 +523,11 @@ export function MediaParsePage() {
                 <Button
                   variant="outline"
                   onClick={() => void doDownloadZip()}
-                  disabled={Boolean(downloading) || Boolean(zipProgress)}
+                  disabled={busy || downloadBusy}
                   className="h-9 shrink-0"
                 >
-                  {zipProgress ? <Loader2 size={15} className="animate-spin" /> : <Archive size={15} />}
-                  {zipProgress ? `打包中 ${zipProgress}` : `打包下载 ZIP（${imageAssets.length} 张）`}
+                  {zipState ? <Loader2 size={15} className="animate-spin" /> : <Archive size={15} />}
+                  打包下载 ZIP（{imageAssets.length} 张）
                 </Button>
               )}
             </div>
@@ -543,7 +561,7 @@ export function MediaParsePage() {
               <button
                 key={item.id}
                 type="button"
-                disabled={busy}
+                disabled={busy || downloadBusy}
                 onClick={() => {
                   setText(item.input)
                   void runParse(item.input)

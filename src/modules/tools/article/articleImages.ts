@@ -1,6 +1,7 @@
 import { LOCAL_PROXY, fetchBytes } from '@/lib/netFetch'
 import { fileToDataUrl } from '@/lib/image'
 import { isNative, isTauri } from '@/lib/native'
+import { mapWithConcurrency } from '@/lib/concurrency'
 
 /**
  * 图片本地化（v3.3 文章离线）：把正文里的外链图片下载下来转 dataURL，
@@ -23,26 +24,6 @@ export interface LocalizeResult {
   total: number
   ok: number
   failed: ImageFailure[]
-}
-
-/** 固定并发跑任务，结果按入参顺序回填 */
-export async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let cursor = 0
-  const worker = async () => {
-    for (;;) {
-      const i = cursor++
-      if (i >= items.length) return
-      results[i] = await fn(items[i], i)
-    }
-  }
-  const n = Math.max(1, Math.min(limit, items.length))
-  await Promise.all(Array.from({ length: n }, worker))
-  return results
 }
 
 /** 魔数嗅探图片 MIME（fetchBytes 拿不到响应头，只能看字节） */
@@ -79,14 +60,18 @@ export function sniffImageMime(bytes: Uint8Array): string {
 }
 
 /** 收集正文里需要下载的外链图（去重，data: 内嵌图不算） */
-export function collectImageUrls(html: string): string[] {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+function externalImageUrls(images: Iterable<Element>): string[] {
   const urls = new Set<string>()
-  for (const img of Array.from(doc.querySelectorAll('img[src]'))) {
+  for (const img of images) {
     const src = (img.getAttribute('src') ?? '').trim()
     if (/^https?:\/\//i.test(src)) urls.add(src)
   }
   return [...urls]
+}
+
+export function collectImageUrls(html: string): string[] {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  return externalImageUrls(doc.querySelectorAll('img[src]'))
 }
 
 /** 下载图片字节：直连失败且是网页版时走本机代理再试（原生无跨域限制，失败即失败） */
@@ -125,8 +110,8 @@ export async function localizeImages(
 ): Promise<LocalizeResult> {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const imgs = Array.from(doc.querySelectorAll('img[src]'))
-  const urls = collectImageUrls(html)
-  const failed: ImageFailure[] = []
+  const urls = externalImageUrls(imgs)
+  const failed = new Map<string, ImageFailure>()
   let done = 0
 
   const byUrl = new Map<string, string>()
@@ -138,7 +123,7 @@ export async function localizeImages(
       if (!mime) throw new Error('无法识别图片格式')
       byUrl.set(url, await bytesToDataUrl(bytes, mime))
     } catch (e) {
-      failed.push({ src: url, reason: e instanceof Error ? e.message : '网络错误' })
+      failed.set(url, { src: url, reason: e instanceof Error ? e.message : '网络错误' })
     } finally {
       done++
       opts.onProgress?.(done, urls.length)
@@ -152,7 +137,7 @@ export async function localizeImages(
       // srcset 里可能还挂着懒加载低清地址，本地化后一并丢掉
       img.setAttribute('src', dataUrl)
       img.removeAttribute('srcset')
-    } else if (failed.some((f) => f.src === src)) {
+    } else if (failed.has(src)) {
       img.setAttribute('title', '图片未下载（离线后可能无法显示）')
     }
   }
@@ -161,6 +146,6 @@ export async function localizeImages(
     html: doc.body.innerHTML,
     total: urls.length,
     ok: byUrl.size,
-    failed,
+    failed: [...failed.values()],
   }
 }

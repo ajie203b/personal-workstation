@@ -4,12 +4,80 @@ import {
   buildCoverAsset,
   detectPlatform,
   douyinMediaFromItem,
+  downloadImagesAsZip,
   extractBiliRef,
   extractDouyinId,
   extractUrl,
   parseShareText,
   WEB_CORS_HINT,
 } from './mediaParse'
+import * as fileExport from './saveFile'
+import JSZip from 'jszip'
+
+describe('图集下载', () => {
+  const media = {
+    platform: 'douyin' as const,
+    title: '相册',
+    author: '',
+    assets: Array.from({ length: 5 }, (_, i) => ({
+      kind: 'image' as const,
+      url: `https://cdn.example.test/${i}.jpg`,
+      label: `图 ${i + 1}`,
+      filename: '',
+    })),
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('限制并发数，按原图片顺序打包并保留对应内容', async () => {
+    let active = 0
+    let peak = 0
+    vi.stubGlobal('fetch', async (url: string) => {
+      const index = Number(url.match(/(\d)\.jpg$/)?.[1])
+      peak = Math.max(peak, ++active)
+      await new Promise(resolve => setTimeout(resolve, index === 0 ? 40 : 5))
+      active--
+      return new Response(`img-${index}`)
+    })
+    const save = vi.spyOn(fileExport, 'saveBlob').mockResolvedValue('下载目录')
+    const progress = vi.fn()
+
+    await expect(downloadImagesAsZip(media, progress)).resolves.toBe('下载目录')
+    expect(peak).toBe(3)
+    expect(progress.mock.calls).toEqual([[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]])
+    const [blob, name] = save.mock.calls[0]
+    expect(name).toBe('抖音-相册-图集.zip')
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    expect(Object.keys(zip.files)).toEqual(media.assets.map((_, i) => `image-${i + 1}.jpg`))
+    expect(await zip.file('image-1.jpg')?.async('text')).toBe('img-0')
+  })
+
+  it('取消时中止已发出的请求，停止进度更新且不保存', async () => {
+    const controller = new AbortController()
+    const signals: AbortSignal[] = []
+    vi.stubGlobal('fetch', (_url: string, { signal }: { signal: AbortSignal }) => {
+      signals.push(signal)
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    const save = vi.spyOn(fileExport, 'saveBlob')
+    const progress = vi.fn()
+    const result = downloadImagesAsZip(media, progress, controller.signal)
+    try {
+      await vi.waitFor(() => expect(signals).toHaveLength(3))
+    } finally {
+      controller.abort()
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    }
+    expect(signals.every(signal => signal.aborted)).toBe(true)
+    expect(progress).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+})
 
 describe('extractUrl', () => {
   it('从分享文案里取链接，尾巴上的中文标点不算链接', () => {

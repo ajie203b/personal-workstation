@@ -2,6 +2,7 @@ import { BROWSER_UA, httpBytes, httpJson, httpText } from './http'
 import { isNative, isTauri } from './native'
 import { sanitizeFilename } from './fanqieExport'
 import { downloadUrlToDownloads, saveBlob } from './saveFile'
+import { mapWithConcurrency } from './concurrency'
 
 /**
  * 无水印解析（抖音 / B站）。
@@ -121,10 +122,8 @@ async function httpGetText(
   signal?: AbortSignal,
 ): Promise<{ body: string; finalUrl: string }> {
   throwIfAborted(signal)
-  const { body, finalUrl } = await raceAbort(
-    httpText(url, { headers, timeoutMs: 30_000, proxyFallback: true }),
-    signal,
-  )
+  const request = httpText(url, { headers, timeoutMs: 30_000, proxyFallback: true, signal })
+  const { body, finalUrl } = await (isNative() ? raceAbort(request, signal) : request)
   return { body, finalUrl }
 }
 
@@ -134,22 +133,21 @@ async function httpGetJson(
   signal?: AbortSignal,
 ): Promise<unknown> {
   throwIfAborted(signal)
-  return raceAbort(httpJson(url, { headers, timeoutMs: 30_000, proxyFallback: true }), signal)
+  const request = httpJson(url, { headers, timeoutMs: 30_000, proxyFallback: true, signal })
+  return isNative() ? raceAbort(request, signal) : request
 }
 
-/** 媒体二进制：原生走 CapacitorHttp / Tauri（绕 CORS），网页走 fetch + 本地代理回退 */
-async function httpGetBlob(
+/** 媒体二进制：网页和桌面可中止实际请求，安卓桥接只能停止等待。 */
+async function httpGetAssetBytes(
   url: string,
   headers: Record<string, string>,
   signal?: AbortSignal,
   onProgress?: (loaded: number, total: number) => void,
-): Promise<Blob> {
+): Promise<ArrayBuffer> {
   throwIfAborted(signal)
-  const { bytes } = await raceAbort(
-    httpBytes(url, { headers, timeoutMs: 120_000, proxyFallback: true, onProgress }),
-    signal,
-  )
-  return new Blob([bytes])
+  const request = httpBytes(url, { headers, timeoutMs: 120_000, proxyFallback: true, onProgress, signal })
+  const { bytes } = await (isNative() ? raceAbort(request, signal) : request)
+  return bytes
 }
 
 /* ---------------- 公共：链接提取与平台识别 ---------------- */
@@ -716,8 +714,9 @@ export async function downloadAsset(
     return downloadUrlToDownloads(asset.url, asset.filename, headers, mimeType, onProgress)
   }
   try {
-    const blob = await httpGetBlob(asset.url, headers, signal, onProgress)
-    return saveBlob(blob, asset.filename)
+    const bytes = await httpGetAssetBytes(asset.url, headers, signal, onProgress)
+    throwIfAborted(signal)
+    return saveBlob(new Blob([bytes]), asset.filename)
   } catch (e) {
     if (isAbortError(e)) throw e
     throw new Error(formatMediaError(e, '下载失败'))
@@ -732,24 +731,40 @@ export async function downloadImagesAsZip(
 ): Promise<string> {
   const images = media.assets.filter((a) => a.kind === 'image')
   if (!images.length) throw new Error('没有可打包的图片')
-  const JSZip = (await import('jszip')).default
-  const zip = new JSZip()
-  let done = 0
-  for (const img of images) {
-    throwIfAborted(signal)
-    try {
-      const blob = await httpGetBlob(img.url, assetHeaders(img.url), signal)
-      zip.file(img.filename || `image-${done + 1}.${guessExt(img.url)}`, await blob.arrayBuffer())
-    } catch (e) {
-      if (isAbortError(e)) throw e
-      throw new Error(formatMediaError(e, `获取 ${img.label} 失败`))
-    }
-    done++
-    onProgress?.(done, images.length)
-  }
   throwIfAborted(signal)
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  let done = 0
+  let zipBlob: Blob
+  try {
+    const [{ default: JSZip }, files] = await Promise.all([
+      import('jszip'),
+      mapWithConcurrency(images, 3, async (img, index) => {
+        let bytes: ArrayBuffer
+        try {
+          bytes = await httpGetAssetBytes(img.url, assetHeaders(img.url), controller.signal)
+        } catch (error) {
+          if (isAbortError(error)) throw error
+          throw new Error(`${img.label}：${formatMediaError(error, '下载失败')}`)
+        }
+        throwIfAborted(controller.signal)
+        onProgress?.(++done, images.length)
+        return { name: img.filename || `image-${index + 1}.${guessExt(img.url)}`, bytes }
+      }),
+    ])
+    const zip = new JSZip()
+    for (const file of files) zip.file(file.name, file.bytes)
+    throwIfAborted(controller.signal)
+    zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' })
+    throwIfAborted(controller.signal)
+  } catch (error) {
+    cancel()
+    throw error
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+  }
   const prefix = media.platform === 'douyin' ? '抖音' : 'B站'
   const zipName = `${prefix}-${sanitizeFilename(media.title)}-图集.zip`
-  const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' })
   return saveBlob(zipBlob, zipName)
 }

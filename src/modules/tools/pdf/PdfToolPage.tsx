@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import {
   Combine,
@@ -14,6 +14,7 @@ import {
 import { IconToolPdf } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { BackButton } from '@/shared/ui/BackButton'
+import { Skeleton } from '@/shared/ui/Skeleton'
 import type { SegmentOption } from '@/shared/ui/Segmented'
 import { cn } from '@/lib/cn'
 import { db } from '@/db/db'
@@ -21,14 +22,18 @@ import { docToFile } from '@/shared/ui/LibraryDocPickerDialog'
 import { useUi } from '@/stores/ui'
 import { PdfHandoffContext, type PdfToolTab, type PendingPdfHandoff } from './handoff'
 import { MergePanel } from './MergePanel'
-import { SplitPanel } from './SplitPanel'
-import { PagesPanel } from './PagesPanel'
-import { ImagesToPdfPanel } from './ImagesToPdfPanel'
-import { PdfToImagesPanel } from './PdfToImagesPanel'
-import { WatermarkPanel } from './WatermarkPanel'
-import { SignaturePanel } from './SignaturePanel'
-import { CompressPanel } from './CompressPanel'
-import { SecurityPanel } from './SecurityPanel'
+
+const PANELS = {
+  merge: MergePanel,
+  split: lazy(() => import('./SplitPanel').then(m => ({ default: m.SplitPanel }))),
+  pages: lazy(() => import('./PagesPanel').then(m => ({ default: m.PagesPanel }))),
+  img2pdf: lazy(() => import('./ImagesToPdfPanel').then(m => ({ default: m.ImagesToPdfPanel }))),
+  pdf2img: lazy(() => import('./PdfToImagesPanel').then(m => ({ default: m.PdfToImagesPanel }))),
+  watermark: lazy(() => import('./WatermarkPanel').then(m => ({ default: m.WatermarkPanel }))),
+  sign: lazy(() => import('./SignaturePanel').then(m => ({ default: m.SignaturePanel }))),
+  compress: lazy(() => import('./CompressPanel').then(m => ({ default: m.CompressPanel }))),
+  security: lazy(() => import('./SecurityPanel').then(m => ({ default: m.SecurityPanel }))),
+}
 
 const TABS: SegmentOption<PdfToolTab>[] = [
   { value: 'merge', label: '合并', icon: Combine },
@@ -51,6 +56,7 @@ export function PdfToolPage() {
   const [params, setParams] = useSearchParams()
   const requested = params.get('tool')
   const tab = TABS.some(item => item.value === requested) ? requested as PdfToolTab : 'merge'
+  const ActivePanel = PANELS[tab]
 
   const tablistRef = useRef<HTMLDivElement>(null)
   const hasMounted = useRef(false)
@@ -97,10 +103,8 @@ export function PdfToolPage() {
 
   // ?docId=<id>：从文档库或阅读器直达 PDF 工具箱时，自动读取库内 PDF 交接给目标面板
   const docIdParam = params.get('docId') ?? ''
-  const loadedDocIdRef = useRef('')
   useEffect(() => {
-    if (!docIdParam || loadedDocIdRef.current === docIdParam) return
-    loadedDocIdRef.current = docIdParam
+    if (!docIdParam) return
     let alive = true
     void (async () => {
       const doc = await db.docs.get(docIdParam)
@@ -117,7 +121,9 @@ export function PdfToolPage() {
       }
       const targetTab: PdfToolTab = TABS.some((item) => item.value === requested) ? (requested as PdfToolTab) : 'compress'
       handoff(file, targetTab)
-    })()
+    })().catch(() => {
+      if (alive) useUi.getState().toast('无法读取文档库中的 PDF，请重试')
+    })
     return () => { alive = false }
   }, [docIdParam, requested, handoff])
 
@@ -178,15 +184,9 @@ export function PdfToolPage() {
 
       <PdfHandoffContext.Provider value={handoffValue}>
         <div role="tabpanel" id="pdf-tool-panel" aria-labelledby={`pdf-tool-${tab}`} className="flex flex-col gap-4">
-          {tab === 'merge' && <MergePanel />}
-          {tab === 'split' && <SplitPanel />}
-          {tab === 'pages' && <PagesPanel />}
-          {tab === 'img2pdf' && <ImagesToPdfPanel />}
-          {tab === 'pdf2img' && <PdfToImagesPanel />}
-          {tab === 'watermark' && <WatermarkPanel />}
-          {tab === 'sign' && <SignaturePanel />}
-          {tab === 'compress' && <CompressPanel />}
-          {tab === 'security' && <SecurityPanel />}
+          <Suspense key={tab} fallback={<Skeleton className="h-36 w-full rounded-[14px]" />}>
+            <ActivePanel />
+          </Suspense>
         </div>
       </PdfHandoffContext.Provider>
 

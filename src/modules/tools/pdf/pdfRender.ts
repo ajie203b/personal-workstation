@@ -5,11 +5,8 @@
  * 注意 getDocument 的 data 会被 transfer（detached），所以入参字节必须先 slice 一份，
  * 否则同一份 Uint8Array 第二次加载直接崩。
  */
-import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 const PDF_OPTIONS = {
   cMapUrl: 'pdfjs/cmaps/',
@@ -21,6 +18,8 @@ export type { PDFDocumentProxy, PDFPageProxy }
 
 /** 打开文档（字节会被复制，调用方可继续持有原数据） */
 export async function openPdfDocument(bytes: Uint8Array): Promise<PDFDocumentProxy> {
+  const pdfjs = await import('pdfjs-dist')
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
   const task = pdfjs.getDocument({ data: bytes.slice(), ...PDF_OPTIONS })
   try { return await task.promise }
   catch (e) { void task.destroy(); throw e }

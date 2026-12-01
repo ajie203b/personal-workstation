@@ -76,12 +76,14 @@ export function MergePanel() {
 
   const make = async (): Promise<ToolOutput> => {
     if (items.length < 2) throw new Error('至少选两个 PDF 才能合并')
-    const sources: Uint8Array[] = []
-    for (const it of items) {
-      sources.push(await fileBytes(it.file))
-      await yieldToUi()
+    async function* readSources() {
+      for (const { file } of items) {
+        const bytes = await fileBytes(file)
+        await yieldToUi()
+        yield bytes
+      }
     }
-    const bytes = await mergePdfs(sources)
+    const bytes = await mergePdfs(readSources())
     return { blob: pdfBlob(bytes), filename: `${name.trim() || '合并'}.pdf`, isPdf: true }
   }
 

@@ -286,20 +286,11 @@ export function OcrPage() {
         }
 
         if (batchTokenRef.current !== token) return
-        if (totalNewLines > 0) {
-          toast(
-            fileList.length > 1
-              ? `已完成 ${fileList.length} 张图片识别，共 ${totalNewLines} 行文字`
-              : `识别到 ${totalNewLines} 行文字`,
-          )
-        } else {
-          toast('没有识别到文字，换一张更清晰的图再试')
-        }
+        if (totalNewLines === 0) toast('没有识别到文字，换一张更清晰的图再试')
       } catch (e) {
         if (batchTokenRef.current !== token) return
         const msg = e instanceof Error ? e.message : '识别失败'
         setError(msg)
-        toast(msg)
       } finally {
         if (batchTokenRef.current === token) {
           if (abortCtrlRef.current === controller) abortCtrlRef.current = null
@@ -519,7 +510,7 @@ export function OcrPage() {
       {error && (
         <section className="card p-4 border-danger/40 flex items-center justify-between gap-3 flex-wrap">
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] text-danger leading-relaxed">{error}</p>
+            <p role="alert" className="text-[13px] text-danger leading-relaxed">{error}</p>
             <p className="text-[11.5px] text-on-surface-2 mt-1 leading-relaxed">
               请检查网络连接或图片是否完整，异常模型缓存会自动清理重拉。
             </p>
