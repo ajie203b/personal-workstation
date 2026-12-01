@@ -265,6 +265,53 @@ describe('Fanqie requests', () => {
     await expect(result).resolves.toEqual(expected)
   })
 
+  it('finds partial titles in official topic cards for a short search', async () => {
+    platform.windows = true
+    tauriFetch.mockImplementation(async (input: string) => {
+      const url = new URL(input)
+      if (url.hostname === 'cn.bing.com') return new Response('<rss><channel /></rss>')
+      if (url.hostname === 'www.so.com') {
+        return new Response(`
+          <a data-mdurl="https://fanqienovel.com/keyword/7340373716616054836"><em>明朝</em>那些事儿插图版-番茄小说</a>
+          <a data-mdurl="https://fanqienovel.com/keyword/3781756">明朝历法危机-番茄小说</a>
+          <a data-mdurl="https://fanqienovel.com/keyword/1566995047">明朝好看的小说-番茄小说</a>`)
+      }
+      if (url.hostname === 'fanqienovel.com') {
+        const [bookId, title] = url.pathname.endsWith('/7340373716616054836')
+          ? ['7353686014830857278', '明朝三百年那些事儿']
+          : url.pathname.endsWith('/3781756') ? ['7022340867990555685', '明朝闲王'] : ['123456', '无关作品']
+        return new Response(`<title>明朝相关小说-番茄小说</title><div class="book-detail card">
+          <a class="book-title" href="/page/${bookId}"><h3>${title}</h3></a></div>`)
+      }
+      return Response.json({ data: { code: '0', data: { list: [] } } })
+    })
+    const { searchFanqieBooks } = await import('./fanqieFqweb')
+    await expect(searchFanqieBooks('明朝')).resolves.toMatchObject([
+      { title: '明朝三百年那些事儿' }, { title: '明朝闲王' },
+    ])
+  })
+
+  it('finds the canonical book by its verified former title even if primary sources fail', async () => {
+    platform.windows = true
+    tauriFetch.mockImplementation(async (input: string) => {
+      const url = new URL(input)
+      if (url.hostname === 'cn.bing.com' && url.searchParams.get('q')?.includes('/page')) {
+        return new Response(`<rss><channel><item><title>她上岸提分手我转身成领导秘书完整版在线免费阅读</title>
+          <link>https://fanqienovel.com/page/7648553540318661656</link></item></channel></rss>`)
+      }
+      return new Response('', { status: 503 })
+    })
+    const { searchFanqieBooks } = await import('./fanqieFqweb')
+    const onResults = vi.fn()
+    const expected = {
+      bookId: '7501902210347830334', title: '公考逆袭：从面试开始一路攀登', author: '元明小阳',
+      aliases: ['她上岸提分手，我转身成领导秘书'],
+    }
+    const result = await searchFanqieBooks('她上岸提分手 我转身成领导秘书', onResults)
+    expect(onResults.mock.calls[0]?.[0]).toMatchObject([expected])
+    expect(result[0]).toMatchObject(expected)
+  })
+
   it('looks up an author’s book cards when the book index has no author match', async () => {
     platform.windows = true
     tauriFetch.mockImplementation(async (input: string) => {

@@ -13,10 +13,11 @@ export function novelSearchScore(query: string): (item: SearchableNovel) => numb
   return ({ title, aliases = [], author = '', topics = [] }) => {
     if (!key || !title) return 0
     const name = compactNovelSearchText(title)
-    if (name === key) return 5
+    const alternateTitles = aliases.map(compactNovelSearchText)
+    if (name === key || alternateTitles.includes(key)) return 5
     if (name.startsWith(key)) return 4
     if (name.includes(key)) return 3
-    const otherNames = [...aliases, author].map(compactNovelSearchText)
+    const otherNames = [...alternateTitles, compactNovelSearchText(author)]
     if (otherNames.some((other) => other.includes(key))) return 2
     const related = [...otherNames, ...topics.map(compactNovelSearchText)]
     if (terms.every((term) => name.includes(term) || related.some((other) => other.includes(term)))) return 1

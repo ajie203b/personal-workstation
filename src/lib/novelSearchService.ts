@@ -121,7 +121,7 @@ export async function searchNovelSources(
     await Promise.race([
       Promise.all([
         runSource(() => searchFanqieBooks(keyword, items => { collect(items); update() }, requestSignal)),
-        runSource(() => searchFanqieCatalog(keyword, requestSignal)),
+        runSource(() => searchFanqieCatalog(keyword, requestSignal, items => { collect(items); update() })),
         runSource(() => search17kCatalog(keyword, requestSignal)),
         mapWithConcurrency(packs, PACK_CONCURRENCY, async pack => {
           if (requestSignal.aborted) return

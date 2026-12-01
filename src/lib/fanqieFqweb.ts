@@ -1,4 +1,5 @@
 import { isNative, isTauri } from './native'
+import { mapWithConcurrency } from './concurrency'
 import { BROWSER_UA, LOCAL_PROXY, httpText } from './http'
 import type { FanqieBookInfo, FanqieChapterMeta, FanqieRef } from './fanqie'
 import {
@@ -472,7 +473,7 @@ function extractSearchItems(raw: unknown): FanqieSearchItem[] {
         cover: str(o.thumb_url) || str(o.detail_page_thumb_url) || undefined,
         abstract: decodeHtmlEntities(str(o.abstract)) || undefined,
         status: completed ? '已完结' : '连载中',
-        wordCount: num(o.word_number),
+        wordCount: num(o.word_number) ?? num(o.word_count),
         chapterCount: num(o.serial_count) || num(o.chapter_number),
       })
       return
@@ -594,9 +595,25 @@ async function searchSoBooks(query: string, signal?: AbortSignal): Promise<Fanqi
   const url = new URL('https://www.so.com/s')
   url.searchParams.set('q', `site:fanqienovel.com ${query}`)
   const html = await fetchText(url.href, SEARCH_TIMEOUT, 'text/html', undefined, signal)
-  const links = html.matchAll(/<a\b[^>]*\bdata-mdurl=["']https?:\/\/(?:www\.)?fanqienovel\.com\/page\/(\d{6,20})(?:[/?#][^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)
-  const items = Array.from(links, ([, bookId, title]) => ({ bookId, title: stripIndexedTitle(titleText(title)) }))
-  return items
+  const links = html.matchAll(/<a\b[^>]*\bdata-mdurl=["']https?:\/\/(?:www\.)?fanqienovel\.com\/(page|keyword)\/(\d{6,20})(?:[/?#][^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)
+  const key = compact(query)
+  const items: FanqieSearchItem[] = []
+  const topics = new Set<string>()
+  for (const [, kind, bookId, title] of links) {
+    if (kind === 'page') items.push({ bookId, title: stripIndexedTitle(titleText(title)) })
+    else if (key.length <= 2 && compact(topicTitle(title)).includes(key)) topics.add(bookId)
+  }
+  const topicBooks = await mapWithConcurrency([...topics].slice(0, 6), 3, async id => {
+    try {
+      const book = await fetchTopicBook(id, signal)
+      if (!book || !compact(book.title).includes(key)) return []
+      return [{ bookId: book.bookId, title: book.title, author: book.author }]
+    } catch {
+      signal?.throwIfAborted()
+      return []
+    }
+  })
+  return [...items, ...topicBooks.flat()]
 }
 
 async function searchAuthorBooks(query: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
@@ -638,6 +655,15 @@ async function searchFqweb(query: string, signal?: AbortSignal): Promise<FanqieS
 
 const searchCache = new Map<string, { at: number; items: FanqieSearchItem[] }>()
 const SEARCH_TTL = 10 * 60_000
+const VERIFIED_FANQIE_ALIASES: FanqieSearchItem[] = [
+  {
+    // 官网话题 7551526397173450771 的同名帖子单独推荐了该作品，首章链接指向此书号。
+    bookId: '7501902210347830334',
+    title: '公考逆袭：从面试开始一路攀登',
+    author: '元明小阳',
+    aliases: ['她上岸提分手，我转身成领导秘书'],
+  },
+]
 
 function mergeSearchItem(items: Map<string, FanqieSearchItem>, item: FanqieSearchItem, score: (item: FanqieSearchItem) => number) {
   const previous = items.get(item.bookId)
@@ -666,7 +692,9 @@ export async function searchFanqieBooks(
   if (cached && Date.now() - cached.at < SEARCH_TTL) return cached.items
 
   const score = novelSearchScore(keyword)
-  const preview = new Map<string, FanqieSearchItem>()
+  const knownMatches = rankNovelSearchItems(keyword, VERIFIED_FANQIE_ALIASES)
+  const preview = new Map(knownMatches.map(item => [item.bookId, item]))
+  if (knownMatches.length) onResults?.(knownMatches)
   const collect = (requests: Promise<FanqieSearchItem[]>[]) => Promise.allSettled(requests.map(async (request) => {
     const found = await request
     if (!signal?.aborted && onResults && found.some((item) => score(item) > 0)) {
@@ -693,7 +721,7 @@ export async function searchFanqieBooks(
     sources.push(...await collect(fallback))
   }
   signal?.throwIfAborted()
-  if (sources.every((source) => source.status === 'rejected')) {
+  if (!knownMatches.length && sources.every((source) => source.status === 'rejected')) {
     const limited = sources.find((source) => source.status === 'rejected' && source.reason instanceof FqwebError && source.reason.code === 'RATE_LIMITED')
     if (limited?.status === 'rejected') throw limited.reason
     const corsErr = sources.find((source) => source.status === 'rejected' && (
@@ -702,7 +730,7 @@ export async function searchFanqieBooks(
     if (corsErr) throw new FqwebError('UNAVAILABLE', FANQIE_WEB_CORS_HINT)
     throw new FqwebError('UNAVAILABLE', '在线搜索暂时不可用')
   }
-  const byId = new Map<string, FanqieSearchItem>()
+  const byId = new Map(knownMatches.map(item => [item.bookId, item]))
   for (const source of sources) {
     if (source.status !== 'fulfilled') continue
     for (const item of source.value) mergeSearchItem(byId, item, score)
