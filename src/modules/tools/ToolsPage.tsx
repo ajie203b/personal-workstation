@@ -84,7 +84,7 @@ export function ToolsPage() {
           ? `本地 ${localBooks} 本`
           : undefined
 
-  const badgeFor = (t: ToolEntry): { text?: string; tone: string } => {
+  const statusBadgeFor = (t: ToolEntry): { text: string; tone: string } | undefined => {
     if (t.to === '/tools/fanqie' && fanqieBadge) {
       const tone = job?.phase === 'error'
         ? 'bg-danger/12 text-danger'
@@ -96,17 +96,10 @@ export function ToolsPage() {
     if (t.nativeOnly && !nativeClient) {
       return { text: '仅客户端', tone: 'bg-surface-3/90 text-on-surface-2' }
     }
-    if (t.badge) {
-      return {
-        text: t.badge,
-        tone: t.offline ? 'bg-ok/12 text-[color:var(--tool-badge-ok)]' : 'bg-primary-soft/80 text-primary',
-      }
-    }
-    return { tone: '' }
   }
 
   const toolCard = (t: ToolEntry, overlay = false) => {
-    const badge = badgeFor(t)
+    const badge = statusBadgeFor(t)
     return (
       <Link
         to={t.to}
@@ -125,7 +118,7 @@ export function ToolsPage() {
             <span className="text-[14.5px] font-semibold tracking-[-0.01em] leading-snug text-on-surface">
               {t.title}
             </span>
-            {badge.text && (
+            {badge && (
               <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium leading-none', badge.tone)}>
                 {badge.text}
               </span>
