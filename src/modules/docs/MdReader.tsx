@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, isValidElement, type ReactNode } from 'react'
 import { Check, Copy, X, ZoomIn, ZoomOut } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
-import { unified } from 'unified'
+import { unified, type Plugin } from 'unified'
 import remarkParse from 'remark-parse'
-import type { RootContent } from 'mdast'
+import type { Root, RootContent } from 'mdast'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeRaw from 'rehype-raw'
@@ -16,12 +16,13 @@ import { handleDocLink, transformDocUrl } from '@/lib/links'
 import { usePinch } from '@/lib/usePinch'
 import { remarkHighlight } from './mdHighlight'
 import { remarkWikiLinks } from './wikiLinks'
-import { MermaidBlock } from './MermaidBlock'
+import { MermaidBlock, prepareMermaidPrint } from './MermaidBlock'
 import { markdownTableRanges, normalizeMarkdown } from './markdownContent'
 import { MarkdownWordCount } from './MarkdownWordCount'
 import { markdownSchema, rehypeReaderStyles } from './markdownPlugins'
 import { collectTextAnchors, wrapText } from './reader/textAnchors'
 import { clearFindMarks, highlightDomMatches, normalizeQuery, setActiveFindMark } from './reader/docFind'
+import { viewportBlock } from './reader/viewportBlock'
 
 export interface MdSelectionInfo {
   text: string
@@ -37,6 +38,7 @@ interface Props {
   renderImage?: (src: string | undefined, alt: string | undefined) => ReactNode
   hash: string
   md: string
+  prepared?: PreparedMarkdown
   settings: DocSettings
   annotations: Annotation[]
   /** 深链定位：b7 / b7#annId */
@@ -66,12 +68,26 @@ function headingText(node: RootContent): string {
 
 /** Use the same parsed blocks as the reader, including recovered tables and fenced code. */
 export function parseMdBlocks(md: string): { headings: { level: number; text: string; blockIdx: number }[]; total: number } {
+  const { headings, total } = prepareMarkdown(md)
+  return { headings, total }
+}
+
+export interface PreparedMarkdown {
+  source: string
+  tree: Root
+  headings: { level: number; text: string; blockIdx: number }[]
+  total: number
+}
+
+export function prepareMarkdown(md: string): PreparedMarkdown {
+  const source = normalizeMarkdown(md)
+  const tree = blockParser.parse(source)
   const headings: { level: number; text: string; blockIdx: number }[] = []
-  const blocks = blockParser.parse(normalizeMarkdown(md)).children.filter((node) => node.type !== 'definition' && node.type !== 'footnoteDefinition')
+  const blocks = tree.children.filter((node) => node.type !== 'definition' && node.type !== 'footnoteDefinition')
   blocks.forEach((node, blockIdx) => {
     if (node.type === 'heading') headings.push({ level: node.depth, text: headingText(node).trim(), blockIdx })
   })
-  return { headings, total: blocks.length }
+  return { source, tree, headings, total: blocks.length }
 }
 
 /** 按 remark AST 切出顶层块原文（verbatim），并标记 TipTap 无法无损往返的复杂块。 */
@@ -111,14 +127,38 @@ export function splitMdBlocks(md: string): { source: string; complex: boolean }[
 
 /** MD 阅读器：块锚点渲染 + 沉浸排版 + 划词高亮 */
 export function MdReader({
-  hash, md, settings, annotations, jump, onSelection, onProgress, onRestored, scrollRef, initialTarget, onFontSizeChange, onLink, onWikiLink, renderImage, findQuery = '', findActive = 0, onFindState, onSelectAnnotation,
+  hash, md, prepared, settings, annotations, jump, onSelection, onProgress, onRestored, scrollRef, initialTarget, onFontSizeChange, onLink, onWikiLink, renderImage, findQuery = '', findActive = 0, onFindState, onSelectAnnotation,
 }: Props) {
-  const source = useMemo(() => normalizeMarkdown(md), [md])
+  const content = useMemo(() => prepared ?? prepareMarkdown(md), [md, prepared])
   const bodyRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = bodyRef.current
+    if (!root) return
+    let alive = true
+    let printing = false
+    const prepare = () => { void prepareMermaidPrint(root) }
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'p') return
+      if (printing) { event.preventDefault(); return }
+      const ready = prepareMermaidPrint(root)
+      if (!ready) return
+      event.preventDefault()
+      printing = true
+      void ready.then(() => { if (alive) window.print() }).finally(() => { printing = false })
+    }
+    window.addEventListener('beforeprint', prepare)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      alive = false
+      window.removeEventListener('beforeprint', prepare)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [content])
   const lastScrollTop = useRef(0)
   const lastJumpTs = useRef(0)
   const restoredRef = useRef(false)
   const lastReportedPct = useRef(-1)
+  const lastReportedBlock = useRef(-1)
   const lastWriteRef = useRef(0)
 
   // 双指缩放 = 改字号（正文重排，比整体放大清晰，也不需要横向拖动）
@@ -158,11 +198,8 @@ export function MdReader({
     if (!c || !body) return null
     const cr = c.getBoundingClientRect()
     if (cr.height <= 0) return null
-    const kids = Array.from(body.children) as HTMLElement[]
-    const hit = kids.find((k) => {
-      const r = k.getBoundingClientRect()
-      return r.height > 0 && r.bottom > cr.top + 8 && r.top < cr.bottom
-    }) ?? kids[0]
+    const hit = viewportBlock(c) ?? body.firstElementChild
+    if (!(hit instanceof HTMLElement)) return null
     if (!hit) return null
     const r = hit.getBoundingClientRect()
     const gap = r.top - cr.top
@@ -331,7 +368,7 @@ export function MdReader({
   }, [jump, annotations, scrollRef])
 
   // 滚动：双坐标保存 + 进度上报
-  const onScroll = useCallback(() => {
+  const reportScroll = useCallback(() => {
     const container = scrollRef.current
     const body = bodyRef.current
     if (!container || !body) return
@@ -340,15 +377,19 @@ export function MdReader({
     const pct = maxScroll > 0 ? Math.min(1, top / maxScroll) : 0
 
     // 当前块 = 视口上 1/3 处所在块
-    let current = 0
-    const kids = Array.from(body.children) as HTMLElement[]
-    for (const k of kids) {
-      if (k.offsetTop <= top + container.clientHeight * 0.3) current = Number(k.id.slice(1)) || 0
-      else break
+    const probe = top + container.clientHeight * 0.3
+    let lo = 0
+    let hi = body.children.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if ((body.children[mid] as HTMLElement).offsetTop <= probe) lo = mid + 1
+      else hi = mid
     }
+    const current = Math.max(0, lo - 1)
     const intPct = Math.round(pct * 100)
-    if (intPct !== lastReportedPct.current) {
+    if (intPct !== lastReportedPct.current || current !== lastReportedBlock.current) {
       lastReportedPct.current = intPct
+      lastReportedBlock.current = current
       onProgress(current, intPct / 100)
     }
 
@@ -360,7 +401,7 @@ export function MdReader({
     if (now - lastWriteRef.current < 500) return
     lastWriteRef.current = now
     if (delta < 3000) {
-      const block = kids.find((k) => Number(k.id.slice(1)) === current)
+      const block = body.children[current] as HTMLElement | undefined
       const ratio = block && block.offsetHeight > 0
         ? Math.min(1, Math.max(0, (top + container.clientHeight * 0.3 - block.offsetTop) / block.offsetHeight))
         : 0
@@ -369,6 +410,14 @@ export function MdReader({
       void saveScrollAndProgress(hash, top, null, pct)
     }
   }, [hash, onProgress, scrollRef])
+  const scrollFrame = useRef(0)
+  const reportRef = useRef(reportScroll)
+  reportRef.current = reportScroll
+  const onScroll = useCallback(() => {
+    if (scrollFrame.current) return
+    scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = 0; reportRef.current() })
+  }, [])
+  useEffect(() => () => cancelAnimationFrame(scrollFrame.current), [])
 
   // 划词检测（mouseup 与移动端 selectionchange/touchend 共用）
   const checkSelection = useCallback(() => {
@@ -443,6 +492,7 @@ export function MdReader({
         <div
           ref={bodyRef}
           className="md-body"
+          data-long-markdown={content.total >= 250 || undefined}
           onMouseUp={onMouseUp}
           onClick={(e) => {
             if (!onSelectAnnotation || window.getSelection()?.isCollapsed === false) return
@@ -464,7 +514,7 @@ export function MdReader({
             onSelectAnnotation(null)
           }}
         >
-          <MarkdownContent source={source} onLink={onLink} onWikiLink={onWikiLink} renderImage={renderImage} />
+          <MarkdownContent source={content.source} prepared={content} onLink={onLink} onWikiLink={onWikiLink} renderImage={renderImage} />
         </div>
       </div>
     </div>
@@ -517,7 +567,12 @@ function CodeBlockPre({ children }: { children?: ReactNode }) {
 }
 
 /** Keep parsing and DOM stable while typography, selection and toolbar state change. */
-export const MarkdownContent = memo(function MarkdownContent({ source, onLink, onWikiLink, renderImage }: Pick<Props, 'onLink' | 'onWikiLink' | 'renderImage'> & { source: string }) {
+export const MarkdownContent = memo(function MarkdownContent({ source, prepared, onLink, onWikiLink, renderImage }: Pick<Props, 'prepared' | 'onLink' | 'onWikiLink' | 'renderImage'> & { source: string }) {
+  const content = useMemo(() => prepared ?? prepareMarkdown(source), [prepared, source])
+  // Remark transforms mutate nodes. Keep the outline's tree reusable across renders.
+  const reuseTree = useMemo<Plugin>(() => function () {
+    this.parser = () => structuredClone(content.tree)
+  }, [content.tree])
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; scale: number } | null>(null)
 
   useEffect(() => {
@@ -532,7 +587,7 @@ export const MarkdownContent = memo(function MarkdownContent({ source, onLink, o
   return (
     <>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkHighlight, remarkWikiLinks, remarkMath]}
+        remarkPlugins={[reuseTree, remarkHighlight, remarkWikiLinks]}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSchema], rehypeReaderStyles, [rehypeKatex, { trust: false, strict: false, maxSize: 20, maxExpand: 1000 }]]}
         urlTransform={transformDocUrl}
         components={{
@@ -584,7 +639,7 @@ export const MarkdownContent = memo(function MarkdownContent({ source, onLink, o
           ),
         }}
       >
-        {normalizeMarkdown(source)}
+        {content.source}
       </ReactMarkdown>
 
       {lightbox && (

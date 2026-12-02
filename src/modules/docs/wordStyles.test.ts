@@ -1,8 +1,21 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { scopeWordStyles } from './wordStyles'
+import { scopeWordStyles, seedWordCounters } from './wordStyles'
 
 describe('Word stylesheet isolation', () => {
+  it('seeds following slices with the previous list counts and sublevel resets', () => {
+    const chunks = ['<p class="docx-num-2-0"></p><p class="docx-num-2-1"></p>',
+      '<p class="docx-num-2-0"></p>', '<p class="docx-num-2-1"></p>'].map((html) => {
+      const chunk = document.createElement('div')
+      chunk.innerHTML = html
+      return chunk
+    })
+    seedWordCounters(chunks, ':root { counter-reset: docx-num-2-0 3 docx-num-2-1 0; }')
+    expect(chunks.map((chunk) => chunk.style.getPropertyValue('counter-reset'))).toEqual([
+      'docx-num-2-0 3 docx-num-2-1 0', 'docx-num-2-0 4 docx-num-2-1 1', 'docx-num-2-0 5 docx-num-2-1 0',
+    ])
+  })
+
   it('scopes every selector, keeps safe document colors and native numbering counters', () => {
     const css = scopeWordStyles(':root { counter-reset: item; } .docx, p.title { color: red; font-weight: bold; } p.number:before { content: counter(item) ". "; counter-increment: item; }', 'word-test')
     expect(css).toContain('.word-test { counter-reset: item }')

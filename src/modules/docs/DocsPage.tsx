@@ -126,7 +126,6 @@ export function DocsPage() {
   }, [keyword])
   const fileRef = useRef<HTMLInputElement>(null)
   /** 全文搜索用小写副本缓存（hash → {indexedAt, lower}），避免每次改关键词都整篇 toLowerCase */
-  const lowerCache = useRef(new Map<string, { at: number; lower: string }>())
 
   const progressMap = useLiveQuery(
     async () => {
@@ -165,17 +164,11 @@ export function DocsPage() {
   const textHits = useLiveQuery(async () => {
     const kw = query.trim().toLowerCase()
     if (!kw || kw.length < 2) return {}
-    const rows = await db.docText.toArray()
     const map: Record<string, { count: number; snippet: string; seg?: number }> = {}
-    for (const r of rows) {
-      let entry = lowerCache.current.get(r.hash)
-      if (!entry || entry.at !== r.indexedAt) {
-        entry = { at: r.indexedAt, lower: r.text.toLowerCase() }
-        lowerCache.current.set(r.hash, entry)
-      }
-      const lower = entry.lower
+    await db.docText.each((r) => {
+      const lower = r.text.toLowerCase()
       const idx = lower.indexOf(kw)
-      if (idx === -1) continue
+      if (idx === -1) return
       let count = 0
       let pos = idx
       while (pos !== -1 && count < 500) { count++; pos = lower.indexOf(kw, pos + kw.length) }
@@ -190,7 +183,7 @@ export function DocsPage() {
       const start = Math.max(0, idx - 24)
       const snippet = (start > 0 ? '…' : '') + r.text.slice(start, idx + kw.length + 56).replace(/\s+/g, ' ') + '…'
       map[r.hash] = { count, snippet, seg }
-    }
+    })
     return map
   }, [query], {} as Record<string, { count: number; snippet: string; seg?: number }>)
 

@@ -97,6 +97,30 @@ it('首次同步遇到另一设备同时创建云端文件时重新合并双方�
   expect(dav.lastSyncJson()?.tasks.map(t => t.id).sort()).toEqual(['local', 'remote'])
 })
 
+it('同步的附件可以后台建索引，期间只查询旧索引的主键', async () => {
+  const hash = 'indexed-download'
+  const title = '后台索引'
+  const dav = fakeDav({
+    [SYNC_URL]: JSON.stringify({
+      app: 'personal-workstation', version: 4, tasks: [], settings: [], positions: [], annotations: [], bookmarks: [], focusSessions: [], folders: [], tombstones: [],
+      docs: [{ id: hash, hash, size: 5, kind: 'txt', title, addedAt: 1000 }],
+      blobMeta: [{ hash, type: 'text/plain' }],
+    }),
+    [BASE + '/blobs/' + hash + '.b64']: 'aGVsbG8=',
+  })
+  vi.stubGlobal('fetch', dav.fetchImpl)
+  const getFullRow = vi.spyOn(db.docText, 'get')
+  try {
+    expect((await syncNow()).blobsDown).toBe(1)
+    await vi.waitFor(async () => {
+      expect(await db.docText.where(':id').equals(hash).first()).toMatchObject({ text: 'hello' })
+    })
+    expect(getFullRow).not.toHaveBeenCalled()
+  } finally {
+    getFullRow.mockRestore()
+  }
+})
+
 it('同步同时下载四个小文件，再单独下载每个大文件', async () => {
   const small = ['small-1', 'small-2', 'small-3', 'small-4']
   const large = ['large-1', 'large-2']

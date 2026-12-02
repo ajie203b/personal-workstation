@@ -4,7 +4,7 @@ import type { Annotation, AnnotationTextAnchor, Doc } from '@/db/db'
 export type Selection =
   | { kind: 'md'; text: string; blockIdx: number; textAnchors?: AnnotationTextAnchor[]; popover: { left: number; y: number; below: boolean } }
   | { kind: 'pdf'; text: string; page: number; rects: { x: number; y: number; w: number; h: number }[]; popover: { left: number; y: number; below: boolean } }
-  | { kind: 'flow'; text: string; segIdx: number; textAnchors?: AnnotationTextAnchor[]; popover: { left: number; y: number; below: boolean } }
+  | { kind: 'flow'; text: string; segIdx: number; textAnchors?: AnnotationTextAnchor[]; segmentedFlow?: true; popover: { left: number; y: number; below: boolean } }
 
 /** 高亮四色：浮条、侧栏改色、阅读器包裹标记共用同一份顺序 */
 export const HL_COLORS = ['yellow', 'green', 'blue', 'red'] as const

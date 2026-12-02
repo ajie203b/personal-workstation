@@ -4,6 +4,7 @@ import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { getDocBlob, saveScrollAndProgress } from '@/db/docs'
+import { db } from '@/db/db'
 import { openExternal } from '@/lib/links'
 import { usePinch } from '@/lib/usePinch'
 import type { Annotation, DocSettings } from '@/db/db'
@@ -235,7 +236,7 @@ export function PdfReader({
       el.scrollTop = Math.max(0, anchor.ratio * max)
     } else if (
       prev &&
-      (prev.dispW !== dispW || prev.spreadActive !== spreadActive) &&
+      prev.metrics !== layoutMetrics &&
       (restoredRef.current || el.scrollTop > 4) &&
       el.clientHeight > 0
     ) {
@@ -314,26 +315,30 @@ export function PdfReader({
         if (!n || n < 1) throw new Error('这份 PDF 里没有可显示的页面')
         const ratioOf = async (i: number) => {
           const page = await pdf.getPage(i)
-          const vp = page.getViewport({ scale: 1 })
-          return vp.height / vp.width
+          try {
+            const vp = page.getViewport({ scale: 1 })
+            return vp.height / vp.width
+          } finally { page.cleanup() }
         }
         const same = (a: number, b: number) => Math.abs(a - b) < 1e-3
-        const allIdx = Array.from({ length: n }, (_, i) => i + 1)
         const probe = [...new Set([1, n, ...[0.25, 0.5, 0.75].map(fraction => Math.max(1, Math.round(n * fraction)))])].sort((a, b) => a - b)
         const prs = await Promise.all(probe.map(ratioOf))
-        const commit = (rs: number[]) => {
-          setNumPages(n)
-          setRatios(rs)
-        }
-        const uniform = prs.every((r) => same(r, prs[0]))
-        if (uniform) {
-          commit(Array.from({ length: n }, () => prs[0]))
-          const full = await Promise.all(allIdx.map(ratioOf))
-          if (full.some((r) => !same(r, prs[0]))) commit(full)
-        } else {
-          commit(await Promise.all(allIdx.map(ratioOf)))
-        }
+        if (pdfProxyRef.current !== pdf) return
+        const sampled = new Map(probe.map((page, i) => [page, prs[i]]))
+        const estimated = Array.from({ length: n }, (_, i) => sampled.get(i + 1) ?? prs[0])
+        setNumPages(n)
+        setRatios(estimated)
         setLoadPct(1)
+        void (async () => {
+          const full = [...estimated]
+          const unmeasured = full.map((_, i) => i + 1).filter((page) => !sampled.has(page))
+          for (let i = 0; i < unmeasured.length; i += 16) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            if (pdfProxyRef.current !== pdf) return
+            await Promise.all(unmeasured.slice(i, i + 16).map(async (page) => { full[page - 1] = await ratioOf(page) }))
+          }
+          if (pdfProxyRef.current === pdf && full.some((ratio, i) => !same(ratio, estimated[i]))) setRatios(full)
+        })().catch(() => { /* Keep usable estimated dimensions when a page fails to load. */ })
 
         const outlineItems: TocItem[] = []
         try {
@@ -360,9 +365,9 @@ export function PdfReader({
         } catch {
           /* 无大纲 */
         }
-        onLoaded(n, outlineItems)
+        if (pdfProxyRef.current === pdf) onLoaded(n, outlineItems)
       } catch (e) {
-        setLoadError(e instanceof Error && e.message ? `解析失败：${e.message}` : '这份 PDF 解析失败，可能已损坏。')
+        if (pdfProxyRef.current === pdf) setLoadError(e instanceof Error && e.message ? `解析失败：${e.message}` : '这份 PDF 解析失败，可能已损坏。')
       }
     },
     [onLoaded],
@@ -504,6 +509,12 @@ export function PdfReader({
   const renderWindow = containerW > 0 && containerW < 768 ? RENDER_WINDOW_NARROW : RENDER_WINDOW_WIDE
   const lo = Math.max(1, center - renderWindow - (spreadActive ? 1 : 0))
   const hi = Math.min(numPages, center + renderWindow + (spreadActive ? 1 : 0))
+  useEffect(() => {
+    setDrawn((current) => {
+      const kept = [...current].filter((page) => page >= lo && page <= hi)
+      return kept.length === current.size ? current : new Set(kept)
+    })
+  }, [lo, hi])
   const dark = settings.theme === 'night' || settings.theme === 'dusk'
 
   const scrollToPdfPage = useCallback((pageNumber: number) => {
@@ -519,9 +530,14 @@ export function PdfReader({
     if (pageNumber) scrollToPdfPage(pageNumber)
   }, [shotMode, scrollToPdfPage])
 
+  const readIndexedPages = useCallback(async () => {
+    if (localBlob) return
+    const row = await db.docText.get(hash)
+    if (row?.pdfTextLayerOrder && row.segmentUnit === 'page' && row.segments?.length === numPages) return row.segments
+  }, [hash, localBlob, numPages])
   const { pageWrappersRef, onRenderTextLayerSuccess, pageFindRects, activeFindMatch } = usePdfFind({
     data, pdfProxyRef, pageTextCacheRef, numPages, hasPageRatios: ratios.length > 0, lo, hi, dispW,
-    findQuery, findActive, onFindState, scrollRef, pageOffsets, pageH, setCenter,
+    findQuery, findActive, onFindState, scrollRef, pageOffsets, pageH, setCenter, readIndexedPages,
   })
 
   const annRects = useMemo(() => {

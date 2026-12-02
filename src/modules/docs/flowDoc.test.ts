@@ -3,6 +3,43 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { parseFlowDoc, splitTxtParagraphs } from './flowDoc'
 
+describe('long TXT chapter index', () => {
+  it('accepts punctuation and numbered chapter runs while skipping dates, lists and empty volume entries', async () => {
+    const lines = ['内嵌目录', '第一卷 空表', '第二卷 空表', '第8章 内嵌索引', '',
+      '第一卷 山海', '第1章 怎么可能！', '这一章的正文。', '2025 年初', '10. 一条普通列表项',
+      '第2章 他是谁？', '下一章的正文。', 'Chapter 3 Really?', '英文标题后的正文。']
+    const flow = await parseFlowDoc('txt', new Blob([lines.join('\n')]))
+    expect(flow.toc?.map((item) => item.title)).toEqual(['正文', '第一卷 山海', '第1章 怎么可能！', '第2章 他是谁？', 'Chapter 3 Really?'])
+
+    const numeric = Array.from({ length: 10 }, (_, i) => (i + 1) + '. 章节标题\n\n接下来是这一章的正文。').join('\n\n')
+    const numbered = await parseFlowDoc('txt', new Blob([numeric]))
+    expect(numbered.toc?.map((item) => item.title)).toEqual(Array.from({ length: 10 }, (_, i) => (i + 1) + '. 章节标题'))
+  })
+
+  it('indexes 1,800 mixed Chinese chapters and retains the volume and preamble', async () => {
+    const chapters = Array.from({ length: 1800 }, (_, i) => `第${i + 1}章 雨夜\r\n\u3000\u3000这是第 ${i + 1} 章的正文。\r\n`)
+    const raw = `书名\r\n第一卷 山海\r\n${chapters.join('')}`
+    const flow = await parseFlowDoc('txt', new Blob([raw]))
+    expect(flow.toc).toHaveLength(1802)
+    expect(flow.toc?.slice(0, 3).map(({ level, title, anchor }) => [level, title, anchor])).toEqual([
+      [0, '正文', 'f0'], [0, '第一卷 山海', 'f1'], [1, '第1章 雨夜', 'f2'],
+    ])
+    expect(flow.segments.at(-1)?.html).toContain('这是第 1800 章的正文。')
+    expect(flow.text === raw.replace(/\r\n/g, '\n')).toBe(true)
+  })
+
+  it('subdivides oversized sections and preserves long unbroken lines and markup as text', async () => {
+    const raw = '<em>' + '长'.repeat(20_000) + '</em>'
+    const flow = await parseFlowDoc('txt', new Blob([raw]))
+    expect(flow.segments.length).toBeGreaterThan(2)
+    expect(flow.segments.map((segment) => segment.text).join('')).toBe(raw)
+    expect(flow.segments.every((segment) => segment.text.length <= 8000)).toBe(true)
+    expect(flow.segments.slice(1).every((segment) => segment.continuation)).toBe(true)
+    expect(flow.segments[0].html).toContain('&lt;em&gt;')
+    expect(flow.segments[0].html).not.toContain('<em>')
+  })
+})
+
 // jsdom has no MathMLElement/CSSStyleDeclaration; real Chromium provides both.
 beforeAll(() => {
   Object.defineProperty(Element.prototype, 'style', {
@@ -37,6 +74,42 @@ async function makeEpub(chapterHtml: string): Promise<Blob> {
 }
 
 describe('parseFlowDoc(epub) 清洗', () => {
+  it('keeps EPUB 3 navigation hierarchy and loads distant spine entries only when requested', async () => {
+    const zip = new JSZip()
+    zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="book/content.opf"/></rootfiles></container>')
+    const names = Array.from({ length: 12 }, (_, i) => 'chapter' + i)
+    zip.file('book/content.opf', "<package><manifest><item properties='nav' href='toc.xhtml' id='nav'/>" +
+      names.map((name) => "<item href='text/" + name + ".xhtml' id='" + name + "'/>").join('') +
+      '</manifest><spine>' + names.map((name) => "<itemref idref='" + name + "'/>").join('') + '</spine></package>')
+    zip.file('book/toc.xhtml', '<nav epub:type="toc"><ol><li><a href="text/chapter0.xhtml">第一卷</a>'
+      + '<ol><li><a href="text/chapter11.xhtml#%E7%AB%A0">远处的章节</a></li></ol></li></ol></nav>')
+    for (const name of names) zip.file('book/text/' + name + '.xhtml', '<h2 id="章">' + name + '</h2><p>正文内容</p>')
+    const flow = await parseFlowDoc('epub', new Blob([await zip.generateAsync({ type: 'arraybuffer' })]))
+    expect(flow.segments).toHaveLength(12)
+    expect(flow.toc).toMatchObject([
+      { title: '第一卷', level: 0, anchor: 'f0', segIdx: 0 },
+      { title: '远处的章节', level: 1, segIdx: 11, fragment: '章' },
+    ])
+    expect(flow.segments[11].html).toBe('')
+    expect((await flow.segments[11].load?.())?.html).toContain('chapter11')
+    flow.dispose?.()
+  })
+
+  it('reads nested EPUB 2 NCX points when an EPUB 3 navigation document is absent', async () => {
+    const zip = new JSZip()
+    zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+    zip.file('book.opf', '<package><manifest><item id="n" href="toc.ncx"/><item id="c" href="text.xhtml"/>'
+      + '</manifest><spine toc="n"><itemref idref="c"/></spine></package>')
+    zip.file('toc.ncx', '<ncx><navMap><navPoint><navLabel><text>卷首</text></navLabel><content src="text.xhtml"/>'
+      + '<navPoint><navLabel><text>小节</text></navLabel><content src="text.xhtml#part"/></navPoint></navPoint></navMap></ncx>')
+    zip.file('text.xhtml', '<h2 id="part">小节</h2><p>正文内容</p>')
+    const flow = await parseFlowDoc('epub', new Blob([await zip.generateAsync({ type: 'arraybuffer' })]))
+    expect(flow.toc).toMatchObject([
+      { title: '卷首', level: 0, segIdx: 0 }, { title: '小节', level: 1, segIdx: 0, fragment: 'part' },
+    ])
+    flow.dispose?.()
+  })
+
   it('keeps a self-closing XHTML anchor empty without absorbing the following text', async () => {
     const blob = await makeEpub(
       '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
@@ -109,6 +182,15 @@ async function makeDocx(body: string): Promise<Blob> {
 }
 
 describe('Word formatting and equations', () => {
+  it('preserves all Word blocks while splitting a long section into bounded segments', async () => {
+    const paragraphs = Array.from({ length: 321 }, (_, i) => '<w:p><w:r><w:t>段落 ' + i + '。</w:t></w:r></w:p>')
+    const flow = await parseFlowDoc('docx', await makeDocx(paragraphs.join('')))
+    expect(flow.segments).toHaveLength(9)
+    const rendered = new DOMParser().parseFromString(flow.segments.map((item) => item.html).join(''), 'text/html')
+    expect(Array.from(rendered.querySelectorAll('.word-content article > p'), (part) => part.textContent))
+      .toEqual(Array.from({ length: 321 }, (_, i) => '段落 ' + i + '。'))
+  })
+
   it('preserves direct formatting, named character styles, paragraph and table shading', async () => {
     const doc = await parseFlowDoc('docx', await makeDocx(
       '<w:p><w:pPr><w:shd w:fill="FCE4D6"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="C00000"/><w:highlight w:val="yellow"/></w:rPr><w:t>直接格式</w:t></w:r>'

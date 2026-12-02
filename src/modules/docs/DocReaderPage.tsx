@@ -18,8 +18,8 @@ import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { recognizeImageDataUrl } from '@/modules/tools/ocr/ocrClient'
 import { CitationDialog } from './CitationDialog'
 import { exportAnnotatedPdf, exportAnnotationsToMarkdownFile } from './exportAnnotations'
-import { docMentionsTitle, findDocByWikiTarget } from './wikiLinks'
-import { MdReader, parseMdBlocks } from './MdReader'
+import { findDocByWikiTarget, normalizeWikiTitle } from './wikiLinks'
+import { MdReader, prepareMarkdown, type PreparedMarkdown } from './MdReader'
 import type { TocItem } from './PdfReader'
 import { parseFlowDoc, type FlowDoc } from './flowDoc'
 import { FLOW_KINDS, addBookmarkAt, locatorFor } from './reader/locator'
@@ -31,7 +31,7 @@ import { PanelHead, PanelSplitter, RightContent, TocContent } from './reader/Rea
 import { AnnotationTaskDialog } from './reader/AnnotationTaskDialog'
 import { ReaderToolbar } from './reader/ReaderToolbar'
 import { ReaderFindBar } from './reader/ReaderFindBar'
-import { HtmlDocumentPage } from './HtmlPreview'
+import { HtmlOriginalPage } from './HtmlPreview'
 import { FinishReadingDialog, PdfAnnotationPopover, ReaderMobileSheets, SelectionPopover } from './reader/ReaderOverlays'
 
 const PdfReader = lazy(() => import('./PdfReader').then((m) => ({ default: m.PdfReader })))
@@ -59,7 +59,6 @@ const READER_SKELETON = (
 export function DocReaderPage() {
   const { docId } = useParams()
   const doc = useDoc(docId)
-  if (doc?.kind === 'html') return <HtmlDocumentPage key={doc.hash} doc={doc} />
   return <StandardDocReader key={docId ?? 'missing'} doc={doc} docId={docId} />
 }
 
@@ -71,20 +70,6 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
   useDocumentPrintTitle(doc?.title)
   const annotations = useAnnotations(doc?.hash)
   const backlinks = useDocBacklinks(docId)
-  const docBacklinks = useLiveQuery(
-    async () => {
-      if (!doc?.title || !doc.id) return [] as Doc[]
-      const [docs, texts] = await Promise.all([db.docs.toArray(), db.docText.toArray()])
-      const textByHash = new Map(texts.map((t) => [t.hash, t.text]))
-      return docs.filter((other) => {
-        if (other.id === doc.id || other.deletedAt) return false
-        const body = textByHash.get(other.hash)
-        return Boolean(body && docMentionsTitle(body, doc.title))
-      })
-    },
-    [doc?.id, doc?.title],
-    [] as Doc[],
-  )
 
   const handleWikiLink = useCallback((target: string) => {
     void db.docs.toArray().then((docs) => {
@@ -127,8 +112,12 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
   } = useReaderLayout(doc?.id, scrollRef)
 
   const [content, setContent] = useState<
-    { kind: 'pdf'; data: ArrayBuffer } | { kind: 'md'; md: string } | { kind: 'flow'; data: FlowDoc } | null
+    { kind: 'pdf'; data: ArrayBuffer } | { kind: 'md'; md: string; prepared: PreparedMarkdown } | { kind: 'flow'; data: FlowDoc } | null
   >(null)
+  const [htmlSource, setHtmlSource] = useState<string>()
+  const [showOriginalHtml, setShowOriginalHtml] = useState(false)
+  const [htmlTarget, setHtmlTarget] = useState<{ segIdx: number; ratio: number } | null>(null)
+  const [htmlPreviousJump, setHtmlPreviousJump] = useState<number>()
   const [toc, setToc] = useState<TocItem[]>([])
   const [mdHeadings, setMdHeadings] = useState<{ level: number; text: string; blockIdx: number }[]>([])
   const [numPages, setNumPages] = useState(0)
@@ -165,6 +154,13 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
 
   const [leftTab, setLeftTab] = useState<'toc' | 'marks'>('toc')
   const [rightTab, setRightTab] = useState<'anns' | 'backlinks'>('anns')
+  const docBacklinks = useLiveQuery(async () => {
+    if (!doc?.title) return [] as Doc[]
+    const title = normalizeWikiTitle(doc.title)
+    if (!title) return [] as Doc[]
+    const hashes = await db.docText.where('outlinks').equals(title).primaryKeys()
+    return db.docs.where('hash').anyOf(hashes).filter((other) => other.id !== doc.id && !other.deletedAt).toArray()
+  }, [doc?.id, doc?.title], [] as Doc[])
   const [mobilePanel, setMobilePanel] = useState<'toc' | 'anns' | null>(null)
   const restoredShown = useRef(false)
   const [finishAsk, setFinishAsk] = useState<Task[] | null>(null)
@@ -200,6 +196,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
   }, [])
 
   useEffect(() => {
+    if (showOriginalHtml) return
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
         e.preventDefault()
@@ -217,7 +214,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showSettings, findOpen, selectedPdfAnn, shotMode])
+  }, [showSettings, findOpen, selectedPdfAnn, shotMode, showOriginalHtml])
 
   // 载入文档内容（依赖 doc.id 原始值，避免 liveQuery 对象身份变化引发重载循环）
   const docContentId = doc?.id
@@ -230,6 +227,10 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
     if (!docContentId || !docHash || !docKind) return
     let alive = true
     setContent(null)
+    setHtmlSource(undefined)
+    setShowOriginalHtml(false)
+    setHtmlTarget(null)
+    setHtmlPreviousJump(undefined)
     setLoadFail(null)
     setToc([])
     setActiveTocAnchor('')
@@ -248,12 +249,23 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
         if (docKind === 'pdf') {
           setContent({ kind: 'pdf', data: new ArrayBuffer(0) })
         } else if (FLOW_KINDS.includes(docKind)) {
-          const flow = await parseFlowDoc(docKind, blob)
+          let flow: FlowDoc
+          if (docKind === 'html') {
+            const text = await readDocumentText(blob)
+            if (!alive) return
+            const { prepareHtmlReader } = await import('./htmlArticle')
+            if (!alive) return
+            const { article, preferOriginal } = prepareHtmlReader(text)
+            setHtmlSource(text)
+            setShowOriginalHtml(preferOriginal || !article)
+            if (!article) return
+            flow = article
+          } else flow = await parseFlowDoc(docKind, blob)
           if (!alive) { flow.dispose?.(); return }
           flowRef.current = flow
           setToc(
             flow.toc?.length
-              ? flow.toc.map((t) => ({ level: t.level, title: t.title, page: 1, anchor: t.anchor }))
+              ? flow.toc.map((t) => ({ level: t.level, title: t.title, page: (t.segIdx ?? Number(/^f(\d+)/.exec(t.anchor)?.[1] ?? 0)) + 1, anchor: t.anchor }))
               : flow.segments.map((s, i) => ({ level: 0, title: s.title ?? `第 ${i + 1} 段`, page: i + 1 })),
           )
           setActiveTocAnchor(flow.toc?.[0]?.anchor ?? '')
@@ -262,8 +274,9 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
           if (await repairHtmlKind({ id: docContentId, hash: docHash, kind: docKind }, blob)) return
           const text = await readDocumentText(blob)
           if (!alive) return
-          setMdHeadings(parseMdBlocks(text).headings)
-          setContent({ kind: 'md', md: text })
+          const prepared = prepareMarkdown(text)
+          setMdHeadings(prepared.headings)
+          setContent({ kind: 'md', md: text, prepared })
         }
       } catch (e) {
         if (!alive) return
@@ -438,6 +451,11 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
   const findPending = findQuery !== debouncedFindQuery
   const activeFindQuery = findOpen && !findPending ? debouncedFindQuery : ''
 
+  if (showOriginalHtml && htmlSource !== undefined) {
+    return <HtmlOriginalPage title={doc.title} source={htmlSource} onBack={() => navigate('/docs')}
+      onRead={content?.kind === 'flow' ? () => setShowOriginalHtml(false) : undefined} />
+  }
+
   return (
     <div
       className="h-full flex flex-col bg-surface"
@@ -476,7 +494,10 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
         onTogglePanel={toggleReaderPanel}
         mobilePanel={mobilePanel}
         onOpenMobilePanel={setMobilePanel}
-        onBack={() => morphClose(() => document.getElementById(`doc-${doc.id}`), () => navigate('/docs'))}
+        onBack={() => {
+          if (content?.kind === 'flow' && content.data.segments.length > 80) navigate('/docs')
+          else morphClose(() => document.getElementById(`doc-${doc.id}`), () => navigate('/docs'))
+        }}
         onBookmark={addCurrentBookmark}
         onEdit={() => navigate(`/docs/edit/${doc.id}`)}
         onShare={shareDoc}
@@ -500,6 +521,20 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
               : undefined
         }
       />
+
+      {htmlSource !== undefined && <div className="shrink-0 flex justify-end border-b border-outline/60 px-3 py-1">
+        <button type="button" className="chrome-button rounded-lg px-3 py-1.5 text-sm" onClick={() => {
+          const view = scrollRef.current
+          const body = view?.querySelector<HTMLElement>('[data-seg="0"]')
+          if (view && body?.offsetHeight) {
+            const inside = view.getBoundingClientRect().top - body.getBoundingClientRect().top
+            setHtmlTarget({ segIdx: 0, ratio: Math.min(1, Math.max(0, inside / body.offsetHeight)) })
+          }
+          setHtmlPreviousJump(jump?.ts)
+          setFindOpen(false)
+          setShowOriginalHtml(true)
+        }}>原始网页</button>
+      </div>}
 
       {citationOpen && <CitationDialog doc={doc} onClose={() => setCitationOpen(false)} />}
       <ReaderFindBar
@@ -595,6 +630,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
             <MdReader
               hash={doc.hash}
               md={content.md}
+              prepared={content.prepared}
               settings={settings}
               annotations={annotations}
               jump={jump}
@@ -657,7 +693,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
                 flow={content.data}
                 settings={settings}
                 annotations={annotations}
-                jump={jump}
+                jump={jump?.ts === htmlPreviousJump ? null : jump}
                 onSelection={(sel) => {
                   if (sel) setSelectedPdfAnn(null)
                   setSelection(sel ? { kind: 'flow', ...sel } : null)
@@ -671,7 +707,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
                 onLoaded={(n) => setNumPages(n)}
                 onActiveAnchor={setActiveTocAnchor}
                 scrollRef={scrollRef}
-                initialTarget={(initialTarget as { segIdx: number; ratio: number } | null)?.segIdx != null ? (initialTarget as { segIdx: number; ratio: number }) : null}
+                initialTarget={htmlTarget ?? (initialTarget && 'segIdx' in initialTarget ? initialTarget : null)}
                 onFontSizeChange={(px) => updateSettings({ fontSize: px })}
                 findQuery={activeFindQuery}
                 findActive={findActive}

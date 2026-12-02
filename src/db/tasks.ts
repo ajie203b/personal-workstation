@@ -7,6 +7,7 @@ import { syncTaskNotification } from '@/lib/notify'
 import { markDeleted } from '@/lib/tombstones'
 import { validateSnapshot } from './snapshotSchema'
 import { packMathNote, unpackMathNote, type PackedMathNote } from '@/modules/tools/mathnotes/backupCodec'
+import { indexWikiLinks } from '@/modules/docs/wikiLinks'
 
 export interface NewTaskInput {
   /** 小组件离线队列用固定 id 去重；普通新建不传，自动生成 */
@@ -606,7 +607,7 @@ async function writeAll(raw: unknown, mode: ImportMode, scopes?: readonly Backup
       if (has('aiSessions')) await db.aiSessions.bulkPut(data.aiSessions as AiSession[])
       if (has('aiMessages')) await db.aiMessages.bulkPut(data.aiMessages as AiMessage[])
       if (has('aiUsage')) await db.aiUsage.bulkPut(data.aiUsage as AiUsageRow[])
-      if (has('docText')) await db.docText.bulkPut(data.docText as DocText[])
+      if (has('docText')) await db.docText.bulkPut((data.docText as DocText[]).map((row) => ({ ...row, outlinks: indexWikiLinks(row.text) })))
       if (has('focusSessions')) {
         const list = data.focusSessions as FocusSession[]
         await db.focusSessions.bulkPut(list)

@@ -94,6 +94,33 @@ describe('PPTX DOMParser extraction', () => {
     expect(extracted.segmentUnit).toBe('slide')
     expect(extracted.segments).toEqual(['Hello World & <PPTX> Second line Tabbed 第二段'])
   })
+
+  it('uses presentation order and reads tables and embedded images lazily', async () => {
+    const zip = new JSZip()
+    const slides = Array.from({ length: 10 }, (_, i) => i + 1).reverse()
+    const relation = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    zip.file('ppt/presentation.xml', '<p:presentation xmlns:p="urn:test" xmlns:r="' + relation + '"><p:sldIdLst>'
+      + slides.map((i) => '<p:sldId r:id="s' + i + '"/>').join('') + '</p:sldIdLst></p:presentation>')
+    zip.file('ppt/_rels/presentation.xml.rels', '<Relationships>'
+      + slides.map((i) => '<Relationship Id="s' + i + '" Type="' + relation + '/slide" Target="slides/slide' + i + '.xml"/>').join('') + '</Relationships>')
+    for (const i of slides) zip.file('ppt/slides/slide' + i + '.xml', i === 10
+      ? '<p:sld xmlns:p="urn:test" xmlns:r="' + relation + '" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        + '<p:pic><p:cNvPr descr="截图 &quot;A&quot;"/><a:blip r:embed="pic"/></p:pic>'
+        + '<a:tbl><a:tr><a:tc gridSpan="2"><a:txBody><a:p><a:r><a:t>合并单元格</a:t></a:r></a:p></a:txBody></a:tc>'
+        + '<a:tc hMerge="1"/></a:tr></a:tbl></p:sld>'
+      : SAMPLE_SLIDE_XML)
+    zip.file('ppt/slides/_rels/slide10.xml.rels', '<Relationships><Relationship Id="pic" Type="' + relation + '/image" Target="../media/pixel.png"/></Relationships>')
+    zip.file('ppt/media/pixel.png', new Uint8Array([1, 2, 3]))
+    const blob = new Blob([await zip.generateAsync({ type: 'arraybuffer' })])
+    const flow = await parseFlowDoc('pptx', blob)
+    expect(flow.segments).toHaveLength(10)
+    expect(flow.segments[0].html).toBe('')
+    const first = await flow.segments[0].load?.()
+    expect(first?.html).toContain('data-epub-src="ppt/media/pixel.png"')
+    expect(first?.html).toContain('alt="截图 &quot;A&quot;"')
+    expect(first?.html).toContain('<td colspan="2" rowspan="1"><p>合并单元格</p></td>')
+    expect((await extractDocText('pptx', blob)).segments?.[0]).toBe('合并单元格')
+  })
 })
 
 describe('Word heading hierarchy & FlowDoc TOC', () => {

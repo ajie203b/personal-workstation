@@ -1,66 +1,77 @@
-const DRAWINGML_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+import type { Element } from '@xmldom/xmldom'
+import { parseDocumentXml, xmlChildren, xmlElements } from './documentXml'
 
-function isDrawingNode(el: Element, local: string): boolean {
-  if (el.localName !== local) return false
-  return !el.namespaceURI || el.namespaceURI === DRAWINGML_NS || el.tagName.startsWith('a:')
+const DRAWINGML_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+
+function isDrawingNode(el: Element, name: string): boolean {
+  return el.localName === name && (!el.namespaceURI || el.namespaceURI === DRAWINGML_NS || el.tagName.startsWith('a:'))
 }
 
 function readParagraphText(paragraph: Element): string {
   let out = ''
-  const walk = (node: Node) => {
-    if (node.nodeType !== Node.ELEMENT_NODE) return
-    const el = node as Element
-    if (isDrawingNode(el, 't')) {
-      out += el.textContent ?? ''
-      return
-    }
-    if (isDrawingNode(el, 'br')) {
-      out += '\n'
-      return
-    }
-    if (isDrawingNode(el, 'tab')) {
-      out += ' '
-      return
-    }
-    for (const child of Array.from(el.childNodes)) walk(child)
+  const walk = (el: Element) => {
+    if (isDrawingNode(el, 't')) out += el.textContent ?? ''
+    else if (isDrawingNode(el, 'br')) out += '\n'
+    else if (isDrawingNode(el, 'tab')) out += ' '
+    else for (const child of xmlChildren(el)) walk(child)
   }
-  for (const child of Array.from(paragraph.childNodes)) walk(child)
+  walk(paragraph)
   return out.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim()
 }
 
-/**
- * Parse slide XML into paragraph strings via DOMParser so `<a:t xml:space="preserve">`
- * and XML entities (`&amp;`, `&lt;`, etc.) are decoded accurately.
- */
-export function parsePptxSlideParagraphs(xml: string): string[] {
-  const doc = new DOMParser().parseFromString(xml, 'application/xml')
-  if (doc.querySelector('parsererror')) return []
+export type SlideBlock =
+  | { kind: 'paragraph'; text: string }
+  | { kind: 'image'; relationId: string; alt: string }
+  | { kind: 'table'; rows: SlideCell[][] }
+
+interface SlideCell { paragraphs: string[]; colSpan: number; rowSpan: number }
+
+export function parsePptxSlide(xml: string): SlideBlock[] {
+  const root = parseDocumentXml(xml)?.documentElement
+  if (!root) return []
+  const blocks: SlideBlock[] = []
+  const walk = (el: Element) => {
+    if (isDrawingNode(el, 'p') || isDrawingNode(el, 't')) {
+      const text = isDrawingNode(el, 'p') ? readParagraphText(el) : (el.textContent ?? '').trim()
+      if (text) blocks.push({ kind: 'paragraph', text })
+      return
+    }
+    if (isDrawingNode(el, 'tbl')) {
+      const span = (cell: Element, name: string) => Math.min(100, Math.max(1, Math.trunc(Number(cell.getAttribute(name))) || 1))
+      const rows = xmlChildren(el, 'tr').map((row) => xmlChildren(row, 'tc')
+        .filter((cell) => !/^(1|true)$/i.test(cell.getAttribute('hMerge') ?? '') && !/^(1|true)$/i.test(cell.getAttribute('vMerge') ?? ''))
+        .map((cell) => ({
+          paragraphs: xmlElements(cell, 'p').filter((p) => isDrawingNode(p, 'p')).map(readParagraphText).filter(Boolean),
+          colSpan: span(cell, 'gridSpan'), rowSpan: span(cell, 'rowSpan'),
+        })))
+      if (rows.length) blocks.push({ kind: 'table', rows })
+      return
+    }
+    if (el.localName === 'pic') {
+      const blip = xmlElements(el, 'blip')[0]
+      const relationId = blip?.getAttributeNS(REL_NS, 'embed') || blip?.getAttribute('r:embed')
+      const metadata = xmlElements(el, 'cNvPr')[0]
+      if (relationId) blocks.push({ kind: 'image', relationId, alt: metadata?.getAttribute('descr') || metadata?.getAttribute('name') || '幻灯片图片' })
+      return
+    }
+    for (const child of xmlChildren(el)) walk(child)
+  }
+  walk(root)
+  return blocks
+}
+
+export function slideBlockParagraphs(blocks: readonly SlideBlock[]): string[] {
   const paragraphs: string[] = []
-  const seenParagraphs = new Set<Element>()
-
-  for (const el of Array.from(doc.getElementsByTagName('*'))) {
-    if (!isDrawingNode(el, 'p')) continue
-    seenParagraphs.add(el)
-    const text = readParagraphText(el)
-    if (text) paragraphs.push(text)
-  }
-
-  for (const el of Array.from(doc.getElementsByTagName('*'))) {
-    if (!isDrawingNode(el, 't')) continue
-    let parent = el.parentElement
-    let insideParagraph = false
-    while (parent) {
-      if (seenParagraphs.has(parent)) {
-        insideParagraph = true
-        break
-      }
-      parent = parent.parentElement
-    }
-    if (!insideParagraph) {
-      const text = (el.textContent ?? '').replace(/[ \t]+/g, ' ').trim()
-      if (text) paragraphs.push(text)
+  for (const block of blocks) {
+    if (block.kind === 'paragraph') paragraphs.push(block.text)
+    if (block.kind === 'table') {
+      for (const row of block.rows) for (const cell of row) paragraphs.push(...cell.paragraphs)
     }
   }
-
   return paragraphs
+}
+
+export function parsePptxSlideParagraphs(xml: string): string[] {
+  return slideBlockParagraphs(parsePptxSlide(xml))
 }

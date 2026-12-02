@@ -1,7 +1,11 @@
 import type { DocKind } from '@/db/db'
 import { sanitizeHtmlBody } from '@/lib/sanitizeHtml'
 import { readDocumentText } from '@/lib/readDocumentText'
-import { parsePptxSlideParagraphs } from '@/lib/pptxXml'
+import { domFindText } from './reader/docFind'
+import { parsePptxSlide, slideBlockParagraphs } from '@/lib/pptxXml'
+import { pptxRelationships, pptxSlidePaths } from '@/lib/pptxPackage'
+import { indexTxt, type TxtSlice } from './txtChapters'
+import { epubDirectory, findZipEntry, readEpubPackage, resolveZipPath, type EpubZip } from './epubPackage'
 
 /**
  * 流式文档解析（v1.3）：EPUB / DOCX / PPTX / TXT → 统一段落模型，
@@ -18,12 +22,22 @@ export interface FlowSegment {
   html: string
   /** 纯文本（搜索索引用） */
   text: string
+  charCount?: number
+  continuation?: boolean
+  lineCount?: number
+  /** Lazily decoded chapters are loaded by the reader or by in-document search. */
+  load?: () => Promise<FlowSegment>
+  /** Text with the same paragraph breaks and title as the rendered segment. */
+  searchText?: () => string
+  searchBodyText?: string
 }
 
 export interface FlowTocItem {
   level: number
   title: string
   anchor: string
+  segIdx?: number
+  fragment?: string
 }
 
 export interface FlowDoc {
@@ -33,10 +47,14 @@ export interface FlowDoc {
   text: string
   /** Parsed and scoped Word CSS, never raw styles from the input document. */
   styles?: string
+  format?: 'txt' | 'docx' | 'epub'
+  /** Old versions stored a single segment for this format. */
+  splitFromSingle?: boolean
   /** Optional intra-document outline (e.g. Word heading hierarchy). */
   toc?: FlowTocItem[]
   /** EPUB 图片按需取：path 来自 data-epub-src，返回 blob URL */
   resolveImage?: (path: string) => Promise<string | null>
+  releaseImage?: (path: string) => void
   /** 释放解析过程创建的 blob URL（文档关闭时调用，防内存泄漏） */
   dispose?: () => void
 }
@@ -63,30 +81,6 @@ export async function parseFlowDoc(kind: DocKind, blob: Blob): Promise<FlowDoc> 
 
 /* ---- EPUB：JSZip 按 spine 解析章节（图片按需加载，打开时不读全部资源） ---- */
 
-/** 以 zip 根为基准解析相对路径，并在 zip 内做大小写/URL 编码容错匹配 */
-function resolveZipPath(baseDir: string, src: string): string {
-  const clean = src.split('#')[0].split('?')[0]
-  const parts = (baseDir + clean).split('/')
-  const stack: string[] = []
-  for (const p of parts) {
-    if (!p || p === '.') continue
-    if (p === '..') stack.pop()
-    else stack.push(p)
-  }
-  return stack.join('/')
-}
-
-function findZipEntry(zip: { files: Record<string, unknown> }, path: string): string | null {
-  if (zip.files[path]) return path
-  const decoded = decodeURIComponent(path)
-  if (zip.files[decoded]) return decoded
-  const lower = decoded.toLowerCase()
-  const hit = Object.keys(zip.files).find((k) => k.toLowerCase() === lower)
-  return hit ?? null
-}
-
-type Zip = Awaited<ReturnType<typeof import('jszip')['loadAsync']>>
-
 /** 1×1 透明 GIF：图片真正进入视口前先占位，避免长按/点击拿到坏图 */
 const EPUB_IMG_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
 
@@ -95,6 +89,8 @@ function imageMime(path: string): string {
   if (/\.gif$/i.test(path)) return 'image/gif'
   if (/\.svg$/i.test(path)) return 'image/svg+xml'
   if (/\.webp$/i.test(path)) return 'image/webp'
+  if (/\.bmp$/i.test(path)) return 'image/bmp'
+  if (/\.avif$/i.test(path)) return 'image/avif'
   return 'image/jpeg'
 }
 
@@ -187,8 +183,8 @@ function normalizeEpubLayout(body: Element): void {
  * 图片先改写成 data-epub-src 占位，由 FlowReader 用 IntersectionObserver 按需取。
  * 旧实现会在打开时逐张解压整本 EPUB 的图片，图多的书首屏要等所有字节读完。
  */
-function prepareEpubImages(doc: Document, chapterPath: string, zip: Zip): void {
-  const baseDir = chapterPath.includes('/') ? chapterPath.slice(0, chapterPath.lastIndexOf('/') + 1) : ''
+function prepareEpubImages(doc: Document, chapterPath: string, zip: EpubZip): void {
+  const baseDir = epubDirectory(chapterPath)
   for (const el of Array.from(doc.querySelectorAll('img[src]'))) {
     const src = el.getAttribute('src')
     if (!src) continue
@@ -224,71 +220,96 @@ function parseEpubChapter(parser: DOMParser, raw: string): Document {
 async function parseEpub(blob: Blob): Promise<FlowDoc> {
   const JSZip = (await import('jszip')).default
   const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-  const urls: string[] = []
-  const imageCache = new Map<string, string>()
-
-  const container = await zip.file('META-INF/container.xml')?.async('string')
-  let opfPath = ''
-  if (container) {
-    const m = container.match(/full-path="([^"]+)"/)
-    if (m) opfPath = m[1]
+  const { paths, toc } = await readEpubPackage(zip)
+  const titleBySegment = new Map<number, string>()
+  for (const item of toc) {
+    if (item.segIdx !== undefined && !titleBySegment.has(item.segIdx)) titleBySegment.set(item.segIdx, item.title)
   }
-
-  let chapterPaths: string[] = []
-  if (opfPath && zip.file(opfPath)) {
-    const opf = await zip.file(opfPath)!.async('string')
-    const baseDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : ''
-    const manifest = new Map<string, string>()
-    for (const m of opf.matchAll(/<item\b[^>]*?\bid="([^"]+)"[^>]*?\bhref="([^"]+)"[^>]*?\/?>/g)) manifest.set(m[1], m[2])
-    for (const m of opf.matchAll(/<itemref\b[^>]*?\bidref="([^"]+)"[^>]*?\/?>/g)) {
-      const href = manifest.get(m[1])
-      if (href) chapterPaths.push(baseDir + href.replace(/^\.\//, ''))
-    }
-  }
-  if (!chapterPaths.length) {
-    chapterPaths = Object.keys(zip.files).filter((p) => /\.x?html?$/i.test(p)).sort()
-  }
-
-  const segments: FlowSegment[] = []
   const parser = new DOMParser()
-  for (const path of chapterPaths) {
-    const entry = findZipEntry(zip, path) ?? findZipEntry(zip, decodeURIComponent(path))
-    if (!entry) continue
+  const loadChapter = async (entry: string, i: number): Promise<FlowSegment> => {
     const raw = await zip.file(entry)!.async('string')
     const doc = parseEpubChapter(parser, raw)
     const text = docToText(doc)
     const h = doc.querySelector('h1,h2,h3')
-    const title = h?.textContent?.trim() || `第 ${segments.length + 1} 章`
+    const title = h?.textContent?.trim() || titleBySegment.get(i) || `第 ${i + 1} 章`
     prepareEpubImages(doc, entry, zip)
     normalizeEpubLayout(doc.body)
-    if (!text && !doc.querySelector('img')) continue
     const html = sanitizeHtmlBody(doc.body)
-    segments.push({ title, html, text })
+    return { title, html, text, searchBodyText: domFindText(doc.body) }
   }
-  if (!segments.length) throw new Error('EPUB 解析为空')
+  const lazy = paths.length > 8 || blob.size > 2_000_000
+  const chapters = new Map<number, Promise<FlowSegment>>()
+  const segments = lazy ? paths.map((entry, i): FlowSegment => ({
+    title: titleBySegment.get(i) ?? `第 ${i + 1} 章`, html: '', text: '',
+    load: () => {
+      const chapter = chapters.get(i) ?? loadChapter(entry, i).catch((error: unknown) => { chapters.delete(i); throw error })
+      chapters.delete(i)
+      chapters.set(i, chapter)
+      if (chapters.size > 12) chapters.delete(chapters.keys().next().value!)
+      return chapter
+    },
+  })) : await Promise.all(paths.map(loadChapter))
+  if (!segments.length || !lazy && !segments.some((segment) => segment.text || /<img\b/.test(segment.html))) throw new Error('EPUB 解析为空')
 
-  const resolveImage = async (path: string): Promise<string | null> => {
-    const cached = imageCache.get(path)
-    if (cached) return cached
-    const file = zip.file(path)
-    if (!file) return null
-    try {
-      const blob = new Blob([await file.async('arraybuffer')], { type: imageMime(path) })
-      const url = URL.createObjectURL(blob)
-      urls.push(url)
-      imageCache.set(path, url)
-      return url
-    } catch {
-      return null
+  const images = createArchiveImageCache(zip)
+  return {
+    unit: 'chapter',
+    format: 'epub',
+    segments,
+    text: lazy ? '' : segments.map((s) => s.text).join('\n'),
+    toc: toc.length ? toc : undefined,
+    ...images,
+    dispose: () => { images.dispose(); chapters.clear() },
+  }
+}
+
+function createArchiveImageCache(zip: EpubZip) {
+  let disposed = false
+  type CachedImage = { refs: number; url?: string; pending: Promise<string | null> }
+  const imageCache = new Map<string, CachedImage>()
+  const pruneImages = () => {
+    if (imageCache.size <= 48) return
+    for (const [path, image] of imageCache) {
+      if (image.refs || !image.url) continue
+      URL.revokeObjectURL(image.url)
+      imageCache.delete(path)
+      if (imageCache.size <= 48) break
     }
+  }
+  const resolveImage = (path: string): Promise<string | null> => {
+    const file = zip.file(path)
+    if (!file || disposed) return Promise.resolve(null)
+    let image = imageCache.get(path)
+    if (!image) {
+      const entry: CachedImage = {
+        refs: 0,
+        pending: file.async('arraybuffer').then((bytes) => {
+          if (disposed) return null
+          entry.url = URL.createObjectURL(new Blob([bytes], { type: imageMime(path) }))
+          pruneImages()
+          return entry.url
+        }).catch(() => { imageCache.delete(path); return null }),
+      }
+      image = entry
+    }
+    image.refs++
+    imageCache.delete(path)
+    imageCache.set(path, image)
+    return image.pending
   }
 
   return {
-    unit: 'chapter',
-    segments,
-    text: segments.map((s) => s.text).join('\n'),
     resolveImage,
-    dispose: () => { for (const u of urls) { try { URL.revokeObjectURL(u) } catch { /* ignore */ } } },
+    releaseImage: (path: string) => {
+      const image = imageCache.get(path)
+      if (image && image.refs > 0) image.refs--
+      pruneImages()
+    },
+    dispose: () => {
+      disposed = true
+      for (const image of imageCache.values()) if (image.url) URL.revokeObjectURL(image.url)
+      imageCache.clear()
+    },
   }
 }
 
@@ -297,24 +318,37 @@ async function parseDocx(blob: Blob): Promise<FlowDoc> {
   return (await import('./wordDoc')).parseWordDoc(blob)
 }
 
-/* ---- PPTX：JSZip 读 slide XML ---- */
+const SLIDE_RASTER = /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i
+
 async function parsePptx(blob: Blob): Promise<FlowDoc> {
   const JSZip = (await import('jszip')).default
   const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-  const slidePaths = Object.keys(zip.files)
-    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-    .sort((a, b) => Number(a.match(/slide(\d+)\.xml/)![1]) - Number(b.match(/slide(\d+)\.xml/)![1]))
-  const segments: FlowSegment[] = []
-  for (const p of slidePaths) {
-    const xml = await zip.file(p)!.async('string')
-    const paragraphs = parsePptxSlideParagraphs(xml)
-    if (!paragraphs.length) continue
-    const n = Number(p.match(/slide(\d+)\.xml/)![1])
-    const html = `<h2 class="ppt-slide-no">第 ${n} 片</h2>` + paragraphs.map((line) => `<p>${esc(line).replace(/\n/g, '<br/>')}</p>`).join('')
-    segments.push({ title: `第 ${n} 片 · ${paragraphs[0].replace(/\s+/g, ' ').slice(0, 24)}`, html, text: paragraphs.join(' ').replace(/\s+/g, ' ').trim() })
+  const slides = await pptxSlidePaths(zip)
+  if (!slides.length) throw new Error('PPTX 解析为空')
+  const images = createArchiveImageCache(zip)
+  const paragraph = (line: string) => `<p>${esc(line).replace(/\n/g, '<br/>')}</p>`
+  const attribute = (value: string) => esc(value).replace(/"/g, '&quot;')
+  const loadSlide = async (path: string, index: number): Promise<FlowSegment> => {
+    const blocks = parsePptxSlide(await zip.file(path)!.async('string'))
+    const lines = slideBlockParagraphs(blocks)
+    const relations = blocks.some((block) => block.kind === 'image') ? await pptxRelationships(zip, path, 'image') : undefined
+    const title = `第 ${index + 1} 片` + (lines[0] ? ` · ${lines[0].replace(/\s+/g, ' ').slice(0, 24)}` : '')
+    const rendered = blocks.map((block) => {
+      if (block.kind === 'paragraph') return paragraph(block.text)
+      if (block.kind === 'image') {
+        const target = relations?.get(block.relationId)
+        return target && SLIDE_RASTER.test(target) ? `<figure><img src="${EPUB_IMG_PLACEHOLDER}" data-epub-src="${attribute(target)}" alt="${attribute(block.alt)}" loading="lazy" decoding="async"></figure>` : ''
+      }
+      const rows = block.rows.map((row) => `<tr>${row.map((cell) => `<td colspan="${cell.colSpan}" rowspan="${cell.rowSpan}">${cell.paragraphs.map(paragraph).join('')}</td>`).join('')}</tr>`).join('')
+      return `<div class="flow-table-scroll"><table><tbody>${rows}</tbody></table></div>`
+    }).join('')
+    return { title, html: `<h2 class="ppt-slide-no">${esc(title)}</h2>${rendered}`, text: lines.join(' ').replace(/\s+/g, ' ').trim() }
   }
-  if (!segments.length) throw new Error('PPTX 解析为空')
-  return { unit: 'slide', segments, text: segments.map((s) => s.text).join('\n') }
+  const lazy = slides.length > 8 || blob.size > 2_000_000
+  const segments = lazy ? slides.map((path, index): FlowSegment => ({
+    title: `第 ${index + 1} 片`, html: '', text: '', load: () => loadSlide(path, index),
+  })) : await Promise.all(slides.map(loadSlide))
+  return { unit: 'slide', segments, text: lazy ? '' : segments.map((s) => s.text).join('\n'), ...images }
 }
 
 /* ---- TXT：兼容双空行分段与中文单换行缩进分段 ---- */
@@ -342,8 +376,45 @@ export function splitTxtParagraphs(raw: string): string[] {
 }
 
 async function parseTxt(blob: Blob): Promise<FlowDoc> {
-  const raw = await readDocumentText(blob)
-  const paras = splitTxtParagraphs(raw)
-  const html = paras.map((p) => `<p>${esc(p).replace(/\n/g, '<br/>')}</p>`).join('')
-  return { unit: 'doc', segments: [{ title: '正文', html, text: raw }], text: raw }
+  return parseTxtSource(await readDocumentText(blob))
+}
+
+export async function parseTxtSource(raw: string): Promise<FlowDoc> {
+  let slices: TxtSlice[] | undefined
+  if (raw.length > 250_000 && typeof Worker !== 'undefined') {
+    try {
+      const worker = new Worker(new URL('./txtChapters.worker.ts', import.meta.url), { type: 'module' })
+      try {
+        slices = await new Promise<TxtSlice[]>((resolve, reject) => {
+          worker.onmessage = (event: MessageEvent<TxtSlice[]>) => resolve(event.data)
+          worker.onerror = reject
+          worker.onmessageerror = reject
+          worker.postMessage(raw)
+        })
+      } finally { worker.terminate() }
+    } catch { /* fall back to local indexing when workers are unavailable */ }
+  }
+  slices ??= indexTxt(raw)
+  const hasHeadings = slices.some((slice) => slice.title)
+  const toc: FlowTocItem[] = []
+  const segments = slices.map((slice, i): FlowSegment => {
+    const title = slice.title ?? (hasHeadings ? '正文' : `第 ${i + 1} 节`)
+    if (slice.title || !hasHeadings && slices.length > 1 || hasHeadings && i === 0) {
+      toc.push({ title, level: slice.level ?? 0, anchor: `f${i}` })
+    }
+    const paragraphs = () => splitTxtParagraphs(raw.slice(slice.headingEnd ?? slice.start, slice.end))
+    return {
+      title,
+      charCount: slice.end - slice.start,
+      continuation: slice.continuation,
+      lineCount: slice.lines,
+      get text() { return raw.slice(slice.start, slice.end) },
+      get html() {
+        const heading = slice.title ? `<h2>${esc(slice.title)}</h2>` : ''
+        return heading + paragraphs().map((p) => `<p>${esc(p).replace(/\n/g, '<br/>')}</p>`).join('')
+      },
+      searchText: () => [slice.title, ...paragraphs()].filter(Boolean).join('\n'),
+    }
+  })
+  return { unit: 'doc', format: 'txt', splitFromSingle: segments.length > 1, segments, text: raw, toc }
 }

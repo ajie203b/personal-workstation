@@ -20,7 +20,7 @@ export function scopeWordStyles(css: string, scope: string): string {
       if (unsafe) return
       const value = generate(decl.value)
       const text = `${decl.property}: ${value}`
-      const extra = /^(--docx-[\w-]+|content|counter-reset|counter-increment)$/.test(decl.property)
+      const extra = /^(--docx-[\w-]+|content|counter-reset|counter-increment|counter-set)$/.test(decl.property)
       let clean = sanitizeStyle(text)
       if (!clean && extra) clean = text
       if (!clean) return
@@ -52,4 +52,29 @@ export function scopeWordStyles(css: string, scope: string): string {
     rules.push(`${selectors.join(',')} { ${declarations.join('; ')} }`)
   })
   return rules.join('\n')
+}
+
+/** docx-preview's generated counters are local to each mounted Word section. */
+export function seedWordCounters(chunks: readonly HTMLElement[], css: string): void {
+  const initial = new Map<string, number>()
+  for (const rule of css.matchAll(/:root\s*\{[^}]*\bcounter-reset\s*:\s*([^;}]+)/g)) {
+    for (const entry of rule[1].matchAll(/\b(docx-num-\d+-[0-8])\s+(-?\d+)\b/g)) {
+      initial.set(entry[1], Number(entry[2]))
+    }
+  }
+  if (!initial.size) return
+
+  const counts = new Map(initial)
+  for (const chunk of chunks) {
+    chunk.style.setProperty('counter-reset', Array.from(counts, ([name, count]) => name + ' ' + count).join(' '))
+    for (const paragraph of chunk.querySelectorAll('p[class*="docx-num-"]')) {
+      const match = /\b(docx-num-\d+)-([0-8])\b/.exec(paragraph.className)
+      if (!match) continue
+      const current = counts.get(match[0])
+      if (current !== undefined) counts.set(match[0], current + 1)
+      const child = match[1] + '-' + (Number(match[2]) + 1)
+      const reset = initial.get(child)
+      if (reset !== undefined) counts.set(child, reset)
+    }
+  }
 }

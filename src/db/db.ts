@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie'
 import type { FanqieChapterMeta } from '@/lib/fanqie'
 import type { ReadingDirectoryProgress, ReadingSourceCheck, StoredReadingSource } from './readingSources'
 import type { MathNotePage } from '@/modules/tools/mathnotes/types'
+import { indexWikiLinks } from '@/modules/docs/wikiLinks'
 
 export const TIERS = ['today', 'upcoming', 'anytime', 'someday'] as const
 export type Tier = (typeof TIERS)[number]
@@ -198,7 +199,7 @@ export interface ReadingPosition {
   progress?:
     | { kind: 'pdf'; page: number; offsetRatio: number }
     | { kind: 'md'; blockIdx: number; ratio: number }
-    | { kind: 'flow'; segIdx: number; ratio: number } // epub/docx/pptx/txt
+    | { kind: 'flow'; segIdx: number; ratio: number; segmentedFlow?: true }
   /** 0~1 总进度，用于列表展示 */
   progressPct?: number
   settings?: DocSettings
@@ -236,6 +237,7 @@ export interface Annotation {
   blockIdx?: number // MD 块序号
   /** 新批注保存精确选区；旧批注仍通过 blockIdx + text 定位，无需迁移。 */
   textAnchors?: AnnotationTextAnchor[]
+  segmentedFlow?: true
   text: string // 摘录（截图批注为备注文字）
   color: 'yellow' | 'green' | 'blue' | 'red'
   comment?: string
@@ -273,9 +275,11 @@ export interface DocText {
   kind: DocKind
   /** 全文纯文本（搜索用） */
   text: string
+  outlinks?: string[]
   /** PDF/EPUB/PPTX：按页/章/片的分段文本，命中时可定位 */
   segments?: string[]
   segmentUnit?: 'page' | 'chapter' | 'slide'
+  pdfTextLayerOrder?: true
   indexedAt: number
 }
 
@@ -506,6 +510,9 @@ class WorkstationDB extends Dexie {
       readingSourceChecks: 'id',
       readingDirectory: 'id',
     })
+    this.version(14).stores({ docText: 'hash, *outlinks' }).upgrade((tx) =>
+      tx.table<DocText>('docText').toCollection().modify((row) => { row.outlinks = indexWikiLinks(row.text) }),
+    )
   }
 }
 

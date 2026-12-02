@@ -5,16 +5,19 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { expect, it, vi } from 'vitest'
 import { usePdfFind } from './usePdfFind'
 
-it('切换到命中数量相同的关键词时，直接跳到新命中页', async () => {
+it.each([false, true])('切换到命中数量相同的关键词时直接跳到新页（使用缓存 %s）', async (indexed) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const container = document.createElement('div')
   const root = createRoot(container)
+  const cleanup = vi.fn()
+  const getPage = vi.fn(async (page: number) => ({
+    getTextContent: async () => ({ items: [{ str: page === 1 ? 'alpha' : 'beta' }] }),
+    cleanup,
+  }))
   const pdf = {
     numPages: 2,
-    getPage: async (page: number) => ({
-      getTextContent: async () => ({ items: [{ str: page === 1 ? 'alpha' : 'beta' }] }),
-    }),
-  } as PDFDocumentProxy
+    getPage,
+  } as unknown as PDFDocumentProxy
   const scroll = document.createElement('div')
   const scrollTo = vi.fn()
   scroll.scrollTo = scrollTo
@@ -32,6 +35,7 @@ it('切换到命中数量相同的关键词时，直接跳到新命中页', asyn
     pageOffsets: [0, 1000],
     pageH: () => 984,
     setCenter: vi.fn(),
+    readIndexedPages: indexed ? async () => ['alpha', 'beta'] : undefined,
   }
   const Reader = ({ query }: { query: string }) => {
     usePdfFind({ ...props, findQuery: query })
@@ -47,6 +51,8 @@ it('切换到命中数量相同的关键词时，直接跳到新命中页', asyn
     await act(async () => root.render(createElement(Reader, { query: 'beta' })))
     expect(props.setCenter).toHaveBeenCalledExactlyOnceWith(2)
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 988, behavior: 'smooth' })
+    expect(getPage).toHaveBeenCalledTimes(indexed ? 0 : 2)
+    expect(cleanup).toHaveBeenCalledTimes(indexed ? 0 : 2)
   } finally {
     await act(async () => root.unmount())
     vi.unstubAllGlobals()

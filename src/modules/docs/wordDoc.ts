@@ -1,7 +1,7 @@
-import { sanitizeHtml, sanitizeStyle } from '@/lib/sanitizeHtml'
+import { sanitizeSubtree } from '@/lib/sanitizeHtml'
 import { uid } from '@/lib/id'
-import type { FlowDoc, FlowTocItem } from './flowDoc'
-import { scopeWordStyles } from './wordStyles'
+import type { FlowDoc, FlowSegment, FlowTocItem } from './flowDoc'
+import { scopeWordStyles, seedWordCounters } from './wordStyles'
 import { prepareWordPackage } from './wordMath'
 import { normalizeWordTypography } from './wordTypography'
 
@@ -147,17 +147,39 @@ export async function parseWordDoc(blob: Blob): Promise<FlowDoc> {
   const body = document.createElement('div')
   const styles = document.createElement('div')
   const { buffer, headingStyles } = await prepareWordPackage(await blob.arrayBuffer())
+  const useBlobUrls = typeof URL.createObjectURL === 'function'
   await renderAsync(buffer, body, styles, {
     className: 'docx', inWrapper: false, breakPages: false,
     ignoreWidth: true, ignoreHeight: true, ignoreFonts: true,
-    useBase64URL: true, renderAltChunks: false,
+    useBase64URL: !useBlobUrls, renderAltChunks: false,
   })
+  const urls = new Set<string>()
+  const dispose = () => { for (const url of urls) URL.revokeObjectURL(url); urls.clear() }
+  body.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+    const src = img.getAttribute('src')
+    if (src?.startsWith('blob:')) urls.add(src)
+    img.loading = 'lazy'
+    img.decoding = 'async'
+  })
+  for (const match of (styles.textContent ?? '').matchAll(/url\(["']?(blob:[^\s()"']+)/g)) urls.add(match[1])
+  try {
+    return finishWordDoc(body, styles, headingStyles, dispose)
+  } catch (error) {
+    dispose()
+    throw error
+  }
+}
+
+function finishWordDoc(body: HTMLElement, styles: HTMLElement, headingStyles: Awaited<ReturnType<typeof prepareWordPackage>>['headingStyles'], dispose: () => void): FlowDoc {
   normalizeWordTypography(body, headingStyles)
   normalizeWordLayout(body)
   const scope = `word-${uid()}`
+  body.className = `${scope} word-content`
+  sanitizeSubtree(body)
+  const headingSelector = 'h1,h2,h3,h4,h5,h6,p[class*="word-heading-"]'
   const usedIds = new Set<string>()
   let headingIdx = 0
-  for (const el of Array.from(body.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p[class*="word-heading-"]'))) {
+  for (const el of body.querySelectorAll<HTMLElement>(headingSelector)) {
     const headingText = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
     if (!headingText) continue
     let id = el.id
@@ -166,31 +188,76 @@ export async function parseWordDoc(blob: Blob): Promise<FlowDoc> {
     usedIds.add(id)
   }
   body.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
-    element.setAttribute('style', sanitizeStyle(element.getAttribute('style') ?? ''))
     const size = element.style.fontSize
     if (/^\d*\.?\d+(pt|px)$/.test(size)) element.style.fontSize = `calc(${size} * var(--word-font-scale, 1))`
   })
-  const html = sanitizeHtml(`<div class="${scope} word-content">${body.innerHTML}</div>`)
-  const rendered = new DOMParser().parseFromString(html, 'text/html')
-  const text = (rendered.body.textContent ?? '').replace(/[ \t]+/g, ' ').trim()
-  if (!text && !rendered.querySelector('img,math')) throw new Error('DOCX 解析为空')
-  const toc: FlowTocItem[] = []
-  for (const el of Array.from(rendered.body.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p[class*="word-heading-"]'))) {
-    const title = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
-    if (!title || !el.id) continue
-    const classMatch = el.className.match(/word-heading-([1-6])/)
-    const tagMatch = el.tagName.match(/^H([1-6])$/i)
-    const levelNum = classMatch ? Number(classMatch[1]) : tagMatch ? Number(tagMatch[1]) : 1
-    toc.push({ level: Math.max(0, levelNum - 1), title, anchor: `el:${el.id}` })
-  }
-  // The first sheet is the library's print-page reset (zero paragraph margins,
-  // black text and flex pages). Reader typography replaces it; authored sheets stay.
+  const text = (body.textContent ?? '').replace(/[ \t]+/g, ' ').trim()
+  if (!text && !body.querySelector('img,math')) throw new Error('DOCX 解析为空')
   const css = Array.from(styles.querySelectorAll('style')).slice(1).map((style) => style.textContent ?? '').join('\n')
+  const blocks = Array.from(body.querySelectorAll<HTMLElement>(':scope > section.docx > article > *'))
+  const chunks = blocks.length > 40 ? splitWordBody(body) : [body]
+  if (chunks.length > 1) seedWordCounters(chunks, css)
+  const toc: FlowTocItem[] = []
+  const segments = chunks.map((chunk, segIdx): FlowSegment => {
+    let firstTitle: string | undefined
+    for (const el of chunk.querySelectorAll<HTMLElement>(headingSelector)) {
+      const title = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+      if (!title || !el.id) continue
+      const level = Number(el.className.match(/word-heading-([1-6])/)?.[1] ?? el.tagName.match(/^H([1-6])$/i)?.[1] ?? 1) - 1
+      toc.push({ level, title, anchor: `el:${el.id}`, segIdx })
+      firstTitle ??= title
+    }
+    const content = chunk.textContent ?? ''
+    const first = chunk.querySelector('section.docx > article')?.firstElementChild
+    const continuation = segIdx > 0 && !first?.matches('h1,.word-heading-1')
+    return { title: firstTitle ?? (segIdx ? `第 ${segIdx + 1} 节` : '正文'), continuation, html: chunk.outerHTML, text: content, lineCount: chunk.querySelectorAll('p,tr').length }
+  })
   return {
     unit: 'doc',
-    segments: [{ title: '正文', html, text }],
+    format: 'docx',
+    splitFromSingle: segments.length > 1,
+    segments,
     text,
     styles: scopeWordStyles(css, scope),
     toc: toc.length ? toc : undefined,
+    dispose,
   }
+}
+
+function splitWordBody(body: HTMLElement): HTMLElement[] {
+  const chunks: HTMLElement[] = []
+  let chunk = body.cloneNode(false) as HTMLElement
+  let count = 0
+  const nextChunk = () => {
+    if (chunk.childNodes.length) chunks.push(chunk)
+    chunk = body.cloneNode(false) as HTMLElement
+    count = 0
+  }
+  for (const page of Array.from(body.childNodes)) {
+    if (!(page instanceof HTMLElement) || !page.matches('section.docx')) { chunk.append(page); continue }
+    let pagePart = page.cloneNode(false) as HTMLElement
+    chunk.append(pagePart)
+    for (const part of Array.from(page.childNodes)) {
+      if (!(part instanceof HTMLElement) || part.tagName !== 'ARTICLE') { pagePart.append(part); continue }
+      let article = part.cloneNode(false) as HTMLElement
+      for (const block of Array.from(part.childNodes)) {
+        const startOfChapter = block instanceof Element && block.matches('h1,.word-heading-1')
+        if (count >= 40 || startOfChapter && count > 0) {
+          if (!pagePart.hasChildNodes()) pagePart.remove()
+          nextChunk()
+          pagePart = page.cloneNode(false) as HTMLElement
+          article = part.cloneNode(false) as HTMLElement
+          // A split wrapper may inherit a bookmark id from the first fragment.
+          pagePart.removeAttribute('id')
+          article.removeAttribute('id')
+          chunk.append(pagePart)
+        }
+        if (article.parentNode !== pagePart) pagePart.append(article)
+        article.append(block)
+        count++
+      }
+    }
+  }
+  nextChunk()
+  return chunks
 }

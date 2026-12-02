@@ -359,13 +359,18 @@ async function applyLocally(merged: { payload: SyncPayload; replaceAll: boolean 
 async function reindexMissingDocs(): Promise<void> {
   try {
     const docs = await db.docs.toArray()
-    const { indexDoc } = await import('@/lib/docTextIndex')
-    for (const d of docs) {
-      if (await db.docText.get(d.hash)) continue
-      const blob = (await db.blobs.get(d.hash))?.blob
-      if (blob) await indexDoc(d, blob)
+    const { indexSyncedDoc } = await import('@/lib/docTextIndex')
+    for (const hash of new Set(docs.filter((doc) => !doc.deletedAt).map((doc) => doc.hash))) {
+      const blob = (await db.blobs.get(hash))?.blob
+      if (blob) await indexSyncedDoc(hash, blob)
     }
   } catch { /* 索引失败不影响阅读 */ }
+}
+
+function indexDownloadedBlob(hash: string, blob: Blob): void {
+  void import('@/lib/docTextIndex').then(({ indexSyncedDoc }) => indexSyncedDoc(hash, blob)).catch(() => {
+    // Later library backfill can retry if indexing was unavailable.
+  })
 }
 
 export interface SyncProgress {
@@ -600,10 +605,7 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
     blobsDown++
     onProgress?.({ phase: 'downloading', done: blobsDown, total: downTargets.length })
     // 全文索引按需重建（不阻塞同步）
-    void import('@/lib/docTextIndex').then(async ({ indexDoc }) => {
-      const docs = await db.docText.get(meta.hash) ? [] : await db.docs.where('hash').equals(meta.hash).toArray()
-      for (const d of docs) await indexDoc(d, blob)
-    })
+    indexDownloadedBlob(meta.hash, blob)
   })
 
   // 2) 补上传：本地有、远端还没有的文档本体（限并发；超过策略阈值跳过上传）
@@ -682,9 +684,7 @@ export async function fetchRemoteBlobOnDemand(hash: string, fallbackMime = 'appl
     const plainB64 = await decryptSyncText(res.text, cfg.e2eePassphrase)
     const blob = base64ToBlob(plainB64, mime)
     await db.blobs.put({ hash, blob })
-    if (doc) {
-      void import('@/lib/docTextIndex').then(({ indexDoc }) => indexDoc(doc, blob))
-    }
+    if (doc) indexDownloadedBlob(hash, blob)
     return blob
   } catch {
     return null

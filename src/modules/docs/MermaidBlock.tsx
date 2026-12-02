@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 type Mermaid = typeof import('mermaid').default
 let engine: Promise<Mermaid> | null = null
 let seq = 0
+const printJobs = new WeakMap<Element, () => Promise<void>>()
 
-/** 图表引擎按需加载：只有文档里真的出现 mermaid 代码块时才拉取这份较大的依赖。 */
 function loadMermaid(): Promise<Mermaid> {
   if (!engine) {
     engine = import('mermaid').then((m) => {
@@ -15,27 +15,55 @@ function loadMermaid(): Promise<Mermaid> {
   return engine
 }
 
-/** 渲染 ```mermaid 图表；语法有误时退回展示原文，不影响其余正文。 */
+export function prepareMermaidPrint(root: Element): Promise<void> | undefined {
+  const tasks = [...root.querySelectorAll('[data-pending-diagram]')]
+    .flatMap((block) => printJobs.get(block) ?? [])
+  if (tasks.length) return Promise.all(tasks.map((render) => render())).then(() => undefined)
+}
+
 export function MermaidBlock({ chart }: { chart: string }) {
-  const ref = useRef<HTMLDivElement>(null)
+  const block = useRef<HTMLDivElement>(null)
+  const svgTarget = useRef<HTMLDivElement>(null)
   const [error, setError] = useState(false)
+
   useEffect(() => {
+    const el = block.current
+    if (!el) return
     let alive = true
-    const id = `mermaid-${seq++}`
-    setError(false)
-    void loadMermaid().then(async (mermaid) => {
+    let job: Promise<void> | undefined
+    const render = () => job ??= (async () => {
+      const id = 'mermaid-' + seq++
       try {
+        const mermaid = await loadMermaid()
+        if (!alive) return
         const { svg } = await mermaid.render(id, chart)
-        if (alive && ref.current) ref.current.innerHTML = svg
+        if (alive && svgTarget.current) {
+          svgTarget.current.innerHTML = svg
+          el.removeAttribute('data-pending-diagram')
+        }
       } catch {
-        if (alive) setError(true)
-        // mermaid 解析失败时会往 body 塞一个临时报错节点，清掉避免污染页面
+        if (alive) { el.removeAttribute('data-pending-diagram'); setError(true) }
         document.getElementById(id)?.remove()
-        document.getElementById(`d${id}`)?.remove()
+        document.getElementById('d' + id)?.remove()
       }
-    }).catch(() => { if (alive) setError(true) })
-    return () => { alive = false }
+    })()
+    setError(false)
+    el.setAttribute('data-pending-diagram', 'true')
+    printJobs.set(el, render)
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) { observer?.disconnect(); void render() }
+    }, { rootMargin: '500px 0px' })
+    if (observer) observer.observe(el)
+    else void render()
+    return () => {
+      alive = false
+      printJobs.delete(el)
+      observer?.disconnect()
+    }
   }, [chart])
-  if (error) return <pre className="mermaid-fallback">{chart}</pre>
-  return <div ref={ref} className="mermaid-block" role="img" aria-label="图表" />
+
+  return <div ref={block} className="mermaid-block" role="img" aria-label="图表" data-mermaid-source={chart}>
+    <div ref={svgTarget} hidden={error} />
+    {error && <pre className="mermaid-fallback">{chart}</pre>}
+  </div>
 }

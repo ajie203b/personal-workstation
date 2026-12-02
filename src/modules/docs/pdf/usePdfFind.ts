@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject, type R
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { collectTextLayerFindRects, countMatchesInText, normalizeQuery } from '../reader/docFind'
 import type { NormRect } from './pdfRects'
+import { pdfPageText } from '@/lib/pdfPageText'
 
 interface FindMatch {
   page: number
@@ -32,11 +33,12 @@ interface Options {
   pageOffsets: readonly number[]
   pageH: (idx: number) => number
   setCenter: (page: number) => void
+  readIndexedPages?: () => Promise<readonly string[] | undefined>
 }
 
 export function usePdfFind({
   data, pdfProxyRef, pageTextCacheRef, numPages, hasPageRatios, lo, hi, dispW,
-  findQuery, findActive, onFindState, scrollRef, pageOffsets, pageH, setCenter,
+  findQuery, findActive, onFindState, scrollRef, pageOffsets, pageH, setCenter, readIndexedPages,
 }: Options) {
   const pageWrappersRef = useRef<Map<number, HTMLElement>>(new Map())
   const [textReadyTick, setTextReadyTick] = useState(0)
@@ -55,49 +57,13 @@ export function usePdfFind({
     const cache = pageTextCacheRef.current
     const cached = cache.get(pageNumber)
     if (cached) return cached
-    const text = pdf.getPage(pageNumber).then((page) => page.getTextContent()).then((content) =>
-      content.items.map((item) => 'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '').join(''),
-    ).catch(() => '')
+    const text = pdf.getPage(pageNumber).then(async (page) => {
+      try { return pdfPageText(await page.getTextContent()) }
+      finally { page.cleanup?.() }
+    }).catch(() => '')
     cache.set(pageNumber, text)
     return text
   }, [pageTextCacheRef])
-
-  useEffect(() => {
-    const pdf = pdfProxyRef.current
-    if (!data || !pdf || !numPages || normalizeQuery(findQuery) || !window.requestIdleCallback) return
-    let active = true
-    let pending = 0
-    let nextPage = 1
-    let reading = false
-    const schedule = () => {
-      if (!active || reading || pending || pdfProxyRef.current !== pdf || document.hidden) return
-      while (pageTextCacheRef.current.has(nextPage)) nextPage++
-      if (nextPage > pdf.numPages) return
-      pending = window.requestIdleCallback(() => {
-        pending = 0
-        if (!active || pdfProxyRef.current !== pdf || document.hidden) return
-        reading = true
-        void readPageText(pdf, nextPage++).then(() => {
-          reading = false
-          schedule()
-        })
-      })
-    }
-    // 先让页面完成首屏绘制，再空闲时逐页读取；与搜索共享已缓存的请求。
-    const start = window.setTimeout(schedule, 600)
-    const onVisibility = () => {
-      window.cancelIdleCallback(pending)
-      pending = 0
-      if (!document.hidden) schedule()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      active = false
-      window.clearTimeout(start)
-      window.cancelIdleCallback(pending)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [data, findQuery, numPages, pageTextCacheRef, pdfProxyRef, readPageText])
 
   // 逐页扫描 PDF 文本并缓存，用于页内查找计数与跨页跳转
   useEffect(() => {
@@ -114,9 +80,10 @@ export function usePdfFind({
     onFindStateRef.current?.({ total: 0, searching: true })
     void (async () => {
       const matches: FindMatch[] = []
+      const indexed = await readIndexedPages?.().catch(() => undefined)
       for (let p = 1; p <= numPages; p++) {
         if (!alive || pdfProxyRef.current !== pdf) return
-        const text = await readPageText(pdf, p)
+        const text = indexed?.[p - 1] ?? await readPageText(pdf, p)
         if (!alive || pdfProxyRef.current !== pdf) return
         const count = countMatchesInText(text, findQuery)
         for (let k = 0; k < count; k++) matches.push({ page: p, pageMatchIdx: k })
@@ -127,7 +94,7 @@ export function usePdfFind({
       onFindStateRef.current?.({ total: matches.length, searching: false })
     })()
     return () => { alive = false }
-  }, [data, findQuery, numPages, pdfProxyRef, readPageText])
+  }, [data, findQuery, numPages, pdfProxyRef, readPageText, readIndexedPages])
 
   // 为渲染窗口内含命中的页面计算精确高亮矩形
   useEffect(() => {

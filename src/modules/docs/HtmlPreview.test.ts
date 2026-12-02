@@ -26,6 +26,13 @@ describe('HtmlPreview & Tauri desktop CSP compatibility', () => {
     expect(out.indexOf('Content-Security-Policy')).toBeLessThan(out.indexOf('<body>'))
   })
 
+  it('preserves Blob document fragment links and denies replacement base URLs', () => {
+    const html = buildPreviewHtml('<h2 id="chapter">标题</h2><a href="#chapter">跳转</a>', false, true)
+    expect(html).toContain('href="#chapter"')
+    expect(html).toContain("base-uri 'none'")
+    expect(html).not.toContain('about:srcdoc')
+  })
+
   it('keeps Tauri v2 CSP compatible with sandboxed srcdoc HTML documents', () => {
     const raw = readFileSync(resolve(process.cwd(), 'src-tauri/tauri.conf.json'), 'utf8')
     const conf = JSON.parse(raw) as {

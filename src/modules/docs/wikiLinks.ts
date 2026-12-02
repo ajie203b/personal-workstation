@@ -31,6 +31,10 @@ export function extractWikiLinkTargets(md: string): string[] {
   return out
 }
 
+export function indexWikiLinks(text: string): string[] {
+  return extractWikiLinkTargets(text).map(normalizeWikiTitle).filter(Boolean)
+}
+
 export function findDocByWikiTarget(docs: readonly Doc[], target: string): Doc | undefined {
   const norm = normalizeWikiTitle(target)
   if (!norm) return undefined

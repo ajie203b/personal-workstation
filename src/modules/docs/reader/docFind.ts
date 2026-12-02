@@ -1,7 +1,7 @@
 import type { NormRect } from '../pdf/pdfRects'
 import { collectPageRects } from '../pdf/pdfRects'
 
-const MAX_MATCHES = 2000
+export const MAX_MATCHES = 2000
 const HAN_RE = /[\u4e00-\u9fff]/
 const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'PRE', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
 
@@ -17,8 +17,12 @@ export interface TextSegment {
  * indices in `raw`.
  */
 export function normalizeForFind(raw: string): { normalized: string; map: number[] } {
-  let normalized = ''
   const map: number[] = []
+  return { normalized: normalizeText(raw, map), map }
+}
+
+function normalizeText(raw: string, map?: number[]): string {
+  let normalized = ''
   let i = 0
   while (i < raw.length) {
     if (/\s/.test(raw[i])) {
@@ -28,22 +32,22 @@ export function normalizeForFind(raw: string): { normalized: string; map: number
       const next = i < raw.length ? raw[i] : ''
       if (normalized.length > 0 && i < raw.length && !(HAN_RE.test(prev) && HAN_RE.test(next))) {
         normalized += ' '
-        map.push(wsStart)
+        map?.push(wsStart)
       }
       continue
     }
     const lower = raw[i].toLowerCase()
     for (let k = 0; k < lower.length; k++) {
       normalized += lower[k]
-      map.push(i)
+      map?.push(i)
     }
     i++
   }
-  return { normalized, map }
+  return normalized
 }
 
 export function normalizeQuery(query: string): string {
-  return normalizeForFind(query.trim()).normalized.trim()
+  return normalizeText(query.trim()).trim()
 }
 
 export function findRangesInText(raw: string, query: string): { start: number; end: number }[] {
@@ -65,7 +69,22 @@ export function findRangesInText(raw: string, query: string): { start: number; e
 }
 
 export function countMatchesInText(raw: string, query: string): number {
-  return findRangesInText(raw, query).length
+  return countNormalizedMatches(normalizeSearchText(raw), normalizeQuery(query))
+}
+
+export function normalizeSearchText(raw: string): string {
+  return normalizeText(raw)
+}
+
+export function countNormalizedMatches(text: string, needle: string): number {
+  if (!needle) return 0
+  let count = 0
+  let offset = text.indexOf(needle)
+  while (offset !== -1 && count < MAX_MATCHES) {
+    count++
+    offset = text.indexOf(needle, offset + needle.length)
+  }
+  return count
 }
 
 function collectDomText(root: Element, skipSelector: string, blockBreaks: boolean): { joined: string; segments: TextSegment[] } {
@@ -116,9 +135,14 @@ export function clearFindMarks(roots: Element | null | readonly (Element | null)
   }
 }
 
+export function domFindText(root: Element): string {
+  return collectDomText(root, 'script,style,math,.katex-mathml', true).joined
+}
+
 export function highlightDomMatches(
   roots: readonly (HTMLElement | null)[],
   query: string,
+  indexedStarts?: ReadonlyMap<number, number>,
 ): { total: number; matchRoots: number[] } {
   clearFindMarks(roots)
   if (!normalizeQuery(query)) return { total: 0, matchRoots: [] }
@@ -129,14 +153,20 @@ export function highlightDomMatches(
 
   roots.forEach((root, rootIdx) => {
     if (!root || matchIdx >= MAX_MATCHES) return
+    const first = indexedStarts?.get(rootIdx)
+    if (indexedStarts && first === undefined) return
     const { joined, segments } = collectDomText(root, 'script,style,math,.katex-mathml', true)
     const ranges = findRangesInText(joined, query)
-    for (const r of ranges) {
-      if (matchIdx >= MAX_MATCHES) break
-      const currentIdx = matchIdx++
+    let segmentIndex = 0
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i]
+      const currentIdx = first === undefined ? matchIdx : first + i
+      if (currentIdx >= MAX_MATCHES || matchIdx >= MAX_MATCHES) break
+      matchIdx++
       matchRoots.push(rootIdx)
-      for (const seg of segments) {
-        if (seg.end <= r.start || seg.start >= r.end) continue
+      while (segmentIndex < segments.length && segments[segmentIndex].end <= r.start) segmentIndex++
+      for (let j = segmentIndex; j < segments.length && segments[j].start < r.end; j++) {
+        const seg = segments[j]
         const s = Math.max(0, r.start - seg.start)
         const e = Math.min(seg.node.data.length, r.end - seg.start)
         if (s < e) wraps.push({ node: seg.node, start: s, end: e, matchIdx: currentIdx })

@@ -23,6 +23,7 @@ const mockPdfProxy = {
   getPage: vi.fn(async () => ({
     getViewport: () => ({ width: 600, height: 800 }),
     getTextContent: async () => ({ items: [{ str: 'Sample page text', hasEOL: false }] }),
+    cleanup: vi.fn(),
   })),
   getOutline: vi.fn(async () => null),
   getDestination: vi.fn(async () => null),

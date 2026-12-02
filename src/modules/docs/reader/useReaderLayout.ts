@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { DEFAULT_READER_PANELS, READER_PANEL_LIMITS, useUi } from '@/stores/ui'
+import { viewportBlock } from './viewportBlock'
 
 /**
  * 分栏布局职责（从 DocReaderPage 抽出）：
@@ -43,14 +44,7 @@ export function useReaderLayout(docId: string | undefined, scrollRef: React.RefO
     const container = scrollRef.current
     if (!container) return
     const cr = container.getBoundingClientRect()
-    const nodes = container.querySelectorAll<HTMLElement>(
-      '.md-body > *, .word-content .docx article > *, .flow-body > *, section[data-seg], [data-page]',
-    )
-    let hit: HTMLElement | null = null
-    for (const el of nodes) {
-      const r = el.getBoundingClientRect()
-      if (r.bottom > cr.top + 8 && r.top < cr.bottom) { hit = el; break }
-    }
+    const hit = viewportBlock(container)
     if (!hit) { readingAnchor.current = null; return }
     const r = hit.getBoundingClientRect()
     const gap = Math.max(0, r.top - cr.top)

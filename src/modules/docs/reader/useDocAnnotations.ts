@@ -42,11 +42,11 @@ export function useDocAnnotations({ doc, resolveDoc, selection, clearSelection, 
       if (!selection) return undefined
       const target = resolveDoc ? await resolveDoc() : doc
       if (!target) return undefined
-      const base = target.kind === 'pdf'
-        ? { docHash: target.hash, page: (selection as Extract<Selection, { kind: 'pdf' }>).page, rects: (selection as Extract<Selection, { kind: 'pdf' }>).rects, text: selection.text, color }
-        : target.kind === 'md'
-          ? { docHash: target.hash, blockIdx: (selection as Extract<Selection, { kind: 'md' }>).blockIdx, textAnchors: (selection as Extract<Selection, { kind: 'md' }>).textAnchors, text: selection.text, color }
-          : { docHash: target.hash, blockIdx: (selection as Extract<Selection, { kind: 'flow' }>).segIdx, textAnchors: (selection as Extract<Selection, { kind: 'flow' }>).textAnchors, text: selection.text, color }
+      const base = selection.kind === 'pdf'
+        ? { docHash: target.hash, page: selection.page, rects: selection.rects, text: selection.text, color }
+        : selection.kind === 'md'
+          ? { docHash: target.hash, blockIdx: selection.blockIdx, textAnchors: selection.textAnchors, text: selection.text, color }
+          : { docHash: target.hash, blockIdx: selection.segIdx, textAnchors: selection.textAnchors, segmentedFlow: selection.segmentedFlow, text: selection.text, color }
       const ann = await addAnnotation(base)
       if (withTask) setTaskSeed({ ann, doc: target })
       else toast('已添加高亮')

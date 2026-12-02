@@ -8,7 +8,7 @@ export const DEFAULT_SETTINGS: DocSettings = { theme: 'day', fontSize: 17, leadi
 export type InitialTarget =
   | { page: number; offsetRatio: number }
   | { blockIdx: number; ratio: number }
-  | { segIdx: number; ratio: number }
+  | { segIdx: number; ratio: number; segmentedFlow?: true }
 
 export interface JumpTarget {
   anchor: string
@@ -57,7 +57,7 @@ export function useReadingPosition({ docHash, paramP, paramHl }: Options) {
         setCurrentLocator(anchorOf(prog))
         setInitialTarget(
           prog.kind === 'pdf' ? { page: prog.page, offsetRatio: prog.offsetRatio }
-          : prog.kind === 'flow' ? { segIdx: prog.segIdx, ratio: prog.ratio }
+          : prog.kind === 'flow' ? { segIdx: prog.segIdx, ratio: prog.ratio, segmentedFlow: prog.segmentedFlow }
           : { blockIdx: prog.blockIdx, ratio: prog.ratio },
         )
       } else {

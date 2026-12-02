@@ -2,6 +2,7 @@ import type { Annotation, Doc, ReadingPosition } from '@/db/db'
 import { db } from '@/db/db'
 import { addBookmark } from '@/db/docs'
 import { annotationAnchor, FLOW_KINDS } from '@/lib/docLocator'
+import { viewportBlock } from './viewportBlock'
 
 /**
  * 阅读器的定位串工具（p3 / b7 / f2）。
@@ -60,19 +61,9 @@ export async function quoteAtLocator(
   scrollEl?: HTMLElement | null,
 ): Promise<string | undefined> {
   if (scrollEl && doc.kind !== 'pdf') {
-    const cr = scrollEl.getBoundingClientRect()
-    if (cr.height > 0) {
-      const candidates = scrollEl.querySelectorAll<HTMLElement>(
-        '.md-body > *, .word-content .docx article > *, .flow-body > *',
-      )
-      for (const el of candidates) {
-        const r = el.getBoundingClientRect()
-        if (r.height > 0 && r.bottom > cr.top + 12 && r.top < cr.bottom) {
-          const hit = firstSentence(el.textContent ?? '')
-          if (hit) return hit
-        }
-      }
-    }
+    const el = viewportBlock(scrollEl, 12)
+    const hit = firstSentence(el?.textContent ?? '')
+    if (hit) return hit
   }
   const m = anchor.match(/^([pbf])(\d+)/)
   if (!m) return undefined
@@ -102,8 +93,9 @@ export async function addBookmarkAt(
     const segIdx = Number.isFinite(index) ? index : 0
     const segEl = scrollEl.querySelector<HTMLElement>(`[data-seg="${segIdx}"]`)
     if (segEl && segEl.offsetHeight > 0) {
-      const ratio = Math.min(1, Math.max(0, (scrollEl.scrollTop - segEl.offsetTop) / segEl.offsetHeight))
-      if (ratio > 0.005) anchor = `f${segIdx}@${ratio.toFixed(4)}`
+      const gap = scrollEl.getBoundingClientRect().top - segEl.getBoundingClientRect().top
+      const ratio = Math.min(1, Math.max(0, gap / segEl.offsetHeight))
+      if (ratio > 0.005) anchor = `f${segIdx}@${ratio.toFixed(4)}${scrollEl.dataset.segmentedFlow ? '~2' : ''}`
     }
   }
   const baseLabel = hrefLabelOf(doc, index)

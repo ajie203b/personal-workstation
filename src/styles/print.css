@@ -53,9 +53,19 @@
   }
 
   .flow-doc,
+  .md-body[data-long-markdown] > *,
   .flow-body > * {
     content-visibility: visible !important;
     contain-intrinsic-size: auto !important;
+  }
+
+  .flow-print-body { display: block; }
+  .flow-print-body + .flow-window { display: none; }
+  .mermaid-block[data-pending-diagram]::after {
+    content: attr(data-mermaid-source);
+    display: block;
+    white-space: pre-wrap;
+    font-family: monospace;
   }
 
   .md-body,

@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation } from '@/db/db'
 import type { FlowDoc } from './flowDoc'
 import { FlowReader } from './FlowReader'
+import { parseTxtSource } from './flowDoc'
+import { locateLegacyFlowAnnotations } from './reader/legacyFlowAnchors'
+import { flowTrackOrigin, MAX_FLOW_TRACK } from './reader/useFlowWindow'
 
 let root: Root
 let container: HTMLDivElement
@@ -41,6 +44,106 @@ function renderLegacyAnnotation(flow: FlowDoc, text: string) {
 }
 
 describe('FlowReader legacy annotation replay', () => {
+  it('compensates scrollTop when a preceding lazy buffer chapter grows after jump', async () => {
+    const callbacks = new Set<() => void>()
+    const originalRO = globalThis.ResizeObserver
+    const originalRAF = globalThis.requestAnimationFrame
+    const originalCancelRAF = globalThis.cancelAnimationFrame
+    globalThis.ResizeObserver = class {
+      private cb: () => void
+      constructor(cb: ResizeObserverCallback) { this.cb = () => cb([], this as unknown as ResizeObserver) }
+      observe() { callbacks.add(this.cb) }
+      unobserve() {}
+      disconnect() { callbacks.delete(this.cb) }
+    } as unknown as typeof ResizeObserver
+    globalThis.requestAnimationFrame = () => 1
+    globalThis.cancelAnimationFrame = () => {}
+
+    try {
+      let resolvePrev!: (seg: { html: string; text: string }) => void
+      const prevHeight = { value: 1200 }
+      const flow: FlowDoc = {
+        unit: 'chapter',
+        text: '',
+        segments: Array.from({ length: 12 }, (_, i) => ({
+          title: `第 ${i + 1} 章`,
+          html: '',
+          text: '',
+          load: i === 5
+            ? () => new Promise((r) => { resolvePrev = r })
+            : async () => ({ title: `第 ${i + 1} 章`, html: `<p>第 ${i + 1} 章正文</p>`, text: `第 ${i + 1} 章正文` }),
+        })),
+      }
+      const scrollRef = createRef<HTMLDivElement>()
+      const renderWithJump = (jump: { anchor: string; ts: number } | null) => root.render(createElement(FlowReader, {
+        hash: 'epub-lazy-jump',
+        flow,
+        settings: { theme: 'day', fontSize: 17, leading: 1.85, widthPct: 80 },
+        annotations: [],
+        jump,
+        onSelection: vi.fn(),
+        onProgress: vi.fn(),
+        onRestored: vi.fn(),
+        onLoaded: vi.fn(),
+        scrollRef,
+        initialTarget: null,
+      }))
+
+      await act(async () => { renderWithJump({ anchor: 'f6', ts: 1 }) })
+      const scroller = scrollRef.current!
+      const row5 = container.querySelector<HTMLElement>('[data-flow-row="5"]')!
+      expect(row5).not.toBeNull()
+      Object.defineProperty(row5, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ top: 0, bottom: prevHeight.value, left: 0, right: 600, width: 600, height: prevHeight.value }),
+      })
+      scroller.scrollTop = 5000
+      act(() => { callbacks.forEach((cb) => cb()) })
+      const scrollBefore = scroller.scrollTop
+
+      prevHeight.value = 3600
+      await act(async () => {
+        resolvePrev({ html: '<p>第 6 章完整正文</p>', text: '第 6 章完整正文' })
+        await Promise.resolve()
+      })
+      act(() => { callbacks.forEach((cb) => cb()) })
+
+      expect(scroller.scrollTop).toBe(scrollBefore + 2400)
+    } finally {
+      globalThis.ResizeObserver = originalRO
+      globalThis.requestAnimationFrame = originalRAF
+      globalThis.cancelAnimationFrame = originalCancelRAF
+    }
+  })
+
+  it('recenters an oversized track while preserving access to the final browser scroll range', () => {
+    expect(flowTrackOrigin(4_000_000, 4_000_000, 0)).toBe(0)
+    expect(flowTrackOrigin(29_000_000, 7_400_000, 0)).toBe(3_400_000)
+    expect(flowTrackOrigin(29_000_000, 28_900_000, 0) + MAX_FLOW_TRACK).toBe(29_000_000)
+    expect(flowTrackOrigin(29_000_000, 120, 3_400_000)).toBe(0)
+  })
+
+  it('discards loaded chapters when the same reader is reused for a shorter document', async () => {
+    const flow: FlowDoc = { unit: 'chapter', text: '', segments: Array.from({ length: 12 }, () => ({
+      html: '', text: '', load: async () => ({ html: '<p>旧章节</p>', text: '旧章节' }),
+    })) }
+    await act(async () => { renderLegacyAnnotation(flow, '不存在') })
+    expect(container.textContent).toContain('旧章节')
+    renderLegacyAnnotation({ unit: 'doc', text: '新正文', segments: [{ html: '<p>新正文</p>', text: '新正文' }] }, '不存在')
+    expect(container.querySelectorAll('.flow-body')).toHaveLength(1)
+    expect(container.querySelector('.flow-body')?.textContent).toBe('新正文')
+  })
+
+  it('maps a saved single-segment TXT annotation to its later chapter', async () => {
+    const flow = await parseTxtSource('第一章 起点\n第一段正文\n第二章 山河\n这里是旧高亮。')
+    const old: Annotation = {
+      id: 'old', docHash: 'txt', blockIdx: 0, createdAt: 1, color: 'yellow', text: '旧高亮',
+      textAnchors: [{ blockIdx: 0, start: 22, end: 25, text: '旧高亮' }],
+    }
+    const map = await locateLegacyFlowAnnotations(flow, [old], () => true)
+    expect(map.get(old.id)).toMatchObject([{ blockIdx: 1, text: '旧高亮' }])
+  })
+
   it('keeps an old body annotation on the body when the generated chapter title has identical text', () => {
     renderLegacyAnnotation({
       unit: 'chapter',

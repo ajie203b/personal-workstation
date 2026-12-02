@@ -259,9 +259,12 @@ it('本地非 Markdown 文档（如 TXT/HTML）同样开放阅读排版设置面
   cleanup = () => { act(() => root.unmount()); host.remove() }
   await act(async () => root.render(<MemoryRouter initialEntries={['/local-markdown?file=D%3A%2Fnotes%2Freadme.txt']}><LocalMarkdownPage /></MemoryRouter>))
   const settingsBtn = host.querySelector<HTMLButtonElement>('[aria-label="阅读设置"]')
-  const viewport = host.querySelector('pre')!.closest('.overflow-auto')!
+  const viewport = host.querySelector('.flow-body')!.closest('.overflow-y-auto')!
   Object.defineProperties(viewport, { scrollTop: { value: 150 }, scrollHeight: { value: 500 }, clientHeight: { value: 200 } })
-  await act(async () => viewport.dispatchEvent(new Event('scroll')))
+  await act(async () => {
+    viewport.dispatchEvent(new Event('scroll'))
+    await new Promise(requestAnimationFrame)
+  })
   expect(host.querySelector('[aria-label="阅读进度"]')?.getAttribute('aria-valuenow')).toBe('50')
   expect(settingsBtn).not.toBeNull()
   await act(async () => settingsBtn!.click())

@@ -391,6 +391,13 @@
   letter-spacing: 0.05em;
   margin: 1.4em 0 0.4em;
 }
+.flow-slide-card {
+  min-block-size: min(26rem, 60dvh);
+  scroll-margin-top: 3rem;
+  border: 1px solid var(--color-outline);
+  border-radius: 12px;
+  padding: clamp(16px, 4vw, 32px);
+}
 /* 长文性能核心：视口外的章节与段落跳过排版/绘制（content-visibility），
    字号、行距、双指缩放变化时浏览器只重排可见部分，而不是整本书。
    占位尺寸用 auto <估值>：首次渲染前按估值占住滚动高度，渲染过一次就记住真实高度，
@@ -399,13 +406,21 @@
 .flow-body > * { content-visibility: auto; contain-intrinsic-size: auto 2em; }
 .flow-body > img, .flow-body > svg, .flow-body > video { contain-intrinsic-size: auto 40vh; }
 .flow-body > table, .flow-body > pre { contain-intrinsic-size: auto 8em; }
+.flow-window { position: relative; overflow: clip; }
+.md-body[data-long-markdown] > * { content-visibility: auto; contain-intrinsic-block-size: auto 4em; }
+.mermaid-block[data-pending-diagram] { min-height: 5rem; }
+.flow-print-body { display: none; }
+.flow-window-group { position: absolute; inset-inline: 0; }
+.flow-window-row { min-height: 1px; display: flow-root; }
+.flow-window-divider { padding-top: 40px; }
+.flow-window-continuation, .flow-seg-continuation { padding-top: 0.65em; }
+.flow-window .flow-doc, .flow-window .flow-body > * { content-visibility: visible; }
 .flow-body {
   color: var(--md-ink);
   font-size: var(--flow-font-size, 17px);
   line-height: var(--flow-leading, 1.85);
   letter-spacing: 0.012em;
   overflow-wrap: break-word;
-  text-wrap: pretty;
 }
 .flow-body :is(div, section, article, aside, header, footer, figure, blockquote, p, pre) {
   max-width: 100%;

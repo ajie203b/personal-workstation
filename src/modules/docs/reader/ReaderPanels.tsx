@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate } from 'react-router'
 import {
@@ -20,13 +20,14 @@ import { annotationColorClass, HL_COLORS } from './types'
  */
 
 export function IconBtn({
-  children, label, onClick, className = '', active = false, ...rest
+  children, label, onClick, className = '', active = false, compact = false, ...rest
 }: {
   children: React.ReactNode
   label: string
   onClick?: () => void
   className?: string
   active?: boolean
+  compact?: boolean
   'aria-expanded'?: boolean
   'aria-controls'?: string
   'aria-haspopup'?: 'dialog'
@@ -37,7 +38,9 @@ export function IconBtn({
       title={label}
       onClick={onClick}
       {...rest}
-      className={`grid place-items-center shrink-0 size-11 rounded-[10px] md:rounded-[12px] transition-colors cursor-pointer ${active ? 'bg-primary-soft text-primary' : 'text-on-surface-2 hover:bg-surface-3 hover:text-on-surface'} ${className}`}
+      className={cn('grid place-items-center shrink-0 transition-colors cursor-pointer',
+        compact ? 'size-7 rounded-md' : 'size-11 rounded-[10px] md:rounded-[12px]',
+        active ? 'bg-primary-soft text-primary' : 'text-on-surface-2 hover:bg-surface-3 hover:text-on-surface', className)}
     >
       {children}
     </button>
@@ -159,6 +162,7 @@ export function TocContent({
   onDeleteBookmark: (id: string) => void
 }) {
   const marks = useLiveQueryBookmarks(doc.hash)
+  const tocScroll = useRef<HTMLDivElement>(null)
   const currentNum = currentLocator ? Number(currentLocator.slice(1)) : NaN
 
   // 当前章节 = 最后一个「已经到达」的目录项；还没滚动过时默认第一章，避免目录全灰
@@ -178,7 +182,7 @@ export function TocContent({
   }, [leftTab, doc.kind, toc, currentNum, activeAnchor])
 
   return (
-    <div className="flex-1 overflow-y-auto px-2 pb-4 min-h-0">
+    <div ref={tocScroll} className="flex-1 overflow-y-auto px-2 pb-4 min-h-0">
       {leftTab === 'toc' ? (
         doc.kind === 'pdf' ? (
           toc.length > 0 ? (
@@ -187,6 +191,7 @@ export function TocContent({
               activeIndex={activeIndex}
               anchor={(item) => item.anchor ?? `p${item.page}`}
               badge={(item) => String(item.page)}
+              scrollRef={tocScroll}
               onJump={onJump}
             />
           ) : (
@@ -199,6 +204,7 @@ export function TocContent({
               activeIndex={activeIndex}
               anchor={(item) => item.anchor ?? `f${item.page - 1}`}
               badge={(item) => (item.anchor ? '' : String(item.page))}
+              scrollRef={tocScroll}
               onJump={onJump}
             />
           ) : (
@@ -251,42 +257,106 @@ export function TocContent({
 // 目录里的高亮跳转需要同一个定位规则，这里从 locator 取，避免两处各写一份
 
 /** PDF / 流式文档目录共用：当前章节着色 + 自动滚入视野 */
-function TocList({
-  items, activeIndex, anchor, badge, onJump,
+export function TocList({
+  items, activeIndex, anchor, badge, onJump, scrollRef,
 }: {
   items: TocItem[]
   activeIndex: number
   anchor: (item: TocItem) => string
   badge: (item: TocItem) => string
   onJump: (anchor: string) => void
+  scrollRef: RefObject<HTMLDivElement>
 }) {
-  const activeRef = useRef<HTMLButtonElement | null>(null)
+  const rowHeight = 38
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const toolsRef = useRef<HTMLDivElement>(null)
+  const browsing = useRef(false)
+  const [filter, setFilter] = useState('')
+  const [reverse, setReverse] = useState(false)
+  const [range, setRange] = useState({ first: 0, last: 24 })
+  const display = useMemo(() => {
+    const needle = filter.trim().toLowerCase()
+    const filtered = items.map((item, index) => ({ item, index }))
+      .filter(({ item }) => !needle || item.title.toLowerCase().includes(needle))
+    return reverse ? filtered.reverse() : filtered
+  }, [items, filter, reverse])
+  const active = display.findIndex(({ index }) => index === activeIndex)
+  const readPosition = useCallback(() => {
+    const scroller = scrollRef.current
+    const rows = rowsRef.current
+    if (!scroller || !rows) return null
+    const scrollerTop = scroller.getBoundingClientRect().top
+    const toolsHeight = toolsRef.current?.offsetHeight ?? 0
+    return { scroller, toolsHeight, top: rows.getBoundingClientRect().top - scrollerTop + scroller.scrollTop }
+  }, [scrollRef])
+  const updateRange = useCallback(() => {
+    const position = readPosition()
+    if (!position) return
+    const { scroller, top } = position
+    const start = Math.max(0, Math.floor((scroller.scrollTop - top) / rowHeight) - 8)
+    const first = Math.min(start, Math.max(display.length - 1, 0))
+    const last = Math.min(display.length, first + Math.ceil((scroller.clientHeight || 608) / rowHeight) + 17)
+    setRange((prev) => prev.first === first && prev.last === last ? prev : { first, last })
+  }, [display.length, readPosition])
+  const locate = useCallback((index: number) => {
+    const position = readPosition()
+    if (index < 0 || !position) return
+    const { scroller, top, toolsHeight } = position
+    const y = top + index * rowHeight
+    if (y < scroller.scrollTop + toolsHeight || y + rowHeight > scroller.scrollTop + scroller.clientHeight) {
+      scroller.scrollTop = Math.max(0, y - toolsHeight - (scroller.clientHeight - toolsHeight) / 2)
+    }
+    updateRange()
+  }, [readPosition, updateRange])
+
+  useLayoutEffect(updateRange, [updateRange, display])
+  useLayoutEffect(() => { if (!filter && !browsing.current) locate(active) }, [active, filter, locate])
   useEffect(() => {
-    if (activeIndex >= 0) activeRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex])
+    const el = scrollRef.current
+    if (!el) return
+    el.addEventListener('scroll', updateRange, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateRange)
+    observer?.observe(el)
+    return () => { el.removeEventListener('scroll', updateRange); observer?.disconnect() }
+  }, [scrollRef, updateRange])
 
   return (
     <nav className="py-1.5" aria-label="文档目录">
-      {items.map((item, i) => {
-        const active = i === activeIndex
+      <div ref={toolsRef} className="sticky top-0 z-10 flex items-center gap-1 bg-surface py-1.5">
+        <input aria-label="筛选目录" value={filter} placeholder="筛选目录" className="min-w-0 flex-1 rounded-md bg-surface-3 px-2 py-1.5 text-xs"
+          onChange={(event) => { browsing.current = true; setFilter(event.target.value); if (scrollRef.current) scrollRef.current.scrollTop = 0 }} />
+        <IconBtn compact label={reverse ? '改为正序' : '改为倒序'} onClick={() => {
+          browsing.current = true
+          setReverse(!reverse)
+          if (scrollRef.current) scrollRef.current.scrollTop = 0
+          updateRange()
+        }}><ArrowUpDown size={15} /></IconBtn>
+        <IconBtn compact label="定位当前章节" onClick={() => { browsing.current = false; setFilter(''); if (!filter) locate(active) }}><LocateFixed size={15} /></IconBtn>
+      </div>
+      {!display.length && <p className="px-2 py-4 text-xs text-on-surface-2">没有匹配的目录项</p>}
+      <div ref={rowsRef} className="relative" style={{ height: display.length * rowHeight }}>
+      {display.slice(range.first, range.last).map(({ item, index }, visibleIndex) => {
+        const selected = index === activeIndex
         return (
           <button
-            key={`${item.anchor ?? item.page}-${i}`}
-            ref={active ? activeRef : undefined}
+            key={`${item.anchor ?? item.page}-${index}`}
             type="button"
+            aria-current={selected ? 'location' : undefined}
+            title={item.title}
             onClick={() => onJump(anchor(item))}
             className={cn(
-              'group w-full flex items-start gap-2 text-left rounded-[9px] py-[7px] pr-2 transition-colors cursor-pointer',
-              active ? 'bg-primary-soft/70 text-on-surface' : 'text-on-surface-2 hover:bg-surface-3/60 hover:text-on-surface',
+              'group absolute w-full flex items-center gap-2 text-left rounded-[9px] pr-2 transition-colors cursor-pointer',
+              selected ? 'bg-primary-soft/70 text-on-surface' : 'text-on-surface-2 hover:bg-surface-3/60 hover:text-on-surface',
             )}
-            style={{ paddingLeft: 10 + Math.min(item.level, 4) * 12 }}
+            style={{ top: (range.first + visibleIndex) * rowHeight, height: rowHeight, paddingLeft: 10 + Math.min(item.level, 4) * 12 }}
           >
-            <span className={cn('shrink-0 mt-[6px] w-1.5 h-1.5 rounded-full transition-colors', active ? 'bg-primary' : 'bg-outline group-hover:bg-on-surface-2/50')} />
-            <span className={cn('flex-1 min-w-0 text-[12.5px] leading-[1.55] line-clamp-2', active && 'font-medium')}>{item.title}</span>
-            <span className={cn('shrink-0 mt-[2px] text-[10.5px] tabular-nums', active ? 'text-primary' : 'text-on-surface-2/75')}>{badge(item)}</span>
+            <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full transition-colors', selected ? 'bg-primary' : 'bg-outline group-hover:bg-on-surface-2/50')} />
+            <span className={cn('flex-1 min-w-0 text-[12.5px] leading-[1.35] line-clamp-2', selected && 'font-medium')}>{item.title}</span>
+            <span className={cn('shrink-0 text-[10.5px] tabular-nums', selected ? 'text-primary' : 'text-on-surface-2/75')}>{badge(item)}</span>
           </button>
         )
       })}
+      </div>
     </nav>
   )
 }

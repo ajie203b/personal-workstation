@@ -160,7 +160,7 @@ function cleanAttrs(el: Element): void {
   }
 }
 
-function sanitizeSubtree(root: Element): void {
+export function sanitizeSubtree(root: Element): void {
   for (const node of Array.from(root.childNodes)) {
     if (node.nodeType === 8) {
       node.parentNode?.removeChild(node)

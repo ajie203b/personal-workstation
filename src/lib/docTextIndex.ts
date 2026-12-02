@@ -1,15 +1,6 @@
-import type { Doc, DocKind } from '@/db/db'
-import { db } from '@/db/db'
-import { readDocumentText } from './readDocumentText'
-import { parsePptxSlideParagraphs } from './pptxXml'
-
-/**
- * 文档全文索引（v1.3）：导入时抽取纯文本存 docText 表，
- * DocsPage 搜索按 标题 + 内容 命中，PDF/EPUB/PPTX 保留分段用于定位。
- */
-
-/** 全文索引单篇上限：再长的 PDF 也只留前 200 万字符，防止搜索时整篇字符串把内存打满 */
-const MAX_INDEX_CHARS = 2_000_000
+import { db, type Doc, type DocKind } from '@/db/db'
+import { extractBackgroundDocText, prepareDocTextIndex, type BackgroundDocKind, type ExtractedDocText, type IndexedDocText } from './documentTextExtraction'
+import { pdfPageText } from './pdfPageText'
 
 /** 按扩展名/类型判 kind（与 importDoc 一致） */
 export function detectKind(name: string): DocKind {
@@ -23,22 +14,8 @@ export function detectKind(name: string): DocKind {
   return 'md'
 }
 
-/** 抽取纯文本；segments 按页/章/片分段（与 kind 对应） */
-export async function extractDocText(kind: DocKind, blob: Blob): Promise<{ text: string; segments?: string[]; segmentUnit?: 'page' | 'chapter' | 'slide' }> {
-  if (kind === 'pdf') return extractPdf(blob)
-  if (kind === 'epub') return extractEpub(blob)
-  if (kind === 'docx') return extractDocx(blob)
-  if (kind === 'pptx') return extractPptx(blob)
-  const raw = await readDocumentText(blob)
-  if (kind === 'html') {
-    // Template contents are inert, including embedded images and scripts.
-    const template = document.createElement('template')
-    template.innerHTML = raw
-    template.content.querySelectorAll('title,script,style,noscript,template').forEach(el => el.remove())
-    return { text: (template.content.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_INDEX_CHARS) }
-  }
-  // 正文里的 data URL 图片不是可搜索内容：去掉再建索引，否则 base64 会把索引撑爆
-  return { text: raw.replace(/!\[[^\]]*\]\(data:[^)]+\)/g, '').slice(0, MAX_INDEX_CHARS) }
+export function extractDocText(kind: DocKind, blob: Blob): Promise<ExtractedDocText> {
+  return kind === 'pdf' ? extractPdf(blob) : extractBackgroundDocText(kind, blob)
 }
 
 /* ---- PDF：pdf.js 按页 getTextContent ---- */
@@ -53,7 +30,7 @@ async function extractPdf(blob: Blob): Promise<{ text: string; segments: string[
       const page = await pdf.getPage(i)
       try {
         const content = await page.getTextContent()
-        segments.push(content.items.map((it) => ('str' in it ? it.str : '')).join(' '))
+        segments.push(pdfPageText(content))
       } finally {
         page.cleanup()
       }
@@ -64,78 +41,6 @@ async function extractPdf(blob: Blob): Promise<{ text: string; segments: string[
   return { text: segments.join('\n'), segments, segmentUnit: 'page' }
 }
 
-/* ---- EPUB：JSZip 按 spine 顺序解析章节 xhtml ---- */
-async function extractEpub(blob: Blob): Promise<{ text: string; segments: string[]; segmentUnit: 'chapter' }> {
-  const JSZip = (await import('jszip')).default
-  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-  const container = await zip.file('META-INF/container.xml')?.async('string')
-  let opfPath = ''
-  if (container) {
-    const m = container.match(/full-path="([^"]+)"/)
-    if (m) opfPath = m[1]
-  }
-  let chapters: string[] = []
-  if (opfPath && zip.file(opfPath)) {
-    const opf = await zip.file(opfPath)!.async('string')
-    const baseDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : ''
-    const manifest = new Map<string, string>()
-    for (const m of opf.matchAll(/<item\b[^>]*\bid="([^"]+)"[^>]*\bhref="([^"]+)"[^>]*>/g)) manifest.set(m[1], m[2])
-    for (const m of opf.matchAll(/<itemref\b[^>]*\bidref="([^"]+)"[^>]*\/?>/g)) {
-      const href = manifest.get(m[1])
-      if (href) chapters.push(baseDir + href.replace(/^\.\//, ''))
-    }
-  }
-  if (!chapters.length) {
-    // 兜底：所有 html/xhtml 文件按名排序
-    chapters = Object.keys(zip.files).filter((p) => /\.x?html?$/i.test(p)).sort()
-  }
-  const segments: string[] = []
-  for (const path of chapters) {
-    const file = zip.file(path) ?? zip.file(decodeURIComponent(path))
-    if (!file) continue
-    const text = htmlToText(await file.async('string'))
-    // 与 FlowReader 的 parseEpub 保持同一套分段：无文字章节（封面/插图页）也跳过，
-    // 否则索引 segments 比阅读器多几项，⌘K 全文命中按第 N 章定位会整体错位
-    if (text) segments.push(text)
-  }
-  return { text: segments.join('\n'), segments, segmentUnit: 'chapter' }
-}
-
-function htmlToText(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('script,style,head').forEach((el) => el.remove())
-  return (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim()
-}
-
-/* ---- DOCX：mammoth 抽纯文本 ---- */
-async function extractDocx(blob: Blob): Promise<{ text: string }> {
-  const mammoth = await import('mammoth')
-  const result = await mammoth.extractRawText({ arrayBuffer: await blob.arrayBuffer() })
-  return { text: result.value }
-}
-
-/* ---- PPTX：JSZip 读 slide XML 的 a:t 文本 ---- */
-async function extractPptx(blob: Blob): Promise<{ text: string; segments: string[]; segmentUnit: 'slide' }> {
-  const JSZip = (await import('jszip')).default
-  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-  const slidePaths = Object.keys(zip.files)
-    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-    .sort((a, b) => {
-      const na = Number(a.match(/slide(\d+)\.xml/)![1])
-      const nb = Number(b.match(/slide(\d+)\.xml/)![1])
-      return na - nb
-    })
-  const segments: string[] = []
-  for (const p of slidePaths) {
-    const xml = await zip.file(p)!.async('string')
-    const paragraphs = parsePptxSlideParagraphs(xml)
-    segments.push(paragraphs.join(' ').replace(/\s+/g, ' ').trim())
-  }
-  return { text: segments.join('\n'), segments, segmentUnit: 'slide' }
-}
-
-/* ---- 落库 ---- */
-
 /** 本会话内抽取失败的文档 hash，防止损坏/加密 PDF 在 backfill 轮询中死循环重试并阻塞后续文档 */
 const failedIndexHashes = new Set<string>()
 
@@ -143,31 +48,96 @@ export function resetFailedDocTextHashes(): void {
   failedIndexHashes.clear()
 }
 
-export async function indexDoc(doc: Doc, blob: Blob): Promise<boolean> {
-  try {
-    const { text, segments, segmentUnit } = await extractDocText(doc.kind, blob)
-    await db.docText.put({ hash: doc.hash, kind: doc.kind, text: text.slice(0, MAX_INDEX_CHARS), segments, segmentUnit, indexedAt: Date.now() })
-    failedIndexHashes.delete(doc.hash)
-    return true
-  } catch {
-    failedIndexHashes.add(doc.hash)
-    return false
+let worker: Worker | undefined
+let queue = Promise.resolve()
+const pending = new Map<string, Promise<boolean>>()
+
+async function inBackground(kind: BackgroundDocKind, blob: Blob): Promise<IndexedDocText> {
+  if (typeof Worker !== 'undefined') {
+    try {
+      const active = worker ??= new Worker(new URL('./docTextIndex.worker.ts', import.meta.url), { type: 'module' })
+      return await new Promise<IndexedDocText>((resolve, reject) => {
+        const finish = () => { active.onmessage = null; active.onerror = null; active.onmessageerror = null }
+        active.onmessage = (event: MessageEvent<{ data?: IndexedDocText }>) => {
+          finish()
+          if (event.data.data) resolve(event.data.data)
+          else reject(new Error('无法提取文档正文'))
+        }
+        active.onerror = active.onmessageerror = () => { finish(); reject(new Error('文档索引 Worker 不可用')) }
+        active.postMessage({ kind, blob })
+      })
+    } catch {
+      worker?.terminate()
+      worker = undefined
+    }
   }
+  return prepareDocTextIndex(await extractBackgroundDocText(kind, blob))
+}
+
+export function indexDoc(doc: Doc, blob: Blob): Promise<boolean> {
+  return queueDocIndex(doc.hash, blob, doc)
+}
+
+export function indexSyncedDoc(hash: string, blob: Blob): Promise<boolean> {
+  return queueDocIndex(hash, blob)
+}
+
+function queueDocIndex(hash: string, blob: Blob, knownDoc?: Doc): Promise<boolean> {
+  const queued = pending.get(hash)
+  if (queued) return queued
+  const work = queue.then(async () => {
+    try {
+      const key = db.docText.where(':id').equals(hash)
+      if (!knownDoc && (failedIndexHashes.has(hash) || await key.count())) return false
+      const liveDoc = db.docs.where('hash').equals(hash).filter((doc) => !doc.deletedAt)
+      const doc = knownDoc ?? await liveDoc.first()
+      if (!doc) return false
+
+      let indexed: IndexedDocText
+      try {
+        indexed = doc.kind === 'pdf' ? prepareDocTextIndex(await extractPdf(blob)) : await inBackground(doc.kind, blob)
+      } catch {
+        failedIndexHashes.add(hash)
+        return false
+      }
+
+      const stored = await db.transaction('rw', db.blobs, db.docs, db.docText, async () => {
+        // The document can be purged or replaced while a queued job is running.
+        if (await db.blobs.where(':id').equals(hash).count() === 0) return false
+        if ((await liveDoc.filter((current) => current.kind === doc.kind).count()) === 0) return false
+        if (!knownDoc && await key.count()) return false
+        await db.docText.put({
+          hash, kind: doc.kind, ...indexed,
+          pdfTextLayerOrder: doc.kind === 'pdf' ? true : undefined, indexedAt: Date.now(),
+        })
+        return true
+      })
+      if (stored) failedIndexHashes.delete(hash)
+      return stored
+    } catch {
+      // Database resets or temporary storage errors must not blacklist a valid file.
+      return false
+    } finally { pending.delete(hash) }
+  })
+  pending.set(hash, work)
+  queue = work.then(() => {})
+  return work
 }
 
 /** 为没有索引的文档建索引（搜索前批量回填，单次最多 limit 篇防卡顿） */
 export async function backfillDocTextIndex(limit = 5): Promise<number> {
-  const docs = await db.docs.toArray()
+  const [docs, keys] = await Promise.all([db.docs.toArray(), db.docText.toCollection().primaryKeys()])
+  const indexed = new Set(keys)
   let done = 0
   for (const doc of docs) {
     if (doc.deletedAt) continue
     if (failedIndexHashes.has(doc.hash)) continue
-    const has = await db.docText.get(doc.hash)
-    if (has) continue
+    if (indexed.has(doc.hash)) continue
     const row = await db.blobs.get(doc.hash)
     if (!row?.blob) continue
     const ok = await indexDoc(doc, row.blob)
     if (ok) {
+      indexed.add(doc.hash)
       done++
       if (done >= limit) break
     }
