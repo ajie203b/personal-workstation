@@ -16,6 +16,36 @@ function parsePage(html: string): Document {
 }
 
 type Scope = Document | Element
+type RuleScope = Scope | { json: unknown }
+
+function parseRulePage(body: string): RuleScope {
+  if (/^\s*[[{]/.test(body)) {
+    try { return { json: JSON.parse(body) } } catch { /* 尝试作为 HTML 解析 */ }
+  }
+  return parsePage(body)
+}
+
+function jsonValues(value: unknown, expression: string): unknown[] {
+  const path = expression.replace(/^@json:/i, '').trim()
+  if (!path.startsWith('$')) return []
+  const segment = /\.([\w\p{L}-]+)|\[(\d+|\*)\]|\["([^"]+)"\]|\['([^']+)'\]/uy
+  let values = [value]
+  let offset = 1
+  while (offset < path.length) {
+    segment.lastIndex = offset
+    const match = segment.exec(path)
+    if (!match) return []
+    offset = segment.lastIndex
+    const key = match[1] ?? match[2] ?? match[3] ?? match[4]
+    values = values.flatMap(row => {
+      if (!row || typeof row !== 'object') return []
+      if (match[2] === '*') return Array.isArray(row) ? row.slice(0, 10_000) : []
+      return Object.hasOwn(row, key) ? [(row as Record<string, unknown>)[key]] : []
+    }).slice(0, 10_000)
+    if (!values.length) break
+  }
+  return values
+}
 
 function xpath(scope: Scope, expression: string): Node[] {
   const doc = scope.nodeType === 9 ? scope as Document : scope.ownerDocument!
@@ -51,18 +81,25 @@ function elements(scope: Scope, rule: string): Element[] {
   return scopes.filter((node): node is Element => node.nodeType === 1)
 }
 
-function tryList(scope: Scope, rule?: string): Element[] {
+function tryList(scope: RuleScope, rule?: string): RuleScope[] {
   for (const option of (rule ?? '').split('||').filter(Boolean)) {
     try {
       const reverse = option.startsWith('-')
-      const result = elements(scope, reverse ? option.slice(1) : option)
+      const selector = reverse ? option.slice(1) : option
+      const result = 'json' in scope
+        ? jsonValues(scope.json, selector).flat().slice(0, 10_000).map(json => ({ json }))
+        : elements(scope, selector)
       if (result.length) return reverse ? result.reverse() : result
     } catch { /* 继续尝试下一个声明式选择器 */ }
   }
   return []
 }
 
-function readNodes(scope: Scope, expression: string): string[] {
+function readNodes(scope: RuleScope, expression: string): string[] {
+  if ('json' in scope) return jsonValues(scope.json, expression).flat().flatMap(value => {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return [String(value)]
+    return []
+  })
   if (isXPath(expression)) return xpath(scope, expression.replace(/^@xpath:/i, '')).map(node => node.textContent ?? '')
   const parts = expression.replace(/^@css:/i, '').split(ruleParts).map(piece => piece.trim()).filter(Boolean)
   const attr = parts.at(-1) ?? ''
@@ -81,7 +118,7 @@ function readNodes(scope: Scope, expression: string): string[] {
   })
 }
 
-function field(scope: Scope, rule?: string): string[] {
+function field(scope: RuleScope, rule?: string): string[] {
   for (const choice of (rule ?? '').split('||').filter(Boolean)) {
     try {
       const result = choice.split('&&').flatMap(part => readNodes(scope, part.trim())).map(value => value.trim()).filter(Boolean)
@@ -91,7 +128,7 @@ function field(scope: Scope, rule?: string): string[] {
   return []
 }
 
-const first = (scope: Scope, rule?: string) => field(scope, rule)[0] ?? ''
+const first = (scope: RuleScope, rule?: string) => field(scope, rule)[0] ?? ''
 const inline = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 function localLink(raw: string, page: string, source: ReadingSource): string | undefined {
@@ -225,7 +262,7 @@ export async function searchReadingSource(source: ReadingSource, keyword: string
   const query = normalizeNovelSearchQuery(keyword)
   if (!compactNovelSearchText(query)) return []
   const request = readingSearchRequest(source, query)
-  const doc = parsePage(await readSourcePage(request, signal))
+  const doc = parseRulePage(await readSourcePage(request, signal))
   const results: FanqieSearchItem[] = []
   for (const node of tryList(doc, source.search.bookList)) {
     const title = inline(first(node, source.search.name))
@@ -246,11 +283,14 @@ export async function searchReadingSource(source: ReadingSource, keyword: string
   })
 }
 
-export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSignal): Promise<FanqieBookInfo> {
+export async function fetchReadingBook(
+  item: FanqieSearchItem, signal?: AbortSignal, probeBeforeRequest?: () => Promise<void>,
+): Promise<FanqieBookInfo> {
   if (!item.readingSource) throw new Error('缺少书源信息')
   const { source, bookUrl } = item.readingSource
   const url = readingUrl(bookUrl, source.base).href
-  const doc = parsePage(await readBookPage(url, signal))
+  await probeBeforeRequest?.()
+  const doc = parseRulePage(await readBookPage(url, signal))
   const sanwuId = new URL(source.base).hostname === 'www.xkushu.info' ? /\/book\/(\d+)/.exec(url)?.[1] : undefined
   const tocLink = sanwuId ? '/ajax_novels/chapterlist/' + sanwuId + '.html' : first(doc, source.detail.tocUrl)
   const tocUrl = localLink(tocLink, url, source) ?? url
@@ -261,7 +301,11 @@ export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSig
   for (const pageUrl of queue) {
     if (visited.size >= 24) throw new Error('目录页数超过当前书源支持的范围')
     visited.add(pageUrl)
-    const page = pageUrl === url ? doc : parsePage(await readBookPage(pageUrl, signal))
+    let page = doc
+    if (pageUrl !== url) {
+      await probeBeforeRequest?.()
+      page = parseRulePage(await readBookPage(pageUrl, signal))
+    }
     for (const node of tryList(page, source.toc.chapterList)) {
       const itemId = localLink(first(node, source.toc.chapterUrl), pageUrl, source)
       const title = inline(first(node, source.toc.chapterName))
@@ -270,6 +314,7 @@ export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSig
       const paid = /^(?:1|true|vip|付费)$/i.test(first(node, source.toc.isPay) || first(node, source.toc.isVip))
       chapters.push({ itemId, title, index: chapters.length + 1, locked: paid, paid })
     }
+    if (probeBeforeRequest) break
     for (const raw of field(page, source.toc.nextTocUrl)) {
       const next = localLink(raw, pageUrl, source)
       if (next && !visited.has(next)) queue.add(next)
@@ -288,7 +333,7 @@ export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSig
 
 export async function fetchReadingChapter(
   source: ReadingSource, meta: FanqieChapterMeta, catalog: ReadonlySet<string>, signal?: AbortSignal,
-  beforeRequest?: () => Promise<void>,
+  beforeRequest?: () => Promise<void>, firstPageOnly = false,
 ): Promise<{ content: string; unknownGlyphs: boolean }> {
   const chunks: string[] = []
   const visited = new Set<string>()
@@ -296,9 +341,9 @@ export async function fetchReadingChapter(
   while (url && !visited.has(url)) {
     if (visited.size >= 10) throw new Error('章节分页过多')
     visited.add(url)
-    let page: Document
+    let page: RuleScope
     await beforeRequest?.()
-    try { page = parsePage(await readBookPage(url, signal)) }
+    try { page = parseRulePage(await readBookPage(url, signal)) }
     catch (error) {
       if (/HTTP 429\b/.test(String(error))) throw new FqwebError('RATE_LIMITED', '书源请求过多')
       throw error instanceof Error ? error : new Error(String(error))
@@ -306,8 +351,35 @@ export async function fetchReadingChapter(
     const content = field(page, source.chapter.content).join('\n\n')
     if (!content) throw new Error('书源没有返回可识别的正文')
     chunks.push(content)
+    if (firstPageOnly) break
     const next = localLink(first(page, source.chapter.nextContentUrl), url, source)
     url = next && !catalog.has(next) ? next : undefined
   }
   return { content: chunks.join('\n\n'), unknownGlyphs: false }
+}
+
+export type ReadingProbeResult =
+  | { state: 'available' }
+  | { state: 'inconclusive' | 'failed'; stage: 'search' | 'toc' | 'chapter'; reason: string }
+
+export async function probeReadingSource(
+  source: ReadingSource, signal: AbortSignal, beforeRequest: () => Promise<void>,
+): Promise<ReadingProbeResult> {
+  let stage: 'search' | 'toc' | 'chapter' = 'search'
+  try {
+    await beforeRequest()
+    const keyword = source.checkKeyword || '重生'
+    const [item] = await searchReadingSource(source, keyword, signal)
+    if (!item) return { state: 'inconclusive', stage, reason: `未找到“${keyword}”的测试书目` }
+    stage = 'toc'
+    const book = await fetchReadingBook(item, signal, beforeRequest)
+    const sample = book.chapters.find(chapter => !chapter.locked)
+    if (!sample) return { state: 'inconclusive', stage, reason: '目录首页无可试读章节' }
+    stage = 'chapter'
+    await fetchReadingChapter(source, sample, new Set(), signal, beforeRequest, true)
+    return { state: 'available' }
+  } catch (error) {
+    signal.throwIfAborted()
+    return { state: 'failed', stage, reason: error instanceof Error ? error.message : String(error) }
+  }
 }

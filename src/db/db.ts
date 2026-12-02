@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type { FanqieChapterMeta } from '@/lib/fanqie'
+import type { ReadingDirectoryProgress, ReadingSourceCheck, StoredReadingSource } from './readingSources'
 import type { MathNotePage } from '@/modules/tools/mathnotes/types'
 
 export const TIERS = ['today', 'upcoming', 'anytime', 'someday'] as const
@@ -426,6 +427,9 @@ class WorkstationDB extends Dexie {
   folders!: Table<Folder, string>
   fanqieBooks!: Table<FanqieBook, string>
   fanqieChapters!: Table<FanqieChapterRow, string>
+  readingSources!: Table<StoredReadingSource, string>
+  readingSourceChecks!: Table<ReadingSourceCheck, string>
+  readingDirectory!: Table<ReadingDirectoryProgress, string>
   signatures!: Table<SignatureRow, string>
   qrHistory!: Table<QrHistoryRow, string>
   mathNotes!: Table<MathNotePage, string>
@@ -493,6 +497,11 @@ class WorkstationDB extends Dexie {
     })
     // 可重新下载的本机缓存，不参与备份与同步。
     this.version(12).stores({ rankingCharts: '' })
+    this.version(13).stores({
+      readingSources: 'id, signature',
+      readingSourceChecks: 'id',
+      readingDirectory: 'id',
+    })
   }
 }
 

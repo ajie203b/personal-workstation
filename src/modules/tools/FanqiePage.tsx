@@ -553,7 +553,7 @@ export function FanqiePage() {
         </Button>
       </header>
 
-      {showSources && <ReadingSourcesPanel />}
+      <div hidden={!showSources}><ReadingSourcesPanel /></div>
 
       {job && (
         <ProgressCard

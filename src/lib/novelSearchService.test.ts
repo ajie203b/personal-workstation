@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadReadingSourceLibrary } from '@/db/readingSources'
 import { fetchNovelSearchResult, searchNovelSources } from './novelSearchService'
 import { searchFanqieCatalog } from './fanqieCatalogSearch'
 import { fetchFanqieBookById, searchFanqieBooks, type FanqieSearchItem } from './fanqieFqweb'
 import { fetchReadingBook, search17kCatalog, searchReadingSource } from './readingRules'
-import { loadReadingPack, type ReadingSource } from './readingSources'
+import { loadReadingPack, readingRuleSignature, readingSourceId, type ReadingSource } from './readingSources'
 import { searchIreaderCatalog, suggestNovelTitleCorrection } from './novelPublicCatalog'
 
 vi.mock('./fanqieFqweb', () => ({
@@ -18,6 +19,9 @@ vi.mock('./novelPublicCatalog', async (importOriginal) => ({
 vi.mock('./readingSources', async (importOriginal) => ({
   ...await importOriginal<typeof import('./readingSources')>(), loadReadingPack: vi.fn(),
 }))
+vi.mock('@/db/readingSources', async importOriginal => ({
+  ...await importOriginal<typeof import('@/db/readingSources')>(), loadReadingSourceLibrary: vi.fn(),
+}))
 
 function source(host: string): ReadingSource {
   return { name: host, base: `https://${host}.test/`, searchUrl: '/?q={{key}}', search: {}, detail: {}, toc: {}, chapter: {}, requestGapMs: 500 }
@@ -31,11 +35,30 @@ describe('自动查找小说书源', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(loadReadingPack).mockResolvedValue({ total: 0, sources: [] })
+    vi.mocked(loadReadingSourceLibrary).mockResolvedValue({ rows: [], checks: new Map() })
     vi.mocked(searchFanqieBooks).mockResolvedValue([])
     vi.mocked(searchFanqieCatalog).mockResolvedValue([])
     vi.mocked(search17kCatalog).mockResolvedValue([])
     vi.mocked(searchIreaderCatalog).mockResolvedValue([])
     vi.mocked(suggestNovelTitleCorrection).mockResolvedValue(undefined)
+  })
+
+  it('优先查询已验证的导入书源，跳过停用和近期失败的规则，并保留同站独立入口', async () => {
+    const first = { ...source('local-first'), name: '普通入口' }
+    const second = { ...first, id: first.base + '#mobile', searchUrl: '/mobile?q={{key}}', name: '移动入口' }
+    const failed = source('local-failed')
+    const disabled = source('local-disabled')
+    const rows = [first, second, failed, disabled].map(site => ({
+      id: readingSourceId(site), signature: readingRuleSignature(site), source: site, enabled: site !== disabled,
+    }))
+    vi.mocked(loadReadingSourceLibrary).mockResolvedValue({ rows, checks: new Map([
+      [readingSourceId(second), { id: readingSourceId(second), signature: readingRuleSignature(second), state: 'available', checkedAt: Date.now() }],
+      [readingSourceId(failed), { id: readingSourceId(failed), signature: readingRuleSignature(failed), state: 'failed', stage: 'search', reason: 'HTTP 403', checkedAt: Date.now() }],
+    ]) })
+    vi.mocked(loadReadingPack).mockResolvedValue({ total: 2, sources: [first, disabled] })
+    vi.mocked(searchReadingSource).mockResolvedValue([])
+    await searchNovelSources('重生', new AbortController().signal)
+    expect(vi.mocked(searchReadingSource).mock.calls.map(([site]) => site)).toEqual([second, first])
   })
 
   it('并行查询不同站点，一个返回 403 时仍逐步合并「重生」的结果', async () => {

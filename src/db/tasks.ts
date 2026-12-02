@@ -659,6 +659,7 @@ export async function clearAllData(): Promise<void> {
       db.tasks, db.settings, db.docs, db.blobs, db.positions, db.annotations, db.bookmarks,
       db.aiProviders, db.aiSessions, db.aiMessages, db.aiUsage, db.docText, db.focusSessions,
       db.tombstones, db.folders, db.fanqieBooks, db.fanqieChapters, db.signatures, db.qrHistory, db.mathNotes,
+      db.readingSources, db.readingSourceChecks, db.readingDirectory,
     ],
     async () => {
       await db.tasks.clear()
@@ -678,6 +679,9 @@ export async function clearAllData(): Promise<void> {
       await db.folders.clear()
       await db.fanqieBooks.clear()
       await db.fanqieChapters.clear()
+      await db.readingSources.clear()
+      await db.readingSourceChecks.clear()
+      await db.readingDirectory.clear()
       await db.signatures.clear()
       await db.qrHistory.clear()
       await db.mathNotes.clear()

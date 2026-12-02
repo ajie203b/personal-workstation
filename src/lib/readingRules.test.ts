@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchReadingBook, fetchReadingChapter, parse17kBookLink, search17kCatalog, searchReadingSource, searchZonghengCatalog } from './readingRules'
+import { fetchReadingBook, fetchReadingChapter, parse17kBookLink, probeReadingSource, search17kCatalog, searchReadingSource, searchZonghengCatalog } from './readingRules'
 import { loadReadingPack, parseReadingPack, readingSearchRequest, readingUrl, READING_SOURCE_PACKS } from './readingSources'
 
 const source = {
@@ -15,6 +15,39 @@ const source = {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('按书源地址去重，优先保留新版规则，同一站点的独立规则仍可导入', () => {
+  const rows = [source, { ...source, bookSourceUrl: 'http://BOOKS.example.test/', bookSourceName: '新版', lastUpdateTime: '2' },
+    { ...source, bookSourceUrl: 'https://books.example.test##另一个入口', searchUrl: '/other?q={{key}}', bookSourceName: '第二套' }]
+  expect(parseReadingPack(rows)).toMatchObject({ duplicates: 1, skipped: 0, sources: [{ name: '新版' }, { name: '第二套' }] })
+})
+
+it('运行声明式 JSONPath 搜索和目录规则，探测只读一页公开正文', async () => {
+  const [definition] = parseReadingPack({ ...source,
+    searchUrl: '/search?q={{key}}',
+    ruleSearch: JSON.stringify({ bookList: '@json:$.data.books[*]', name: '$.title', bookUrl: '$.url', checkKeyWord: '之路' }),
+    ruleBookInfo: { name: '$.title' },
+    ruleToc: { chapterList: '$.chapters[*]', chapterName: '$.title', chapterUrl: '$.url', isVip: '$.paid' },
+    ruleContent: { content: '$.content', nextContentUrl: '$.next' },
+  }).sources
+  const fetchPage = vi.fn(async (url: string) => {
+    const path = new URL(url).pathname
+    if (path === '/search') return Response.json({ data: { books: [{ title: '重生之路', url: '/book' }] } })
+    if (path === '/book') return Response.json({ title: '重生之路', chapters: [
+      { title: '付费', url: '/vip', paid: true }, { title: '公开', url: '/open', paid: false },
+    ] })
+    if (path === '/open') return Response.json({ content: '公开试读正文', next: '/next' })
+    throw new Error('unexpected URL ' + path)
+  })
+  vi.stubGlobal('fetch', fetchPage)
+  await expect(probeReadingSource(definition, new AbortController().signal, async () => {}))
+    .resolves.toMatchObject({ state: 'available' })
+  expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/search', '/book', '/open'])
+  expect(new URL(fetchPage.mock.calls[0][0]).searchParams.get('q')).toBe('之路')
+  fetchPage.mockClear().mockResolvedValue(Response.json({ data: { books: [] } }))
+  await expect(probeReadingSource(definition, new AbortController().signal, async () => {}))
+    .resolves.toMatchObject({ state: 'inconclusive', stage: 'search' })
+})
 
 it('按书源声明的 GBK 编码提交中文查询', () => {
   const [definition] = parseReadingPack([{ ...source, searchUrl: '/?kw={{key}},{"charset":"GBK"}' }]).sources

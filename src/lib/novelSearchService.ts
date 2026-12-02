@@ -1,10 +1,11 @@
+import { currentReadingCheck, isReadingSourceEnabled, loadReadingSourceLibrary, type ReadingSourceCheck } from '@/db/readingSources'
 import { mapWithConcurrency } from './concurrency'
 import { searchFanqieCatalog } from './fanqieCatalogSearch'
 import { completeFanqieResultCard, fetchFanqieBookById, searchFanqieBooks, searchFanqieTitleClue, type FanqieSearchItem } from './fanqieFqweb'
 import { compactNovelSearchText, normalizeNovelSearchQuery, novelQueryClues, novelSearchScore, rankNovelSearchItems } from './novelSearch'
 import { PUBLIC_CLASSICS, searchIreaderCatalog, searchWereadCatalog, suggestNovelTitleCorrection } from './novelPublicCatalog'
 import { fetchReadingBook, search17kCatalog, searchReadingSource, searchZonghengCatalog } from './readingRules'
-import { loadReadingPack, READING_SOURCE_PACKS, type ReadingSource } from './readingSources'
+import { loadReadingPack, readingRuleSignature, readingSourceId, READING_SOURCE_PACKS, type ReadingSource } from './readingSources'
 
 export interface NovelSearchResult extends FanqieSearchItem {
   otherSources?: FanqieSearchItem[]
@@ -99,6 +100,10 @@ export async function searchNovelSources(
   const score = novelSearchScore(keyword)
   const byId = new Map<string, NovelSearchResult>(PUBLIC_CLASSICS.filter(item => score(item) > 0).map(item => [item.bookId, item]))
   const tried = new Set<string>()
+  const triedRules = new Set<string>()
+  const activeHosts = new Map<string, Promise<number | undefined>>()
+  const library = loadReadingSourceLibrary().catch(() => ({ rows: [], checks: new Map<string, ReadingSourceCheck>() }))
+    .then(({ rows, checks }) => ({ rows, checks, overrides: new Set(rows.flatMap(row => [row.id, row.signature])) }))
   for (const [host, until] of sourceCooldownUntil) {
     if (until <= Date.now()) sourceCooldownUntil.delete(host)
   }
@@ -150,6 +155,48 @@ export async function searchNovelSources(
   const lookupIreader = (text: string) => sourceCooldownUntil.has('ireader.com.cn')
     ? Promise.resolve([]) : searchIreaderCatalog(text, requestSignal)
 
+  const searchSourcePool = async (sources: ReadingSource[], checks: ReadonlyMap<string, ReadingSourceCheck>) => {
+    const queue = sources.map(source => ({
+      source,
+      host: new URL(source.base).hostname.replace(/^www\./, ''),
+      checked: currentReadingCheck(source, checks)?.state,
+    })).filter(item => item.checked !== 'failed')
+      .sort((a, b) => Number(b.checked === 'available') - Number(a.checked === 'available')
+        || Number(productiveHosts.has(b.host)) - Number(productiveHosts.has(a.host))
+        || (lastTriedAt.get(a.host) ?? 0) - (lastTriedAt.get(b.host) ?? 0)).values()
+    let matches = 0
+    let attempts = 0
+    const worker = async () => {
+      while (!requestSignal.aborted && attempts < MAX_ATTEMPTS_PER_PACK && matches < MATCHING_SITES_PER_PACK) {
+        const next = queue.next()
+        if (next.done) return
+        const { source, host } = next.value
+        const id = readingSourceId(source)
+        const rules = readingRuleSignature(source)
+        if (tried.has(id) || triedRules.has(rules)) continue
+        let active = activeHosts.get(host)
+        while (active && !requestSignal.aborted) {
+          await Promise.race([active, stopped])
+          active = activeHosts.get(host)
+        }
+        if (requestSignal.aborted || attempts >= MAX_ATTEMPTS_PER_PACK || matches >= MATCHING_SITES_PER_PACK) return
+        if (tried.has(id) || triedRules.has(rules) || sourceCooldownUntil.has(host)) continue
+        tried.add(id)
+        triedRules.add(rules)
+        lastTriedAt.set(host, Date.now())
+        attempts++
+        const request = runSource(() => searchReadingSource(source, keyword, requestSignal), host)
+        activeHosts.set(host, request)
+        try {
+          if (await request) matches++
+        } finally {
+          activeHosts.delete(host)
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: SITE_CONCURRENCY_PER_PACK }, worker))
+  }
+
   try {
     if (byId.size) update()
     const primary = Promise.all([
@@ -196,6 +243,7 @@ export async function searchNovelSources(
       Promise.all([
         primary,
         broaden,
+        library.then(({ rows, checks }) => searchSourcePool(rows.filter(isReadingSourceEnabled).map(row => row.source), checks)),
         mapWithConcurrency(packs, PACK_CONCURRENCY, async pack => {
           if (requestSignal.aborted) return
           let packSources
@@ -206,26 +254,9 @@ export async function searchNovelSources(
             return
           }
           if (requestSignal.aborted) return
-          const hostOf = (source: ReadingSource) => new URL(source.base).hostname.replace(/^www\./, '')
-          const candidates = packSources.map(source => ({ source, host: hostOf(source) }))
-            .sort((a, b) => Number(productiveHosts.has(b.host)) - Number(productiveHosts.has(a.host))
-              || (lastTriedAt.get(a.host) ?? 0) - (lastTriedAt.get(b.host) ?? 0))
-          const queue = candidates.values()
-          let matches = 0
-          let attempts = 0
-          const worker = async () => {
-            while (!requestSignal.aborted && attempts < MAX_ATTEMPTS_PER_PACK && matches < MATCHING_SITES_PER_PACK) {
-              const next = queue.next()
-              if (next.done) return
-              const { source, host } = next.value
-              if (tried.has(host) || sourceCooldownUntil.has(host)) continue
-              tried.add(host)
-              lastTriedAt.set(host, Date.now())
-              attempts++
-              if (await runSource(() => searchReadingSource(source, keyword, requestSignal), host)) matches++
-            }
-          }
-          await Promise.all(Array.from({ length: SITE_CONCURRENCY_PER_PACK }, worker))
+          const { overrides, checks } = await library
+          await searchSourcePool(packSources.filter(source => source.enabled !== false &&
+            !overrides.has(readingSourceId(source)) && !overrides.has(readingRuleSignature(source))), checks)
         }),
       ]),
       stopped,

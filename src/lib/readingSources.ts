@@ -25,7 +25,12 @@ export function readingSourceLabel(name: string): string {
 }
 
 export interface ReadingSource {
+  id?: string
   name: string
+  group?: string
+  updatedAt?: number
+  enabled?: boolean
+  checkKeyword?: string
   base: string
   searchUrl: string
   search: Record<string, string>
@@ -43,6 +48,8 @@ export interface ReadingBookSource {
 export interface ReadingPackSummary {
   total: number
   sources: ReadingSource[]
+  duplicates?: number
+  skipped?: number
   firstSourceName?: string
 }
 
@@ -55,6 +62,28 @@ export function cachedReadingRuleCount(pack: ReadingSourcePack): number | undefi
 const isRuleObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const sourceText = (value: unknown): string => typeof value === 'string' ? value.trim() : ''
+
+export const readingSourceId = (source: ReadingSource) => source.id ?? source.base
+
+export const readingRuleSignature = (source: ReadingSource) => JSON.stringify([
+  source.base, source.searchUrl, source.search, source.detail, source.toc, source.chapter,
+])
+
+export function mergeReadingSources(sources: readonly ReadingSource[]): ReadingSource[] {
+  const byId = new Map<string, ReadingSource>()
+  for (const source of sources) {
+    const id = readingSourceId(source)
+    const previous = byId.get(id)
+    if (!previous || (source.updatedAt ?? 0) > (previous.updatedAt ?? 0)) byId.set(id, source)
+  }
+  const seen = new Set<string>()
+  return [...byId.values()].filter(source => {
+    const signature = readingRuleSignature(source)
+    if (seen.has(signature)) return false
+    seen.add(signature)
+    return true
+  })
+}
 
 export function readingUrl(raw: string, base?: string): URL {
   if (!raw || raw.length > 4096) throw new Error('书源地址无效')
@@ -71,12 +100,22 @@ export function readingUrl(raw: string, base?: string): URL {
 }
 
 /** 只保留使用到的声明式字段。清理后缀与脚本扩展不进入执行环境。 */
-function rules(value: unknown, keys: string[]): Record<string, string> {
-  if (!isRuleObject(value)) return {}
+function ruleObject(value: unknown): Record<string, unknown> {
+  if (isRuleObject(value)) return value
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (isRuleObject(parsed)) return parsed
+    } catch { /* 无法识别的规则组按空规则处理 */ }
+  }
+  return {}
+}
+
+function rules(value: Record<string, unknown>, keys: string[]): Record<string, string> {
   return Object.fromEntries(keys.flatMap(key => {
     const raw = sourceText(value[key])
     const rule = raw.split('##', 1)[0].trim()
-    if (!rule || rule.length > 1000 || /@(?:js|put|get|json):|<js>|[{}]{2}|^\$(?:\.|\[)/i.test(rule)) return []
+    if (!rule || rule.length > 1000 || /@(?:js|put|get):|<js>|[{}]{2}/i.test(rule)) return []
     return [[key, rule]]
   }))
 }
@@ -107,7 +146,9 @@ function encodeSearchKeyword(keyword: string, charset: string) {
 }
 
 export function readingSearchRequest(source: ReadingSource, keyword: string) {
-  const [path, optionsText] = source.searchUrl.split(/,(?=\s*\{)/, 2)
+  const optionsStart = source.searchUrl.search(/,(?=\s*\{\s*(?:"|\}))/)
+  const path = optionsStart === -1 ? source.searchUrl : source.searchUrl.slice(0, optionsStart)
+  const optionsText = optionsStart === -1 ? '' : source.searchUrl.slice(optionsStart + 1)
   const options: unknown = optionsText ? JSON.parse(optionsText) : {}
   if (!isRuleObject(options)) throw new Error('搜索请求配置无效')
   const method = sourceText(options.method).toUpperCase() || 'GET'
@@ -127,43 +168,56 @@ export function readingSearchRequest(source: ReadingSource, keyword: string) {
 }
 
 function parseSource(value: unknown): ReadingSource | null {
-  if (!isRuleObject(value) || value.enabled === false || value.enable === false ||
-    !['0', ''].includes(String(value.bookSourceType ?? ''))) return null
+  if (!isRuleObject(value) || !['0', ''].includes(String(value.bookSourceType ?? ''))) return null
   const name = sourceText(value.bookSourceName).slice(0, 120)
   const rawBase = sourceText(value.bookSourceUrl)
   const legacy = !value.searchUrl && typeof value.ruleSearchUrl === 'string'
-  const searchUrl = legacy
-    ? sourceText(value.ruleSearchUrl).replace(/\bsearchKey\b(?!\s*=)/g, '{{key}}').replace(/\bsearchPage\b(?!\s*=)/g, '{{page}}')
-    : sourceText(value.searchUrl)
-  if (!name || !rawBase || !/\{\{\s*key\s*\}\}/.test(searchUrl) || searchUrl.length > 4096 ||
-      sourceText(value.loginUrl) || sourceText(value.loginCheckJs)) return null
-  const search = rules(legacy ? {
+  const searchFields: Record<string, unknown> = legacy ? {
     bookList: value.ruleSearchList, name: value.ruleSearchName, author: value.ruleSearchAuthor,
     bookUrl: value.ruleSearchNoteUrl, intro: value.ruleSearchIntroduce,
-  } : value.ruleSearch, ['bookList', 'name', 'author', 'bookUrl', 'intro'])
-  const detail = rules(legacy ? {
+  } : ruleObject(value.ruleSearch)
+  const searchUrl = legacy
+    ? sourceText(value.ruleSearchUrl).replace(/\bsearchKey\b(?!\s*=)/g, '{{key}}').replace(/\bsearchPage\b(?!\s*=)/g, '{{page}}')
+    : sourceText(value.searchUrl) || sourceText(searchFields.url)
+  if (!name || !rawBase || !/\{\{\s*key\s*\}\}/.test(searchUrl) || searchUrl.length > 4096 ||
+      sourceText(value.loginUrl) || sourceText(value.loginCheckJs)) return null
+  const detailFields = legacy ? {
     name: value.ruleBookName, author: value.ruleBookAuthor, intro: value.ruleIntroduce, tocUrl: value.ruleContentUrl,
-  } : value.ruleBookInfo, ['name', 'author', 'intro', 'tocUrl'])
-  const toc = rules(legacy ? {
+  } : ruleObject(value.ruleBookInfo)
+  const tocFields = legacy ? {
     chapterList: value.ruleChapterList, chapterName: value.ruleChapterName,
     chapterUrl: value.ruleChapterUrl, nextTocUrl: value.ruleChapterUrlNext,
-  } : value.ruleToc, ['chapterList', 'chapterName', 'chapterUrl', 'nextTocUrl', 'isVip', 'isPay'])
-  const chapter = rules(legacy ? {
+  } : ruleObject(value.ruleToc)
+  const chapterFields = legacy ? {
     content: value.ruleBookContent, nextContentUrl: value.ruleContentUrlNext,
-  } : value.ruleContent, ['content', 'nextContentUrl'])
+  } : ruleObject(value.ruleContent)
+  const search = rules(searchFields, ['bookList', 'name', 'author', 'bookUrl', 'intro'])
+  const detail = rules(detailFields, ['name', 'author', 'intro', 'tocUrl'])
+  const toc = rules(tocFields, ['chapterList', 'chapterName', 'chapterUrl', 'nextTocUrl', 'isVip', 'isPay'])
+  const chapter = rules(chapterFields, ['content', 'nextContentUrl'])
   if (!search.bookList || !search.name || !search.bookUrl || !toc.chapterList || !toc.chapterName ||
     !toc.chapterUrl || !chapter.content) return null
   try {
-    const base = readingUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(rawBase) ? rawBase : 'https://' + rawBase).href
-    const rawToc = legacy ? sourceText(value.ruleContentUrl) : isRuleObject(value.ruleBookInfo) ? sourceText(value.ruleBookInfo.tocUrl) : ''
+    const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawBase) ? rawBase : 'https://' + rawBase
+    const base = readingUrl(address).href
+    // Legado 用完整的书源地址区分同站点的多套规则，实际请求使用去掉片段的地址。
+    const id = base + new URL(address).hash
+    const rawToc = sourceText(detailFields.tocUrl)
     // 三五中文网的目录地址只依赖书籍 ID，使用固定路径模板。
     if (rawToc && !detail.tocUrl &&
       !(new URL(base).hostname === 'www.xkushu.info' && /ajax_novels\/chapterlist\//.test(rawToc))) return null
-    const rawNextToc = legacy ? sourceText(value.ruleChapterUrlNext) : isRuleObject(value.ruleToc) ? sourceText(value.ruleToc.nextTocUrl) : ''
-    const rawNextChapter = legacy ? sourceText(value.ruleContentUrlNext) : isRuleObject(value.ruleContent) ? sourceText(value.ruleContent.nextContentUrl) : ''
+    const rawNextToc = sourceText(tocFields.nextTocUrl)
+    const rawNextChapter = sourceText(chapterFields.nextContentUrl)
     if ((rawNextToc && !toc.nextTocUrl) || (rawNextChapter && !chapter.nextContentUrl)) return null
     const rate = /^\d+$/.test(String(value.concurrentRate ?? '')) ? Number(value.concurrentRate) : 500
-    const source = { name, base, searchUrl, search, detail, toc, chapter, requestGapMs: Math.max(500, Math.min(rate, 5000)) }
+    const updatedAt = Number(value.lastUpdateTime)
+    const source = {
+      id, name, base, searchUrl, search, detail, toc, chapter, requestGapMs: Math.max(500, Math.min(rate, 5000)),
+      group: sourceText(value.bookSourceGroup).slice(0, 100),
+      updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+      enabled: value.enabled !== false && value.enable !== false,
+      checkKeyword: sourceText(searchFields.checkKeyWord ?? searchFields.checkKeyword).slice(0, 60),
+    }
     readingSearchRequest(source, '小说')
     return source
   } catch {
@@ -176,19 +230,16 @@ export function parseReadingPack(raw: unknown): ReadingPackSummary {
   if (!rows.length || !rows.some(row => isRuleObject(row) && typeof row.bookSourceName === 'string')) {
     throw new Error('这个文件不是《阅读》书源 JSON')
   }
-  const seen = new Set<string>()
-  const sources: ReadingSource[] = []
-  for (const row of rows.slice(0, 6000)) {
+  const compatible: ReadingSource[] = []
+  for (const row of rows) {
     let source: ReadingSource | null
     try { source = parseSource(row) } catch { continue }
-    if (!source) continue
-    const key = source.base + '\n' + source.name
-    if (seen.has(key)) continue
-    seen.add(key)
-    sources.push(source)
+    if (source) compatible.push(source)
   }
+  const sources = mergeReadingSources(compatible)
   const first = rows.find(row => isRuleObject(row) && typeof row.bookSourceName === 'string')
-  return { total: rows.length, sources, firstSourceName: isRuleObject(first) ? sourceText(first.bookSourceName).slice(0, 120) : undefined }
+  return { total: rows.length, sources, duplicates: compatible.length - sources.length, skipped: rows.length - compatible.length,
+    firstSourceName: isRuleObject(first) ? sourceText(first.bookSourceName).slice(0, 120) : undefined }
 }
 
 export async function loadReadingPack(pack: ReadingSourcePack, signal: AbortSignal): Promise<ReadingPackSummary> {
