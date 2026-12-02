@@ -132,6 +132,42 @@ describe('Office / WPS & Performance P1', () => {
     expect(computeTrimTransform(false, 1).previewTransform).toBeUndefined()
   })
 
+  it('reports a new PDF page at the same rounded progress and keeps an explicitly selected right page', async () => {
+    const { PdfReader } = await import('./PdfReader')
+    const scrollRef = { current: null as HTMLDivElement | null }
+    const onProgress = vi.fn()
+    const props = {
+      hash: 'pdf-outline-position',
+      settings: { theme: 'day', fontSize: 17, leading: 1.85, widthPct: 90, pdfSpread: true } satisfies DocSettings,
+      annotations: [], onSelection: vi.fn(), onProgress, onRestored: vi.fn(), onLoaded: vi.fn(), scrollRef, initialTarget: null,
+    }
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1100)
+    try {
+      await act(async () => root.render(createElement(PdfReader, { ...props, jump: null })))
+      const scroller = scrollRef.current!
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 480 },
+        scrollHeight: { value: 1000000 },
+        scrollTo: { value: ({ top }: ScrollToOptions) => { scroller.scrollTop = top ?? 0 } },
+      })
+      const scroll = (top: number) => act(() => {
+        scroller.scrollTop = top
+        scroller.dispatchEvent(new Event('scroll'))
+      })
+      scroll(0)
+      expect(onProgress).toHaveBeenLastCalledWith(1, 0)
+      scroll(850)
+      expect(onProgress).toHaveBeenLastCalledWith(3, 0)
+
+      await act(async () => root.render(createElement(PdfReader, { ...props, jump: { anchor: 'p2', ts: 1 } })))
+      scroll(scroller.scrollTop)
+      expect(onProgress).toHaveBeenLastCalledWith(2, 0)
+      expect(host.querySelector<HTMLInputElement>('input[aria-label="跳转页码"]')?.value).toBe('2')
+    } finally {
+      width.mockRestore()
+    }
+  })
+
   it('supports spread layout, trim scale, clickable page jump, and debounced rasterization in PdfReader', async () => {
     vi.useFakeTimers()
     const { PdfReader } = await import('./PdfReader')

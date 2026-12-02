@@ -22,7 +22,7 @@ import { MarkdownWordCount } from './MarkdownWordCount'
 import { markdownSchema, rehypeReaderStyles } from './markdownPlugins'
 import { collectTextAnchors, wrapText } from './reader/textAnchors'
 import { clearFindMarks, highlightDomMatches, normalizeQuery, setActiveFindMark } from './reader/docFind'
-import { viewportBlock } from './reader/viewportBlock'
+import { firstVisibleReadingBlock, viewportBlock } from './reader/viewportBlock'
 
 export interface MdSelectionInfo {
   text: string
@@ -46,6 +46,7 @@ interface Props {
   onSelection: (sel: MdSelectionInfo | null) => void
   /** 上报当前进度：当前块号 + 阅读百分比 */
   onProgress: (blockIdx: number, pct: number) => void
+  onOutline?: (headings: PreparedMarkdown['headings']) => void
   onRestored: () => void
   scrollRef: React.RefObject<HTMLDivElement>
   /** 初次挂载后的进度恢复 */
@@ -64,6 +65,16 @@ function headingText(node: RootContent): string {
   if ('value' in node) return String(node.value)
   if ('children' in node) return node.children.map((child) => headingText(child as RootContent)).join('')
   return ''
+}
+
+function renderedHeadingText(heading: HTMLElement) {
+  if (!heading.querySelector('.katex')) return heading.textContent?.trim() ?? ''
+  const copy = heading.cloneNode(true) as HTMLElement
+  for (const formula of copy.querySelectorAll('.katex')) {
+    formula.replaceWith(formula.querySelector('annotation[encoding="application/x-tex"]')?.textContent
+      ?? formula.textContent ?? '')
+  }
+  return copy.textContent?.trim() ?? ''
 }
 
 /** Use the same parsed blocks as the reader, including recovered tables and fenced code. */
@@ -127,7 +138,7 @@ export function splitMdBlocks(md: string): { source: string; complex: boolean }[
 
 /** MD 阅读器：块锚点渲染 + 沉浸排版 + 划词高亮 */
 export function MdReader({
-  hash, md, prepared, settings, annotations, jump, onSelection, onProgress, onRestored, scrollRef, initialTarget, onFontSizeChange, onLink, onWikiLink, renderImage, findQuery = '', findActive = 0, onFindState, onSelectAnnotation,
+  hash, md, prepared, settings, annotations, jump, onSelection, onProgress, onOutline, onRestored, scrollRef, initialTarget, onFontSizeChange, onLink, onWikiLink, renderImage, findQuery = '', findActive = 0, onFindState, onSelectAnnotation,
 }: Props) {
   const content = useMemo(() => prepared ?? prepareMarkdown(md), [md, prepared])
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -160,6 +171,20 @@ export function MdReader({
   const lastReportedPct = useRef(-1)
   const lastReportedBlock = useRef(-1)
   const lastWriteRef = useRef(0)
+  const selectedHeading = useRef<{ index: number; top: number }>()
+  const scrollFrame = useRef(0)
+  const persistFrame = useRef(false)
+  const reportRef = useRef<(persist: boolean) => void>(() => {})
+  const scheduleReport = useCallback((persist = false) => {
+    persistFrame.current ||= persist
+    if (scrollFrame.current) return
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = 0
+      const persist = persistFrame.current
+      persistFrame.current = false
+      reportRef.current(persist)
+    })
+  }, [])
 
   // 双指缩放 = 改字号（正文重排，比整体放大清晰，也不需要横向拖动）
   const proseRef = useRef<HTMLDivElement | null>(null)
@@ -264,10 +289,17 @@ export function MdReader({
   useLayoutEffect(() => {
     const el = bodyRef.current
     if (!el) return
+    const headings: PreparedMarkdown['headings'] = []
     Array.from(el.children).forEach((child, i) => {
-      if (child instanceof HTMLElement && !child.id) child.id = `b${i}`
+      if (!(child instanceof HTMLElement)) return
+      if (!child.id) child.id = `b${i}`
+      child.dataset.readerBlock = String(i)
+      const level = /^H([1-6])$/.exec(child.tagName)?.[1]
+      const text = level && renderedHeadingText(child)
+      if (text) headings.push({ level: Number(level), text, blockIdx: i })
     })
-  }, [md])
+    onOutline?.(headings)
+  }, [content, onOutline])
 
   // 批注 → <mark> 包裹
   useLayoutEffect(() => {
@@ -334,19 +366,21 @@ export function MdReader({
   useLayoutEffect(() => {
     if (restoredRef.current || !initialTarget) return
     const container = scrollRef.current
-    const block = bodyRef.current?.querySelector(`#b${initialTarget.blockIdx}`) as HTMLElement | null
-    if (container && block) {
+    const block = bodyRef.current?.children.item(initialTarget.blockIdx)
+    if (container && block instanceof HTMLElement) {
       const offset = Math.max(0, block.offsetTop + initialTarget.ratio * block.offsetHeight - container.clientHeight * 0.3)
       container.scrollTop = offset
       restoredRef.current = true
       onRestored()
+      scheduleReport()
     }
-  }, [initialTarget, scrollRef, onRestored])
+  }, [initialTarget, scrollRef, onRestored, scheduleReport])
 
   // 目录 / 批注精确定位与闪烁
   useEffect(() => {
     if (!jump || jump.ts === lastJumpTs.current) return
     lastJumpTs.current = jump.ts
+    selectedHeading.current = undefined
     const container = scrollRef.current
     if (!container) return
     if (jump.hl) {
@@ -363,12 +397,19 @@ export function MdReader({
     }
     const m = jump.anchor.match(/^b(\d+)/)
     if (!m) return
-    const block = bodyRef.current?.querySelector(`#b${m[1]}`) as HTMLElement | null
-    if (block) container.scrollTo({ top: Math.max(0, block.offsetTop - 60), behavior: 'smooth' })
-  }, [jump, annotations, scrollRef])
+    const index = Number(m[1])
+    const block = bodyRef.current?.children.item(index)
+    if (!(block instanceof HTMLElement)) return
+    if (block.matches('h1,h2,h3,h4,h5,h6')) {
+      const top = container.scrollTop + block.getBoundingClientRect().top - container.getBoundingClientRect().top
+      container.scrollTo({ top: Math.max(0, top), behavior: 'instant' })
+      selectedHeading.current = { index, top: container.scrollTop }
+      scheduleReport(true)
+    } else container.scrollTo({ top: Math.max(0, block.offsetTop - 60), behavior: 'smooth' })
+  }, [jump, annotations, scrollRef, scheduleReport])
 
   // 滚动：双坐标保存 + 进度上报
-  const reportScroll = useCallback(() => {
+  const reportScroll = useCallback((persist: boolean) => {
     const container = scrollRef.current
     const body = bodyRef.current
     if (!container || !body) return
@@ -386,12 +427,24 @@ export function MdReader({
       else hi = mid
     }
     const current = Math.max(0, lo - 1)
-    const intPct = Math.round(pct * 100)
-    if (intPct !== lastReportedPct.current || current !== lastReportedBlock.current) {
-      lastReportedPct.current = intPct
-      lastReportedBlock.current = current
-      onProgress(current, intPct / 100)
+    const bounds = container.getBoundingClientRect()
+    let visible = firstVisibleReadingBlock(body, bounds.top, bounds.top + container.clientHeight)?.node
+    while (visible && visible.parentElement !== body) visible = visible.parentElement ?? undefined
+    const visibleIndex = visible instanceof HTMLElement ? Number(visible.dataset.readerBlock) : current
+    const selected = selectedHeading.current
+    const selectedBounds = selected && body.children.item(selected.index)?.getBoundingClientRect()
+    if (selected && (Math.abs(top - selected.top) > 1 || !selectedBounds
+      || selectedBounds.bottom <= bounds.top || selectedBounds.top >= bounds.top + container.clientHeight)) {
+      selectedHeading.current = undefined
     }
+    const readingBlock = selectedHeading.current?.index ?? visibleIndex
+    const intPct = Math.round(pct * 100)
+    if (intPct !== lastReportedPct.current || readingBlock !== lastReportedBlock.current) {
+      lastReportedPct.current = intPct
+      lastReportedBlock.current = readingBlock
+      onProgress(readingBlock, intPct / 100)
+    }
+    if (!persist) return
 
     // 防快速翻页污染：单次位移 > 3000px 视为跳转，只更新 lastScroll
     // 写库节流至 500ms/次（阅读位置精度足够，避免每个滚动事件都开事务）
@@ -410,14 +463,30 @@ export function MdReader({
       void saveScrollAndProgress(hash, top, null, pct)
     }
   }, [hash, onProgress, scrollRef])
-  const scrollFrame = useRef(0)
-  const reportRef = useRef(reportScroll)
   reportRef.current = reportScroll
-  const onScroll = useCallback(() => {
-    if (scrollFrame.current) return
-    scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = 0; reportRef.current() })
-  }, [])
-  useEffect(() => () => cancelAnimationFrame(scrollFrame.current), [])
+  const onScroll = useCallback(() => scheduleReport(true), [scheduleReport])
+  useLayoutEffect(() => {
+    scheduleReport()
+  }, [content, scheduleReport, settings.fontSize, settings.leading, settings.widthPct])
+  useEffect(() => {
+    const body = bodyRef.current
+    const container = scrollRef.current
+    if (!body || !container) return
+    const refresh = () => scheduleReport()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refresh)
+    observer?.observe(body)
+    observer?.observe(container)
+    body.addEventListener('load', refresh, true)
+    body.addEventListener('error', refresh, true)
+    return () => {
+      observer?.disconnect()
+      body.removeEventListener('load', refresh, true)
+      body.removeEventListener('error', refresh, true)
+      cancelAnimationFrame(scrollFrame.current)
+      scrollFrame.current = 0
+      persistFrame.current = false
+    }
+  }, [scheduleReport, scrollRef])
 
   // 划词检测（mouseup 与移动端 selectionchange/touchend 共用）
   const checkSelection = useCallback(() => {

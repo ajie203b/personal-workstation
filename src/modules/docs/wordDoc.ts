@@ -4,6 +4,7 @@ import type { FlowDoc, FlowSegment, FlowTocItem } from './flowDoc'
 import { scopeWordStyles, seedWordCounters } from './wordStyles'
 import { prepareWordPackage } from './wordMath'
 import { normalizeWordTypography } from './wordTypography'
+import { ensureOutlineHeadingIds } from './reader/flowOutline'
 
 const ABS_LEN_RE = /^(-?\d*\.?\d+)(pt|px|in|cm|mm|pc)$/i
 
@@ -177,16 +178,7 @@ function finishWordDoc(body: HTMLElement, styles: HTMLElement, headingStyles: Aw
   body.className = `${scope} word-content`
   sanitizeSubtree(body)
   const headingSelector = 'h1,h2,h3,h4,h5,h6,p[class*="word-heading-"]'
-  const usedIds = new Set<string>()
-  let headingIdx = 0
-  for (const el of body.querySelectorAll<HTMLElement>(headingSelector)) {
-    const headingText = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
-    if (!headingText) continue
-    let id = el.id
-    while (!id || usedIds.has(id)) id = `${scope}-h-${headingIdx++}`
-    el.id = id
-    usedIds.add(id)
-  }
+  ensureOutlineHeadingIds(body, headingSelector, `${scope}-h-`)
   body.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
     const size = element.style.fontSize
     if (/^\d*\.?\d+(pt|px)$/.test(size)) element.style.fontSize = `calc(${size} * var(--word-font-scale, 1))`

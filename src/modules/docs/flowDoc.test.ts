@@ -74,6 +74,22 @@ async function makeEpub(chapterHtml: string): Promise<Blob> {
 }
 
 describe('parseFlowDoc(epub) 清洗', () => {
+  it('resolves a fragment-only EPUB navigation link when the navigation file is also in the spine', async () => {
+    const zip = new JSZip()
+    zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+    zip.file('book.opf', '<package><manifest><item properties="nav" id="nav" href="nav.xhtml"/></manifest>'
+      + '<spine><itemref idref="nav"/></spine></package>')
+    zip.file('nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body id="intro">'
+      + '<nav epub:type="toc"><ol><li><a href="#intro">卷首</a></li></ol></nav>'
+      + '<a id="empty"/><h2 xml:id="heading">卷首</h2><p>正文</p></body></html>')
+    const flow = await parseFlowDoc('epub', new Blob([await zip.generateAsync({ type: 'arraybuffer' })]))
+    expect(flow.toc).toMatchObject([{ title: '卷首', segIdx: 0, fragment: 'intro' }])
+    expect(flow.segments[0].startFragment).toBe('intro')
+    const chapter = new DOMParser().parseFromString(flow.segments[0].html, 'text/html')
+    expect(chapter.getElementById('heading')?.textContent).toBe('卷首')
+    flow.dispose?.()
+  })
+
   it('keeps EPUB 3 navigation hierarchy and loads distant spine entries only when requested', async () => {
     const zip = new JSZip()
     zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="book/content.opf"/></rootfiles></container>')

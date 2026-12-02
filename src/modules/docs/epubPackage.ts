@@ -66,11 +66,12 @@ export async function readEpubPackage(zip: EpubZip, includeOutline = true) {
   const addItem = (outlinePath: string, href: string | null, text: string | null, level: number) => {
     const title = text?.replace(/\s+/g, ' ').trim()
     if (!href || !title || /^[a-z][\w+.-]*:|^\/\//i.test(href)) return
-    const resolved = findZipEntry(zip, resolveZipPath(epubDirectory(outlinePath), href))
+    const path = href.split(/[?#]/, 1)[0] ? resolveZipPath(epubDirectory(outlinePath), href) : outlinePath
+    const resolved = findZipEntry(zip, path)
     const segIdx = resolved ? routeByPath.get(resolved) : undefined
     if (segIdx === undefined) return
-    const fragment = decodeEpubPath(href.slice(href.indexOf('#') + 1))
-    const target = href.includes('#') && fragment ? fragment : undefined
+    const hash = href.indexOf('#')
+    const target = hash < 0 ? undefined : decodeEpubPath(href.slice(hash + 1)) || undefined
     const anchor = target ? `el:epub-${segIdx}-${encodeURIComponent(target)}` : `f${segIdx}`
     toc.push({ level, title, anchor, segIdx, fragment: target })
   }

@@ -18,9 +18,10 @@ import { PanelHead, RightContent } from './reader/ReaderPanels'
 import { ReaderSettingsPanel } from './reader/ReaderSettingsPanel'
 import { AnnotationTaskDialog } from './reader/AnnotationTaskDialog'
 
-export function LocalReadingPane({ document, prepared, onLink, renderImage, jump, scrollRef, restorePosition, settingsOpen, onCloseSettings, annotationsOpen, onCloseAnnotations, onOpenAnnotations }: {
+export function LocalReadingPane({ document, prepared, onOutline, onLink, renderImage, jump, scrollRef, restorePosition, settingsOpen, onCloseSettings, annotationsOpen, onCloseAnnotations, onOpenAnnotations }: {
   document: LocalDocument
   prepared?: PreparedMarkdown
+  onOutline?: (headings: PreparedMarkdown['headings']) => void
   onLink: (href: string) => void
   renderImage: (src: string | undefined, alt: string | undefined) => React.ReactNode
   jump: JumpTarget | null
@@ -65,7 +66,7 @@ export function LocalReadingPane({ document, prepared, onLink, renderImage, jump
   const onProgress = useCallback((_blockIdx: number, pct: number) => setProgressPct(pct), [setProgressPct])
   return <>
     <TopProgressLine active progress={reading.progressPct} minFill={0} label="阅读进度" />
-    <MdReader hash={linked?.hash ?? localHash} md={document.markdown} prepared={prepared} settings={reading.settings} annotations={annotations} jump={jump ?? reading.jump} onSelection={onSelection} onProgress={onProgress} onRestored={restore} scrollRef={scrollRef} initialTarget={initialTarget} onLink={onLink} renderImage={renderImage} />
+    <MdReader hash={linked?.hash ?? localHash} md={document.markdown} prepared={prepared} settings={reading.settings} annotations={annotations} jump={jump ?? reading.jump} onSelection={onSelection} onProgress={onProgress} onOutline={onOutline} onRestored={restore} scrollRef={scrollRef} initialTarget={initialTarget} onLink={onLink} renderImage={renderImage} />
     {selection && <div className="sel-popover" style={{ left: Math.min(Math.max(selection.popover.left, 110), window.innerWidth - 110), top: Math.max(selection.popover.y, 8), transform: selection.popover.below ? 'translate(-50%, 10px)' : 'translate(-50%, -100%)' }}>
       {HL_COLORS.map(color => <button key={color} aria-label={`高亮-${color}`} title="高亮并保存到文档工作站" onMouseDown={e => e.preventDefault()} onClick={() => void actions.create(color).catch(() => toast('高亮保存失败，请重试'))} className={`w-7 h-7 rounded-full hl-${color} border border-outline/60 hover:scale-110 transition-transform`} />)}
       <span className="w-px h-5 bg-outline mx-1" />

@@ -15,6 +15,15 @@ describe('HTML reading view', () => {
     expect(flow?.segments[0].html).not.toMatch(/导航|https:|onerror|<script/)
   })
 
+  it('gives a heading its own outline target when a preceding element shares its id', () => {
+    const { article } = prepareHtmlReader('<article><p id="details">引言。</p><h2 id="details">细节</h2><p>正文。</p></article>')
+    const section = document.createElement('div')
+    section.innerHTML = article!.segments[0].html
+    const anchor = article!.toc![0].anchor.slice(3)
+    expect(section.querySelector('#' + anchor)?.tagName).toBe('H2')
+    expect(section.querySelector('p')?.id).toBe('details')
+  })
+
   it('leaves a script-only document available through its original view', () => {
     expect(prepareHtmlReader('<canvas id="chart"></canvas><script>initialize()</script>')).toEqual({
       article: null, preferOriginal: true,

@@ -62,6 +62,9 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
   useEffect(() => {
     if (onOutline && readerFlow) onOutline(readerFlow.toc ?? [])
   }, [readerFlow, onOutline])
+  useEffect(() => {
+    if (interactive) onActiveAnchor?.('')
+  }, [interactive, onActiveAnchor])
   useLayoutEffect(() => {
     if (!readerFlow || !position || interactive) return
     const frame = requestAnimationFrame(() => { if (scrollRef.current) restoreLocalPosition(scrollRef.current, position) })

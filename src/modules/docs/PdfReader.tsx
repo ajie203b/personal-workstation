@@ -101,11 +101,18 @@ export function PdfReader({
   const [numPages, setNumPages] = useState(0)
   const [ratios, setRatios] = useState<number[]>([]) // 每页 高/宽
   const [containerW, setContainerW] = useState(() => scrollRef.current?.clientWidth ?? 0)
+  const [containerH, setContainerH] = useState(() => scrollRef.current?.clientHeight ?? 0)
   // 与排版弹层一致：<768 视为手机，按屏宽适配并隐藏宽度设置；桌面窗口收起侧栏后仍保留滑块
   const [phoneLayout, setPhoneLayout] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches,
   )
-  const [center, setCenter] = useState(1) // 当前视口中心页
+  const [center, setCenterState] = useState(1)
+  const centerRef = useRef(1)
+  const selectedPage = useRef<{ page: number; top: number }>()
+  const setCenter = useCallback((page: number) => {
+    centerRef.current = page
+    setCenterState(page)
+  }, [])
   const [flashId, setFlashId] = useState<string | null>(null)
   // 截图框选状态
   const [drag, setDrag] = useState<{ page: number; x0: number; y0: number; x1: number; y1: number } | null>(null)
@@ -123,6 +130,7 @@ export function PdfReader({
   const lastJumpTs = useRef(0)
   const lastWriteRef = useRef(0)
   const lastReportedPct = useRef(-1)
+  const lastReportedPage = useRef(-1)
   /** 顶层细进度条：文档解析 + 页宽高比测量阶段才有意义，量完就收起 */
   const [loadPct, setLoadPct] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -250,7 +258,7 @@ export function PdfReader({
         const probe = el.scrollTop + el.clientHeight * 0.3
         const prevRowIdx = findRowAtY(prev.metrics.rows, probe)
         const prevRow = prev.metrics.rows[prevRowIdx]
-        const page = prevRow?.pages[0] ?? 1
+        const page = prevRow?.pages.includes(centerRef.current) ? centerRef.current : prevRow?.pages[0] ?? 1
         const offsetRatio = prevRow && prevRow.height > 0
           ? Math.min(1, Math.max(0, (probe - prevRow.y) / prevRow.height))
           : 0
@@ -292,7 +300,10 @@ export function PdfReader({
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    const update = () => setContainerW(el.clientWidth)
+    const update = () => {
+      setContainerW(el.clientWidth)
+      setContainerH(el.clientHeight)
+    }
     update()
     const ro = new ResizeObserver(update)
     ro.observe(el)
@@ -346,19 +357,24 @@ export function PdfReader({
           const walk = async (items: Awaited<ReturnType<typeof pdf.getOutline>> | undefined, level: number) => {
             if (!items) return
             for (const it of items) {
-              let pageNumber = 1
+              let pageNumber: number | undefined
               try {
                 let dest = it.dest
                 if (typeof dest === 'string') dest = await pdf.getDestination(dest)
                 if (Array.isArray(dest)) {
                   const ref = dest[0]
-                  if (ref && typeof ref === 'object') pageNumber = (await pdf.getPageIndex(ref as never)) + 1
+                  if (typeof ref === 'number' && Number.isInteger(ref)) pageNumber = ref + 1
+                  else if (ref && typeof ref === 'object') pageNumber = (await pdf.getPageIndex(ref as never)) + 1
                 }
               } catch {
                 /* 无法解析的目录项 */
               }
-              outlineItems.push({ level, title: it.title || '未命名', page: pageNumber })
-              await walk(it.items as never, level + 1)
+              let childLevel = level
+              if (pageNumber !== undefined && pageNumber >= 1 && pageNumber <= n) {
+                outlineItems.push({ level, title: it.title || '未命名', page: pageNumber })
+                childLevel++
+              }
+              await walk(it.items as never, childLevel)
             }
           }
           await walk(outline, 0)
@@ -373,24 +389,43 @@ export function PdfReader({
     [onLoaded],
   )
 
-  const onScroll = useCallback(() => {
-    const container = scrollRef.current
-    if (!container || !numPages) return
+  const reportPage = useCallback((page: number, container: HTMLDivElement) => {
     const top = container.scrollTop
     const maxScroll = container.scrollHeight - container.clientHeight
     const pct = maxScroll > 0 ? Math.min(1, top / maxScroll) : 0
+    const intPct = Math.round(pct * 100)
+    if (page !== lastReportedPage.current || intPct !== lastReportedPct.current) {
+      lastReportedPage.current = page
+      lastReportedPct.current = intPct
+      onProgress(page, intPct / 100)
+    }
+    return pct
+  }, [onProgress])
 
+  const selectPage = useCallback((page: number, container: HTMLDivElement) => {
+    selectedPage.current = { page, top: container.scrollTop }
+    setCenter(page)
+    reportPage(page, container)
+  }, [reportPage, setCenter])
+
+  const reportViewport = useCallback((persist: boolean) => {
+    const container = scrollRef.current
+    if (!container || !numPages || !container.clientHeight) return
+    const top = container.scrollTop
     const probe = top + container.clientHeight * 0.3
-    const rowIdx = findRowAtY(layoutMetrics.rows, probe)
-    const row = layoutMetrics.rows[rowIdx]
-    const currentPage = row?.pages[0] ?? 1
+    const row = layoutMetrics.rows[findRowAtY(layoutMetrics.rows, probe)]
+    const selected = selectedPage.current
+    const selectedRow = selected && layoutMetrics.rows[layoutMetrics.rowIndexOfPage[selected.page - 1]]
+    if (selected && (Math.abs(top - selected.top) > 1 || !selectedRow
+      || selectedRow.y >= top + container.clientHeight || selectedRow.y + selectedRow.height <= top)) {
+      selectedPage.current = undefined
+    }
+    const currentPage = selectedPage.current?.page
+      ?? (row?.pages.includes(centerRef.current) ? centerRef.current : row?.pages[0] ?? 1)
     const current = currentPage - 1
     setCenter(currentPage)
-    const intPct = Math.round(pct * 100)
-    if (intPct !== lastReportedPct.current) {
-      lastReportedPct.current = intPct
-      onProgress(currentPage, intPct / 100)
-    }
+    const pct = reportPage(currentPage, container)
+    if (!persist) return
 
     const delta = Math.abs(top - lastScrollTop.current)
     lastScrollTop.current = top
@@ -399,28 +434,35 @@ export function PdfReader({
     lastWriteRef.current = now
     if (delta < 3000) {
       const pageTop = pageOffsets[current] ?? 0
-      const pageHpx = row?.height || pageH(current)
+      const pageHpx = pageH(current)
       const offsetRatio = pageHpx > 0 ? Math.min(1, Math.max(0, (probe - pageTop) / pageHpx)) : 0
       void saveScrollAndProgress(hash, top, { kind: 'pdf', page: currentPage, offsetRatio }, pct)
     } else {
       void saveScrollAndProgress(hash, top, null, pct)
     }
-  }, [hash, numPages, onProgress, scrollRef, pageOffsets, layoutMetrics.rows, pageH])
+  }, [hash, numPages, reportPage, scrollRef, pageOffsets, layoutMetrics, pageH, setCenter])
+  const onScroll = useCallback(() => reportViewport(true), [reportViewport])
 
   useLayoutEffect(() => {
     if (restoredRef.current || (!initialTarget && localScrollProgress == null) || !numPages || !ratios.length) return
     const container = scrollRef.current
     if (!container) return
     if (initialTarget) {
-      const pageTop = pageOffsets[initialTarget.page - 1] ?? 0
-      const h = pageH(initialTarget.page - 1)
+      const page = Math.min(numPages, Math.max(1, initialTarget.page))
+      const pageTop = pageOffsets[page - 1] ?? 0
+      const h = pageH(page - 1)
       container.scrollTop = Math.max(0, pageTop + initialTarget.offsetRatio * h - container.clientHeight * 0.3)
+      selectPage(page, container)
     } else {
       container.scrollTop = (localScrollProgress ?? 0) * Math.max(0, container.scrollHeight - container.clientHeight)
     }
     restoredRef.current = true
     onRestored()
-  }, [initialTarget, localScrollProgress, numPages, ratios, scrollRef, onRestored, pageOffsets, pageH])
+  }, [initialTarget, localScrollProgress, numPages, ratios, scrollRef, onRestored, pageOffsets, pageH, selectPage])
+
+  useLayoutEffect(() => {
+    reportViewport(false)
+  }, [containerH, reportViewport])
 
   useEffect(() => {
     if (!jump || jump.ts === lastJumpTs.current || !numPages || !containerW || loadPct < 1) return
@@ -430,14 +472,14 @@ export function PdfReader({
     const m = jump.anchor.match(/^p(\d+)/)
     const target = m ? Math.min(numPages, Math.max(1, Number(m[1]))) : 1
     // A local file link opens directly on its cited page, even while the view is centering horizontally.
-    container.scrollTo({ top: Math.max(0, (pageOffsets[target - 1] ?? 0) - 12), behavior: localBlob ? 'instant' : 'smooth' })
-    setCenter(target)
+    container.scrollTo({ top: Math.max(0, (pageOffsets[target - 1] ?? 0) - 12), behavior: 'instant' })
+    selectPage(target, container)
     if (jump.hl) {
       setFlashId(jump.hl)
       const t = setTimeout(() => setFlashId(null), 2200)
       return () => clearTimeout(t)
     }
-  }, [jump, numPages, containerW, loadPct, scrollRef, pageOffsets, localBlob])
+  }, [jump, numPages, containerW, loadPct, scrollRef, pageOffsets, selectPage])
 
   const onPageMouseUp = useCallback(
     (page: number, wrapper: HTMLElement) => {
@@ -521,9 +563,9 @@ export function PdfReader({
     const container = scrollRef.current
     if (!container || !numPages || !ratios.length) return
     const target = Math.min(numPages, Math.max(1, pageNumber))
-    container.scrollTo({ top: Math.max(0, (pageOffsets[target - 1] ?? 0) - 12), behavior: 'smooth' })
-    setCenter(target)
-  }, [numPages, ratios.length, pageOffsets, scrollRef])
+    container.scrollTo({ top: Math.max(0, (pageOffsets[target - 1] ?? 0) - 12), behavior: 'instant' })
+    selectPage(target, container)
+  }, [numPages, ratios.length, pageOffsets, scrollRef, selectPage])
 
   const onPdfItemClick = useCallback(({ pageNumber }: OnItemClickArgs) => {
     if (shotMode) return

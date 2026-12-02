@@ -25,6 +25,8 @@ export interface FlowSegment {
   charCount?: number
   continuation?: boolean
   lineCount?: number
+  /** Fragment on the source EPUB body, whose wrapper is omitted in the reader. */
+  startFragment?: string
   /** Lazily decoded chapters are loaded by the reader or by in-document search. */
   load?: () => Promise<FlowSegment>
   /** Text with the same paragraph breaks and title as the rendered segment. */
@@ -211,7 +213,7 @@ function parseEpubChapter(parser: DOMParser, raw: string): Document {
     const xhtml = parser.parseFromString(raw, 'application/xhtml+xml')
     if (xhtml.body) {
       // 先让 XHTML 解析保留锚点边界，再统一走原有的 HTML 图片处理和清洗。
-      return parser.parseFromString(xhtml.body.innerHTML, 'text/html')
+      return parser.parseFromString(xhtml.body.outerHTML, 'text/html')
     }
   }
   return parser.parseFromString(raw, 'text/html')
@@ -229,13 +231,18 @@ async function parseEpub(blob: Blob): Promise<FlowDoc> {
   const loadChapter = async (entry: string, i: number): Promise<FlowSegment> => {
     const raw = await zip.file(entry)!.async('string')
     const doc = parseEpubChapter(parser, raw)
+    const startFragment = doc.body.id || doc.body.getAttribute('xml:id') || undefined
+    for (const node of doc.body.querySelectorAll('[xml\\:id]')) {
+      const id = node.getAttribute('xml:id')
+      if (id && !node.id) node.id = id
+    }
     const text = docToText(doc)
     const h = doc.querySelector('h1,h2,h3')
     const title = h?.textContent?.trim() || titleBySegment.get(i) || `第 ${i + 1} 章`
     prepareEpubImages(doc, entry, zip)
     normalizeEpubLayout(doc.body)
     const html = sanitizeHtmlBody(doc.body)
-    return { title, html, text, searchBodyText: domFindText(doc.body) }
+    return { title, html, text, startFragment, searchBodyText: domFindText(doc.body) }
   }
   const lazy = paths.length > 8 || blob.size > 2_000_000
   const chapters = new Map<number, Promise<FlowSegment>>()

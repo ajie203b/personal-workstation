@@ -14,6 +14,7 @@ vi.mock('docx-preview', () => ({
       '<section class="docx">',
       '<p class="docx_1"><span style="font-size: 16pt">第一章 引言</span></p>',
       '<p class="docx_customsub"><span>1.1 背景</span></p>',
+      '<p id="dup-id">书签正文</p>',
       '<h3 id="dup-id">重要小节</h3>',
       '<h3 id="dup-id">重复 ID 小节</h3>',
       '<p>正文内容</p>',
@@ -151,5 +152,8 @@ describe('Word heading hierarchy & FlowDoc TOC', () => {
     const anchors = flow.toc!.map((t) => t.anchor)
     expect(anchors.every((a) => a.startsWith('el:'))).toBe(true)
     expect(new Set(anchors).size).toBe(4)
+    const body = document.createElement('div')
+    body.innerHTML = flow.segments[0].html
+    expect(body.querySelector('#' + anchors[2].slice(3))?.textContent).toBe('重要小节')
   })
 })

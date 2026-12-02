@@ -268,14 +268,12 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
               ? flow.toc.map((t) => ({ level: t.level, title: t.title, page: (t.segIdx ?? Number(/^f(\d+)/.exec(t.anchor)?.[1] ?? 0)) + 1, anchor: t.anchor }))
               : flow.segments.map((s, i) => ({ level: 0, title: s.title ?? `第 ${i + 1} 段`, page: i + 1 })),
           )
-          setActiveTocAnchor(flow.toc?.[0]?.anchor ?? '')
           setContent({ kind: 'flow', data: flow })
         } else {
           if (await repairHtmlKind({ id: docContentId, hash: docHash, kind: docKind }, blob)) return
           const text = await readDocumentText(blob)
           if (!alive) return
           const prepared = prepareMarkdown(text)
-          setMdHeadings(prepared.headings)
           setContent({ kind: 'md', md: text, prepared })
         }
       } catch (e) {
@@ -644,6 +642,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
                 setSelectedPdfAnn(sel)
               }}
               onProgress={onProgress}
+              onOutline={setMdHeadings}
               onRestored={onRestored}
               scrollRef={scrollRef}
               initialTarget={(initialTarget as { blockIdx: number; ratio: number } | null)?.blockIdx != null ? (initialTarget as { blockIdx: number; ratio: number }) : null}

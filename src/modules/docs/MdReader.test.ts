@@ -62,6 +62,23 @@ describe('Markdown reading highlights', () => {
       total: 4,
     })
   })
+
+  it('uses the rendered block index for a heading after an HTML block that expands into siblings', () => {
+    const onOutline = vi.fn()
+    const props = {
+      hash: 'markdown-outline',
+      md: '<div>第一块</div>\n<div>第二块</div>\n\n## 后续\n\n正文\n\n## 公式 $x^2$',
+      settings: { theme: 'day', fontSize: 17, leading: 1.85, widthPct: 72 } as const,
+      annotations: [], jump: null, onSelection: vi.fn(), onProgress: vi.fn(),
+      onRestored: vi.fn(), onOutline, scrollRef: createRef<HTMLDivElement>(), initialTarget: null,
+    }
+    act(() => root.render(createElement(MdReader, props)))
+    expect(container.querySelector('.md-body > h2')?.id).toBe('b2')
+    expect(onOutline).toHaveBeenLastCalledWith([
+      { text: '后续', level: 2, blockIdx: 2 },
+      { text: '公式 x^2', level: 2, blockIdx: 4 },
+    ])
+  })
   it('renders HTML bold, safe text colors, shading and Markdown math', () => {
     renderAnnotation('', '**普通加粗** <b>HTML加粗</b> <span style="color:#c00000;background-color:#fff2cc">彩色底纹</span>\n\n公式 $x^2$\n\n$$\n\\frac{a}{b}\n$$')
     expect(container.querySelector('strong')?.textContent).toBe('普通加粗')

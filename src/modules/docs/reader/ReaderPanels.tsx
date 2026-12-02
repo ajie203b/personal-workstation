@@ -169,14 +169,17 @@ export function TocContent({
   const activeIndex = useMemo(() => {
     if (leftTab !== 'toc' || toc.length === 0) return -1
     if (toc.some((t) => t.anchor)) {
-      if (!activeAnchor) return 0
-      const hit = toc.findIndex((t) => t.anchor === activeAnchor)
-      return hit >= 0 ? hit : 0
+      return toc.findIndex((t) => t.anchor === activeAnchor)
     }
     if (!Number.isFinite(currentNum)) return 0
     let idx = 0
+    let reachedPage = 0
     for (let i = 0; i < toc.length; i++) {
-      if (doc.kind === 'pdf' ? toc[i].page <= currentNum : toc[i].page - 1 <= currentNum) idx = i
+      const position = doc.kind === 'pdf' ? toc[i].page : toc[i].page - 1
+      if (position <= currentNum && position >= reachedPage) {
+        idx = i
+        reachedPage = position
+      }
     }
     return idx
   }, [leftTab, doc.kind, toc, currentNum, activeAnchor])
@@ -442,6 +445,7 @@ function MdToc({
             key={`${h.blockIdx}-${i}`}
             ref={active ? activeRef : undefined}
             type="button"
+            aria-current={active ? 'location' : undefined}
             onClick={() => onJump(`b${h.blockIdx}`)}
             className={cn(
               'group w-full flex items-start gap-2 text-left rounded-[9px] py-[7px] pr-2 transition-colors cursor-pointer',

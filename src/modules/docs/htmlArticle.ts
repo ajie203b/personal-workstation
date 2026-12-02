@@ -1,6 +1,7 @@
 import { Readability, isProbablyReaderable } from '@mozilla/readability'
 import { sanitizeSubtree } from '@/lib/sanitizeHtml'
 import type { FlowDoc, FlowTocItem } from './flowDoc'
+import { ensureOutlineHeadingIds } from './reader/flowOutline'
 
 interface HtmlReaderDocument {
   article: FlowDoc | null
@@ -49,17 +50,9 @@ export function prepareHtmlReader(source: string): HtmlReaderDocument {
   sanitizeSubtree(root)
   const text = root.textContent?.trim() ?? ''
   if (!text && !root.querySelector('img[src]')) return { article: null, preferOriginal }
-  const used = new Set(Array.from(root.querySelectorAll('[id]'), (el) => el.id))
   const toc: FlowTocItem[] = []
-  for (const heading of root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')) {
-    const title = heading.textContent?.replace(/\s+/g, ' ').trim()
-    if (!title) continue
-    if (!heading.id || toc.some((item) => item.anchor === 'el:' + heading.id)) {
-      let id = 'html-heading-' + toc.length
-      while (used.has(id)) id += '-'
-      heading.id = id
-      used.add(id)
-    }
+  for (const heading of ensureOutlineHeadingIds(root, 'h1,h2,h3,h4,h5,h6', 'html-heading-')) {
+    const title = (heading.textContent ?? '').replace(/\s+/g, ' ').trim()
     toc.push({ title, level: Number(heading.tagName[1]) - 1, anchor: 'el:' + heading.id, segIdx: 0 })
   }
   return { article: { unit: 'doc', segments: [{ html: root.innerHTML, text }], text, toc }, preferOriginal }

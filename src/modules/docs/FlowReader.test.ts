@@ -22,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.unstubAllGlobals()
 })
 
 function renderLegacyAnnotation(flow: FlowDoc, text: string) {
@@ -42,6 +43,214 @@ function renderLegacyAnnotation(flow: FlowDoc, text: string) {
     initialTarget: null,
   })))
 }
+
+function mockAnimationFrames() {
+  const frames = new Map<number, FrameRequestCallback>()
+  let nextFrame = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback)
+    return nextFrame
+  })
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame))
+  return () => act(() => {
+    for (const [frame, callback] of [...frames]) {
+      if (frames.delete(frame)) callback(0)
+    }
+  })
+}
+
+function renderChapterOutline(html = '<h2 id="text-data">IV 文本数据</h2><p>文本分析正文</p>') {
+  const firstAnchor = 'f0'
+  const secondAnchor = 'el:epub-1-text-data'
+  const flow: FlowDoc = {
+    unit: 'chapter', format: 'epub', text: '头像推荐 文本数据',
+    segments: [
+      { title: 'III 头像推荐', html: '<h2>III 头像推荐</h2><p>头像推荐正文</p>', text: '头像推荐' },
+      { title: 'IV 文本数据', html, text: '文本数据' },
+    ],
+    toc: [
+      { level: 0, title: 'III 头像推荐', anchor: firstAnchor, segIdx: 0 },
+      { level: 0, title: 'IV 文本数据', anchor: secondAnchor, segIdx: 1, fragment: 'text-data' },
+    ],
+  }
+  const flushFrames = mockAnimationFrames()
+  const resizeCallbacks = new Set<ResizeObserverCallback>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe() { resizeCallbacks.add(this.callback) }
+    disconnect() { resizeCallbacks.delete(this.callback) }
+    unobserve() {}
+  })
+
+  const scrollRef = createRef<HTMLDivElement>()
+  const onActiveAnchor = vi.fn()
+  const render = (jump: { anchor: string; ts: number } | null) => act(() => root.render(createElement(FlowReader, {
+    hash: 'epub-outline', flow,
+    settings: { theme: 'day', fontSize: 17, leading: 1.85, widthPct: 80 },
+    annotations: [], jump, onSelection: vi.fn(), onProgress: vi.fn(),
+    onRestored: vi.fn(), onLoaded: vi.fn(), onActiveAnchor, scrollRef, initialTarget: null,
+  })))
+  render(null)
+  const scroller = scrollRef.current!
+  Object.defineProperties(scroller, {
+    clientHeight: { value: 900 },
+    scrollHeight: { value: 3400 },
+    getBoundingClientRect: { value: () => new DOMRect(0, 0, 1000, 900) },
+    scrollTo: { value: ({ top }: ScrollToOptions) => { scroller.scrollTop = top ?? 0 } },
+  })
+
+  const first = container.querySelector<HTMLElement>('[data-seg="0"]')!
+  const second = container.querySelector<HTMLElement>('[data-seg="1"]')!
+  const geometry = { firstEnd: 745 }
+  function position(node: Element, top: number, bottom: () => number) {
+    Object.defineProperties(node, {
+      offsetTop: { value: top },
+      offsetHeight: { get: () => bottom() - top },
+      getBoundingClientRect: { value: () => new DOMRect(0, top - scroller.scrollTop, 900, bottom() - top) },
+    })
+  }
+  position(first, 0, () => geometry.firstEnd)
+  position(first.querySelector('.flow-body')!, 0, () => geometry.firstEnd)
+  position(first.querySelector('h2')!, 0, () => 30)
+  position(first.querySelector('p')!, 40, () => geometry.firstEnd)
+  position(second, 820, () => 3400)
+  position(second.querySelector('.flow-body')!, 910, () => 3400)
+  const secondHeading = second.querySelector('h2')!
+  position(secondHeading, 910, () => 940)
+  position(second.querySelector('p')!, 960, () => 3400)
+  const legacy = second.querySelector('a[name]')
+  if (legacy) position(legacy, 910, () => 910)
+
+  const scroll = (top: number) => {
+    scroller.scrollTop = top
+    scroller.dispatchEvent(new Event('scroll'))
+    flushFrames()
+  }
+  const resize = () => {
+    const entries = [first, scroller].map((target): ResizeObserverEntry => ({
+      target, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+      contentRect: target.getBoundingClientRect(),
+    }))
+    const observer = {} as ResizeObserver
+    act(() => resizeCallbacks.forEach((callback) => callback(entries, observer)))
+    flushFrames()
+  }
+  return { firstAnchor, secondAnchor, geometry, onActiveAnchor, render, resize, scroll, scroller, secondHeading }
+}
+
+describe('FlowReader chapter outline', () => {
+  it('keeps the preceding chapter while its text is visible and advances across a gap to the visible title', () => {
+    const reader = renderChapterOutline()
+    reader.scroll(700)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.firstAnchor)
+
+    reader.scroll(790)
+    expect(reader.secondHeading.getBoundingClientRect().top).toBe(120)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.secondAnchor)
+  })
+
+  it('uses the same legacy named anchor for highlighting and directory jumps', () => {
+    const reader = renderChapterOutline('<a name="text-data"></a><h2>IV 文本数据</h2><p>文本分析正文</p>')
+    reader.scroll(930)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.secondAnchor)
+
+    reader.scroll(0)
+    reader.render({ anchor: reader.secondAnchor, ts: 1 })
+    expect(reader.secondHeading.getBoundingClientRect().top).toBeGreaterThanOrEqual(0)
+    expect(reader.secondHeading.getBoundingClientRect().top).toBeLessThanOrEqual(32)
+    reader.scroll(reader.scroller.scrollTop)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.secondAnchor)
+  })
+
+  it('jumps to a uniquely matching heading when a chapter fragment is missing', () => {
+    const reader = renderChapterOutline('<h2>IV 文本数据</h2><p>文本分析正文</p>')
+    reader.scroll(790)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.secondAnchor)
+
+    reader.scroll(0)
+    reader.render({ anchor: reader.secondAnchor, ts: 1 })
+    expect(reader.secondHeading.getBoundingClientRect().top).toBe(0)
+  })
+
+  it('refreshes the active chapter when reflow moves the preceding text out of view without scrolling', () => {
+    const reader = renderChapterOutline()
+    reader.geometry.firstEnd = 810
+    reader.scroll(790)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.firstAnchor)
+
+    reader.geometry.firstEnd = 745
+    reader.resize()
+    expect(reader.scroller.scrollTop).toBe(790)
+    expect(reader.onActiveAnchor).toHaveBeenLastCalledWith(reader.secondAnchor)
+  })
+
+  it('aligns and highlights an initially unmounted chapter when its lazy body arrives after a directory jump', async () => {
+    const targetIndex = 9
+    const targetAnchor = 'el:epub-9-target'
+    const chapter = { title: '远处章节', html: '<h2 id="target">远处章节</h2><p>完整正文</p>', text: '远处章节正文' }
+    let loadChapter!: (segment: typeof chapter) => void
+    const lazyChapter = new Promise<typeof chapter>((resolve) => { loadChapter = resolve })
+    const segments = Array.from({ length: 12 }, (_, i) => i === targetIndex
+      ? { title: chapter.title, html: '', text: '', load: () => lazyChapter }
+      : { title: `章节 ${i}`, html: `<h2>章节 ${i}</h2><p>章节正文</p>`, text: '章节正文' })
+    const flow: FlowDoc = {
+      unit: 'chapter', format: 'epub', segments, text: '',
+      toc: segments.map(({ title }, i) => i === targetIndex
+        ? { level: 0, title, anchor: targetAnchor, segIdx: i, fragment: 'target' }
+        : { level: 0, title, anchor: `f${i}`, segIdx: i }),
+    }
+    const flushFrames = mockAnimationFrames()
+    const scrollRef = createRef<HTMLDivElement>()
+    const onActiveAnchor = vi.fn()
+    const render = (jump: { anchor: string; ts: number } | null) => root.render(createElement(FlowReader, {
+      hash: 'epub-lazy-outline', flow,
+      settings: { theme: 'day', fontSize: 17, leading: 1.85, widthPct: 80 },
+      annotations: [], jump, onSelection: vi.fn(), onProgress: vi.fn(),
+      onRestored: vi.fn(), onLoaded: vi.fn(), onActiveAnchor, scrollRef, initialTarget: null,
+    }))
+    const rowHeight = (row: HTMLElement) => Number.parseFloat(row.style.height) || 1050
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const scroller = scrollRef.current
+      if (this === scroller) return new DOMRect(0, 0, 1000, 900)
+      const start = -(scroller?.scrollTop ?? 0)
+      if (this.classList.contains('flow-window')) return new DOMRect(0, start, 900, Number.parseFloat(this.style.height))
+      if (this.classList.contains('reader-prose')) return new DOMRect(0, start, 900, 12600)
+      const row = this.closest<HTMLElement>('[data-flow-row]')
+      if (!row) return new DOMRect()
+      let top = start + (Number.parseFloat(row.parentElement?.style.top ?? '') || 0)
+      for (let before = row.previousElementSibling; before instanceof HTMLElement; before = before.previousElementSibling) top += rowHeight(before)
+      const height = rowHeight(row)
+      if (this === row) return new DOMRect(0, top, 900, height)
+      if (this.matches('h2')) return new DOMRect(0, top + 80, 900, 30)
+      if (this.matches('p')) return new DOMRect(0, top + 120, 900, height - 120)
+      return new DOMRect(0, top + 80, 900, height - 80)
+    })
+    try {
+      act(() => render(null))
+      const scroller = scrollRef.current!
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 900 },
+        scrollHeight: { get: () => Number.parseFloat(container.querySelector<HTMLElement>('.flow-window')!.style.height) },
+        scrollTo: { value: ({ top }: ScrollToOptions) => { scroller.scrollTop = top ?? 0 } },
+      })
+      flushFrames()
+      expect(container.querySelector('[data-seg="9"]')).toBeNull()
+
+      act(() => render({ anchor: targetAnchor, ts: 1 }))
+      expect(container.querySelector('[data-seg="9"][data-flow-loading]')).not.toBeNull()
+      await act(async () => { loadChapter(chapter); await lazyChapter })
+      flushFrames()
+      flushFrames()
+
+      const title = container.querySelector('#target')!
+      expect(title.getBoundingClientRect().top).toBeGreaterThanOrEqual(0)
+      expect(title.getBoundingClientRect().top).toBeLessThanOrEqual(32)
+      expect(onActiveAnchor).toHaveBeenLastCalledWith(targetAnchor)
+    } finally {
+      measure.mockRestore()
+    }
+  })
+})
 
 describe('FlowReader legacy annotation replay', () => {
   it('compensates scrollTop when a preceding lazy buffer chapter grows after jump', async () => {

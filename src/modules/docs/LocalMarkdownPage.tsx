@@ -57,14 +57,16 @@ export function LocalMarkdownPage() {
   const [tab, setTab] = useState<'files' | 'outline'>('files')
   const docMarkdown = doc?.markdown
   const prepared = useMemo(() => kind === 'md' && docMarkdown != null ? prepareMarkdown(docMarkdown) : undefined, [kind, docMarkdown])
-  const headings = prepared?.headings ?? emptyHeadings
   const outlineScroll = useRef<HTMLDivElement>(null)
   const [flowOutline, setFlowOutline] = useState<{ key: string; items: FlowTocItem[] }>()
+  const [mdOutline, setMdOutline] = useState<{ key: string; headings: PreparedMarkdown['headings'] }>()
   const [activeFlowAnchor, setActiveFlowAnchor] = useState('')
   const outlineKey = doc ? `${doc.path}:${doc.version}` : ''
+  const renderedHeadings = mdOutline?.key === outlineKey ? mdOutline.headings : undefined
+  const headings = renderedHeadings ?? prepared?.headings ?? emptyHeadings
+  const onMdOutline = useCallback((headings: PreparedMarkdown['headings']) => setMdOutline({ key: outlineKey, headings }), [outlineKey])
   const onFlowOutline = useCallback((items: FlowTocItem[]) => {
     setFlowOutline({ key: outlineKey, items })
-    setActiveFlowAnchor('')
   }, [outlineKey])
   const localToc = useMemo(() => flowOutline?.key === outlineKey
     ? flowOutline.items.map((item) => ({ ...item, page: (item.segIdx ?? 0) + 1 })) : [], [flowOutline, outlineKey])
@@ -362,9 +364,10 @@ export function LocalMarkdownPage() {
 
   useEffect(() => {
     if (!pendingAnchor.current || doc?.path !== file || loading) return
+    if (kind === 'md' && !renderedHeadings) return
     goToAnchor(pendingAnchor.current)
     pendingAnchor.current = ''
-  }, [doc, file, loading, goToAnchor])
+  }, [doc, file, loading, goToAnchor, kind, renderedHeadings])
 
   const refreshDocument = async () => {
     if (refreshLock.current) return
@@ -476,7 +479,7 @@ export function LocalMarkdownPage() {
             </div>
           </> : <div ref={outlineScroll} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {localToc.length > 0 ? (
-              <TocList items={localToc} activeIndex={Math.max(0, localToc.findIndex((item) => item.anchor === activeFlowAnchor))}
+              <TocList items={localToc} activeIndex={localToc.findIndex((item) => item.anchor === activeFlowAnchor)}
                 anchor={(item) => item.anchor ?? `f${item.page - 1}`} badge={() => ''} scrollRef={outlineScroll}
                 onJump={(anchor) => { setJump({ anchor, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }} />
             ) : headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
@@ -497,7 +500,7 @@ export function LocalMarkdownPage() {
           ? <LocalRichEditor markdown={draft} onChange={updateDraft} scrollRef={editorScroll} initialPosition={editPosition.current} renderImage={renderImage} />
           : <LocalTextEditor text={draft} onChange={updateDraft} scrollRef={editorScroll} position={editPosition.current} />
         ) : doc ? (kind === 'md'
-          ? <LocalReadingPane key={doc.path} document={doc} prepared={prepared} onLink={openLink} renderImage={renderImage} jump={jump} scrollRef={readerScroll} restorePosition={!!readerPosition} settingsOpen={settings} onCloseSettings={() => setSettings(false)} annotationsOpen={annotationsOpen} onCloseAnnotations={() => setAnnotationsOpen(false)} onOpenAnnotations={() => setAnnotationsOpen(true)} />
+          ? <LocalReadingPane key={doc.path} document={doc} prepared={prepared} onOutline={onMdOutline} onLink={openLink} renderImage={renderImage} jump={jump} scrollRef={readerScroll} restorePosition={!!readerPosition} settingsOpen={settings} onCloseSettings={() => setSettings(false)} annotationsOpen={annotationsOpen} onCloseAnnotations={() => setAnnotationsOpen(false)} onOpenAnnotations={() => setAnnotationsOpen(true)} />
           : <LocalFilePreview key={outlineKey} doc={doc} scrollRef={readerScroll} onLink={openLink} position={readerPosition} jump={jump} settingsOpen={settings} onCloseSettings={() => setSettings(false)} onOutline={onFlowOutline} onActiveAnchor={setActiveFlowAnchor} />
         ) : <div className="max-w-lg mx-auto px-8 py-24"><h1 className="text-2xl font-semibold">本地文档</h1><p className="mt-3 text-sm leading-6 text-on-surface-2">打开文件或文件夹。支持 Markdown、文本、HTML、PDF、DOCX、PPTX 和 EPUB。</p><div className="flex gap-3 mt-6"><button className="rounded-lg bg-primary-action text-on-primary-action px-4 py-2 text-sm" onClick={() => void pick(false)}>打开文件</button><button className="rounded-lg border border-outline px-4 py-2 text-sm" onClick={() => void pick(true)}>打开文件夹</button></div></div>}
       </div>
