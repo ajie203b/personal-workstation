@@ -2,10 +2,12 @@ import { create } from 'zustand'
 import type { FanqieBook } from '@/db/db'
 import type { FanqieBookInfo, FanqieChapterMeta } from '@/lib/fanqie'
 import { fetchFanqieBookById, FqwebError, fetchFanqieChapterContent } from '@/lib/fanqieFqweb'
+import { AdaptiveHostLimiter } from '@/lib/downloadScheduler'
 import { inspectChapterContent } from '@/lib/readingContentGuard'
 import { classifyReadingSourceError, type ReadingSourceFailureKind } from '@/lib/readingSourceQuality'
 import { withReadingTimeout } from '@/lib/readingSourceHttp'
 import type { FanqieFileFormat } from '@/lib/fanqieExport'
+import type { ReadingSource } from '@/lib/readingSources'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
 import {
   getDownloadedItemIds,
@@ -17,12 +19,16 @@ import {
 } from '@/db/fanqie'
 import { useUi } from './ui'
 
-const BUILTIN_CONCURRENCY = 6
-const READING_SOURCE_CONCURRENCY = 4
-const BUILTIN_REQUEST_GAP_MS = 125
-const RETRY_DELAY_MS = 1_000
-const SAVE_BATCH_SIZE = 8
-const SAVE_INTERVAL_MS = 750
+const BUILTIN_CONCURRENCY = 8
+const BUILTIN_REQUEST_GAP_MS = 80
+const READING_PRIMARY_WORKERS = 14
+const READING_SHARD_WORKERS = 6
+const MAX_PARALLEL_SHARDS = 2
+const MIN_CHAPTERS_FOR_SHARDING = 16
+const RETRY_DELAY_MS = 900
+const SAVE_BATCH_SIZE = 32
+const SAVE_INTERVAL_MS = 1_200
+const UI_PATCH_INTERVAL_MS = 120
 /** 正文接口连续失败这么多次就熔断换源或停止，避免死磕付费/失效源 */
 const MAX_FAILURE_STREAK = 3
 
@@ -43,6 +49,8 @@ export interface FanqieJob {
   succeeded?: number
   retried?: number
   fallbacks?: number
+  chaptersPerSec?: number
+  activeSources?: number
   failureKind?: ReadingSourceFailureKind
   suggestion?: string
   wholeBookFormat?: FanqieFileFormat
@@ -80,6 +88,34 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 function patchJob(patch: Partial<FanqieJob>) {
   useFanqie.setState((s) => (s.job ? { job: { ...s.job, ...patch } } : s))
+}
+
+function chapterTitleKey(title: string) {
+  return title.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+function chapterOrdinal(title: string): string | undefined {
+  const normalized = title.normalize('NFKC')
+  const token = normalized.match(/第\s*([0-9零〇一二两三四五六七八九十百千万]+)\s*[章节回]/)?.[1]
+    ?? normalized.match(/^(?:chapter|chap)?\s*(\d{1,6})(?:[.、\s]|$)/i)?.[1]
+  if (!token) return undefined
+  if (/^\d+$/.test(token)) return String(Number(token))
+  const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+  const units: Record<string, number> = { 十: 10, 百: 100, 千: 1000, 万: 10000 }
+  let total = 0
+  let current = 0
+  for (const character of token) {
+    if (character in digits) current = digits[character]
+    else if (character === '万') {
+      total = (total + current) * 10000
+      current = 0
+    } else if (character in units) {
+      total += (current || 1) * units[character]
+      current = 0
+    } else return undefined
+  }
+  const value = total + current
+  return value > 0 ? String(value) : undefined
 }
 
 async function saveWholeBook(book: FanqieBook, format: FanqieFileFormat) {
@@ -121,20 +157,30 @@ async function runPool(token: number): Promise<void> {
   const pending = activeChapters.filter((ch) => !downloaded.has(ch.itemId))
   const controller = new AbortController()
   const scheduler = new AbortController()
-  controller.signal.addEventListener('abort', () => scheduler.abort(), { once: true })
+  const shardController = new AbortController()
+  const shardCatalogController = new AbortController()
+  controller.signal.addEventListener('abort', () => {
+    scheduler.abort()
+    shardController.abort()
+    shardCatalogController.abort()
+  }, { once: true })
   activeController = controller
+
+  const startedAt = Date.now()
   let done = wholeBookFormat ? activeChapters.length - pending.length : 0
   let failed = 0
   let skipped = 0
   let unknownGlyphs = 0
   let failureStreak = 0
-  let cursor = 0
+  let rateLimitHits = 0
+  const claimed = new Uint8Array(pending.length)
+  let minUnclaimed = 0
   const retries: { meta: FanqieChapterMeta; readyAt: number }[] = []
   let retryCursor = 0
   let fatal = ''
   let lastError = ''
   let lastSkipped = ''
-  let nextRequestSlot = Promise.resolve()
+  let activeSources = 1
   const catalog = new Set(source ? book.chapters.map(chapter => chapter.itemId) : [])
   const initialStats = book.downloadStats ?? { attempts: 0, succeeded: 0, failed: 0, retried: 0, fallbacks: 0, updatedAt: 0 }
   const lifetime = { ...initialStats }
@@ -146,35 +192,104 @@ async function runPool(token: number): Promise<void> {
   let lastFailure: ReadingSourceFailureKind | undefined
   let lastSuggestion = ''
   const alternateCatalogs = new Map<string, Promise<FanqieBookInfo>>()
-  const chapterTitle = (title: string) => title.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '')
-  const chapterOrdinal = (title: string) => {
-    const normalized = title.normalize('NFKC')
-    const token = normalized.match(/第\s*([0-9零〇一二两三四五六七八九十百千万]+)\s*[章节回]/)?.[1]
-      ?? normalized.match(/^(?:chapter|chap)?\s*(\d{1,6})(?:[.、\s]|$)/i)?.[1]
-    if (!token) return undefined
-    if (/^\d+$/.test(token)) return String(Number(token))
-    const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
-    const units: Record<string, number> = { 十: 10, 百: 100, 千: 1000, 万: 10000 }
-    let total = 0
-    let current = 0
-    for (const character of token) {
-      if (character in digits) current = digits[character]
-      else if (character === '万') {
-        total = (total + current) * 10000
-        current = 0
-      } else if (character in units) {
-        total += (current || 1) * units[character]
-        current = 0
-      } else return undefined
-    }
-    const value = total + current
-    return value > 0 ? String(value) : undefined
+
+  // 节流 UI 进度推送，避免高速并发下载时每章触发 3 次 React 重绘
+  let queuedUiPatch: Partial<FanqieJob> = {}
+  let uiTimer: ReturnType<typeof setTimeout> | undefined
+  const computeSpeed = () => {
+    const secs = Math.max(0.25, (Date.now() - startedAt) / 1000)
+    return succeeded > 0 ? Math.round((succeeded / secs) * 10) / 10 : undefined
   }
-  const loadAlternate = (item: NonNullable<FanqieBookInfo['alternates']>[number]) => {
+  const flushUiPatch = () => {
+    clearTimeout(uiTimer)
+    uiTimer = undefined
+    if (!Object.keys(queuedUiPatch).length) return
+    const next = queuedUiPatch
+    queuedUiPatch = {}
+    if (token === runToken) patchJob({ ...next, chaptersPerSec: computeSpeed(), activeSources })
+  }
+  const scheduleUiPatch = (patch: Partial<FanqieJob>) => {
+    queuedUiPatch = { ...queuedUiPatch, ...patch }
+    if (!uiTimer) uiTimer = setTimeout(flushUiPatch, UI_PATCH_INTERVAL_MS)
+  }
+
+  // 每个站点独立的 AIMD 自适应限流器
+  const hostLimiters = new Map<string, AdaptiveHostLimiter>()
+  const primaryLimiter = source
+    ? AdaptiveHostLimiter.forReadingSource(source.requestGapMs)
+    : new AdaptiveHostLimiter({
+        initialConcurrency: BUILTIN_CONCURRENCY,
+        minConcurrency: 2,
+        maxConcurrency: BUILTIN_CONCURRENCY,
+        initialGapMs: BUILTIN_REQUEST_GAP_MS,
+        minGapMs: 40,
+        maxGapMs: 600,
+      })
+  if (source) hostLimiters.set(new URL(source.base).hostname, primaryLimiter)
+  const limiterFor = (targetSource?: ReadingSource): AdaptiveHostLimiter => {
+    if (!targetSource) return primaryLimiter
+    const host = new URL(targetSource.base).hostname
+    let limiter = hostLimiters.get(host)
+    if (!limiter) {
+      limiter = AdaptiveHostLimiter.forReadingSource(targetSource.requestGapMs)
+      hostLimiters.set(host, limiter)
+    }
+    return limiter
+  }
+
+  const shouldStop = () => paused || token !== runToken || Boolean(fatal)
+  const stopScheduling = (message: string) => {
+    fatal = message
+    scheduler.abort()
+    shardController.abort()
+  }
+
+  const runWithLimiter = async <T>(
+    limiter: AdaptiveHostLimiter,
+    acquireSignal: AbortSignal,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    await limiter.acquire(acquireSignal)
+    const t0 = Date.now()
+    try {
+      const result = await fn()
+      limiter.recordSuccess(Date.now() - t0)
+      return result
+    } catch (error) {
+      const failure = classifyReadingSourceError(error)
+      if (error instanceof FqwebError && error.code === 'RATE_LIMITED') {
+        limiter.recordBackoff('rateLimit')
+      } else if (failure.kind === 'rateLimit') {
+        limiter.recordBackoff('rateLimit')
+      } else if (failure.kind === 'timeout') {
+        limiter.recordBackoff('timeout')
+      } else if (failure.kind === 'server') {
+        limiter.recordBackoff('server')
+      }
+      throw error
+    } finally {
+      limiter.release()
+    }
+  }
+
+  const claimNextPending = (predicate?: (meta: FanqieChapterMeta) => boolean): FanqieChapterMeta | undefined => {
+    while (minUnclaimed < pending.length && claimed[minUnclaimed]) minUnclaimed++
+    for (let i = minUnclaimed; i < pending.length; i++) {
+      if (claimed[i]) continue
+      const candidate = pending[i]
+      if (!predicate || predicate(candidate)) {
+        claimed[i] = 1
+        if (i === minUnclaimed) minUnclaimed++
+        return candidate
+      }
+    }
+    return undefined
+  }
+
+  const loadAlternate = (item: NonNullable<FanqieBookInfo['alternates']>[number], signal = controller.signal) => {
     let request = alternateCatalogs.get(item.bookId)
     if (!request) {
-      request = withReadingTimeout(controller.signal, 10_000, async requestSignal => {
-        await beforeRequestForAlternate()
+      request = withReadingTimeout(signal, 9_000, async requestSignal => {
         if (item.readingSource) {
           return reading!.fetchReadingBook({ ...item, bookId: item.bookId }, requestSignal, undefined, 1)
         }
@@ -182,24 +297,10 @@ async function runPool(token: number): Promise<void> {
       })
       alternateCatalogs.set(item.bookId, request)
       void request.catch(() => {
-        // 临时网络错误不能污染整轮下载的目录缓存，后续章节仍可重新加载备用源。
         if (alternateCatalogs.get(item.bookId) === request) alternateCatalogs.delete(item.bookId)
       })
     }
     return request
-  }
-  async function beforeRequestForAlternate() { await waitForRequestSlot() }
-
-  const shouldStop = () => paused || token !== runToken || Boolean(fatal)
-  const stopScheduling = (message: string) => {
-    fatal = message
-    scheduler.abort()
-  }
-  // 所有工作线程共用请求间隔。慢请求可以并行，快请求也不会集中发出。
-  const waitForRequestSlot = async () => {
-    const slot = nextRequestSlot.then(() => !shouldStop())
-    nextRequestSlot = slot.then(ready => ready ? sleep(source?.requestGapMs ?? BUILTIN_REQUEST_GAP_MS, scheduler.signal) : undefined)
-    if (!(await slot) || shouldStop()) throw new DOMException('下载已暂停', 'AbortError')
   }
 
   let dynamicAlternatesLoaded = false
@@ -229,18 +330,20 @@ async function runPool(token: number): Promise<void> {
       try {
         const info = await loadAlternate(item)
         const ordinal = chapterOrdinal(meta.title)
-        const match = info.chapters.find(chapter => chapterTitle(chapter.title) === chapterTitle(meta.title))
+        const match = info.chapters.find(chapter => chapterTitleKey(chapter.title) === chapterTitleKey(meta.title))
           ?? (ordinal ? info.chapters.find(chapter => chapterOrdinal(chapter.title) === ordinal) : undefined)
         if (!match || match.paid || match.locked) continue
-        await waitForRequestSlot()
         if (shouldStop()) throw new DOMException('下载已暂停', 'AbortError')
         attempts++
         lifetime.attempts++
-        patchJob({ attempts })
+        scheduleUiPatch({ attempts })
+        const altLimiter = limiterFor(item.readingSource?.source)
+        const altCatalog = new Set(info.chapters.map(chapter => chapter.itemId))
         const data = item.readingSource
-          ? await reading!.fetchReadingChapter(item.readingSource.source, match, new Set(info.chapters.map(chapter => chapter.itemId)),
-            controller.signal, waitForRequestSlot)
-          : await fetchFanqieChapterContent(match.itemId, controller.signal)
+          ? await runWithLimiter(altLimiter, controller.signal, () =>
+              reading!.fetchReadingChapter(item.readingSource!.source, match, altCatalog, controller.signal))
+          : await runWithLimiter(altLimiter, controller.signal, () =>
+              fetchFanqieChapterContent(match.itemId, controller.signal))
         const quality = inspectChapterContent(data.content, meta.title, {
           minChars: 50,
           expectedWordCount: meta.wordCount,
@@ -276,6 +379,8 @@ async function runPool(token: number): Promise<void> {
           succeeded: 0,
           retried: 0,
           fallbacks: 0,
+          chaptersPerSec: undefined,
+          activeSources: 1,
           failureKind: undefined,
           suggestion: undefined,
         }
@@ -295,7 +400,7 @@ async function runPool(token: number): Promise<void> {
         await saveFanqieChapters(book.id, batch)
         done += batch.length
         unknownGlyphs += batch.filter(chapter => chapter.unknownGlyphs).length
-        if (token === runToken) patchJob({ done, unknownGlyphs })
+        if (token === runToken) scheduleUiPatch({ done, unknownGlyphs })
       } catch (e) {
         failed += batch.length
         lifetime.failed += batch.length
@@ -318,7 +423,6 @@ async function runPool(token: number): Promise<void> {
           allowShortHeading: true,
         })
     if (!check.ok) {
-      // 付费/导流/防盗/残章在未尝试备用源前可触发换源补救；若无备用源则计为跳过并提示原因
       if (!fromAlternate && (dynamicAlternates.length > 0 || !dynamicAlternatesLoaded)
         && check.issue && ['paywall', 'redirect', 'anticrawl', 'truncated'].includes(check.issue)) {
         try {
@@ -329,7 +433,7 @@ async function runPool(token: number): Promise<void> {
         } catch { /* fall through to skip */ }
       }
       lastSkipped = `《${meta.title}》${check.reason || '的正文为空或不完整'}`
-      patchJob({ skipped: ++skipped })
+      scheduleUiPatch({ skipped: ++skipped })
       return
     }
     failureStreak = 0
@@ -339,29 +443,30 @@ async function runPool(token: number): Promise<void> {
       fallbacks++
       lifetime.fallbacks++
     }
-    patchJob({ succeeded, fallbacks })
+    scheduleUiPatch({ succeeded, fallbacks })
     buffered.push({ meta, content: data.content, unknownGlyphs: data.unknownGlyphs })
     if (buffered.length >= SAVE_BATCH_SIZE) await flush()
     else saveTimer ??= setTimeout(() => { void flush() }, SAVE_INTERVAL_MS)
   }
 
-  const worker = async () => {
+  const primaryWorker = async () => {
     while (!shouldStop()) {
-      // 退避等待期间继续处理新章节，重试到期后按入队顺序补回。
       const retry = retries[retryCursor]
-      const useRetry = retry && (cursor >= pending.length || retry.readyAt <= Date.now())
-      const meta = useRetry ? retry.meta : pending[cursor]
-      if (!meta) return
+      const hasUnclaimed = minUnclaimed < pending.length
+      const useRetry = Boolean(retry && (!hasUnclaimed || retry.readyAt <= Date.now()))
+      let meta: FanqieChapterMeta | undefined
       if (useRetry) {
         retryCursor++
+        meta = retry.meta
         await sleep(retry.readyAt - Date.now(), scheduler.signal)
         if (shouldStop()) return
       } else {
-        cursor++
+        meta = claimNextPending()
       }
+      if (!meta) return
       if (source && (meta.paid || meta.locked)) {
         lastSkipped = '《' + meta.title + '》需解锁后阅读'
-        patchJob({ skipped: ++skipped })
+        scheduleUiPatch({ skipped: ++skipped })
         continue
       }
       if (primaryUnavailable) {
@@ -385,28 +490,31 @@ async function runPool(token: number): Promise<void> {
         continue
       }
 
-      let firstRequest = true
-      const beforeRequest = async () => {
-        await waitForRequestSlot()
-        if (!firstRequest) return
-        firstRequest = false
-        patchJob({ current: meta.title })
-      }
       try {
         attempts++
         lifetime.attempts++
-        patchJob({ attempts })
-        if (!source) await beforeRequest()
+        scheduleUiPatch({ attempts, current: meta.title })
         const data = source && reading
-          ? await reading.fetchReadingChapter(source, meta, catalog, controller.signal, beforeRequest)
-          : await fetchFanqieChapterContent(meta.itemId, controller.signal)
+          ? await runWithLimiter(primaryLimiter, scheduler.signal, () =>
+              reading!.fetchReadingChapter(source, meta!, catalog, controller.signal))
+          : await runWithLimiter(primaryLimiter, scheduler.signal, () =>
+              fetchFanqieChapterContent(meta!.itemId, controller.signal))
         if (paused || token !== runToken) return
+        rateLimitHits = Math.max(0, rateLimitHits - 1)
         await storeChapter(meta, data)
       } catch (error) {
         if (shouldStop()) return
         if (error instanceof FqwebError && error.code === 'RATE_LIMITED') {
-          stopScheduling('书源请求过多，已暂停下载，稍后可继续')
-          return
+          if (!source || ++rateLimitHits >= 4) {
+            stopScheduling('书源请求过多，已暂停下载，稍后可继续')
+            return
+          }
+          // 第三方书源偶发 429：AIMD 已自动降速退避，把本章推入退避重试队列而非直接中止整本下载
+          retried++
+          lifetime.retried++
+          scheduleUiPatch({ retried })
+          retries.push({ meta, readyAt: Date.now() + 1_500 })
+          continue
         }
         const failure = classifyReadingSourceError(error)
         lastFailure = failure.kind
@@ -440,7 +548,7 @@ async function runPool(token: number): Promise<void> {
         if (!useRetry && failure.retryable) {
           retried++
           lifetime.retried++
-          patchJob({ retried })
+          scheduleUiPatch({ retried })
           retries.push({ meta, readyAt: Date.now() + RETRY_DELAY_MS })
           continue
         }
@@ -471,10 +579,119 @@ async function runPool(token: number): Promise<void> {
     }
   }
 
-  const concurrency = source ? READING_SOURCE_CONCURRENCY : BUILTIN_CONCURRENCY
-  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, () => worker()))
+  // 多源协同并行分片：长篇下载时自动拉起最多 2 个异域免费备用源并行分担章节队列（按章名/章序严格对齐）
+  const launchShardAlternates = async () => {
+    if (!source || !reading || pending.length < MIN_CHAPTERS_FOR_SHARDING) return
+    const primaryHost = new URL(source.base).hostname
+    const seenHosts = new Set([primaryHost])
+    const shardCandidates = (activeInfo?.alternates ?? []).filter(alt => {
+      if (!alt.readingSource || alt.bookId === book.id) return false
+      const host = new URL(alt.readingSource.source.base).hostname
+      if (seenHosts.has(host)) return false
+      seenHosts.add(host)
+      return true
+    }).slice(0, MAX_PARALLEL_SHARDS)
+    if (!shardCandidates.length) return
+
+    await Promise.all(shardCandidates.map(async alt => {
+      if (shouldStop() || shardCatalogController.signal.aborted) return
+      let altInfo: FanqieBookInfo
+      try {
+        altInfo = await loadAlternate(alt, shardCatalogController.signal)
+      } catch {
+        return
+      }
+      if (shouldStop() || shardCatalogController.signal.aborted) return
+      const byTitle = new Map<string, FanqieChapterMeta>()
+      const byOrdinal = new Map<string, FanqieChapterMeta>()
+      for (const ch of altInfo.chapters) {
+        if (ch.paid || ch.locked) continue
+        const tk = chapterTitleKey(ch.title)
+        if (tk && !byTitle.has(tk)) byTitle.set(tk, ch)
+        const ord = chapterOrdinal(ch.title)
+        if (ord && !byOrdinal.has(ord)) byOrdinal.set(ord, ch)
+      }
+      const matchFor = (meta: FanqieChapterMeta): FanqieChapterMeta | undefined => {
+        const direct = byTitle.get(chapterTitleKey(meta.title))
+        if (direct) return direct
+        const ord = chapterOrdinal(meta.title)
+        return ord ? byOrdinal.get(ord) : undefined
+      }
+      // 抽检目录对齐率 >= 50% 才参与并行分片，防止错版混章
+      const sampleCount = Math.min(20, pending.length)
+      let matchedSamples = 0
+      for (let i = 0; i < sampleCount; i++) {
+        const idx = Math.floor((i * pending.length) / sampleCount)
+        if (matchFor(pending[idx])) matchedSamples++
+      }
+      if (matchedSamples < Math.ceil(sampleCount * 0.5)) return
+
+      const altSource = alt.readingSource!.source
+      const altLimiter = limiterFor(altSource)
+      const altCatalog = new Set(altInfo.chapters.map(ch => ch.itemId))
+      let shardStreak = 0
+      let shardRetired = false
+      activeSources++
+      scheduleUiPatch({ activeSources })
+      try {
+        const shardWorker = async () => {
+          while (!shouldStop() && !shardRetired && !shardController.signal.aborted) {
+            const meta = claimNextPending(ch => !ch.paid && !ch.locked && Boolean(matchFor(ch)))
+            if (!meta) return
+            const altMeta = matchFor(meta)
+            if (!altMeta) continue
+            try {
+              attempts++
+              lifetime.attempts++
+              scheduleUiPatch({ attempts, current: meta.title })
+              const data = await runWithLimiter(altLimiter, shardController.signal, () =>
+                reading!.fetchReadingChapter(altSource, altMeta, altCatalog, shardController.signal))
+              if (paused || token !== runToken) return
+              const quality = inspectChapterContent(data.content, meta.title, {
+                minChars: 50,
+                expectedWordCount: meta.wordCount,
+                allowShortHeading: true,
+              })
+              if (!quality.ok) throw new Error(quality.reason || '协同源正文不完整')
+              shardStreak = 0
+              await storeChapter(meta, data, true)
+            } catch {
+              if (shouldStop() || shardController.signal.aborted) return
+              // 协同源失败的章节无损退回重试队列，由主源或其他健康协同源补齐
+              retries.push({ meta, readyAt: Date.now() + 200 })
+              if (++shardStreak >= 3) {
+                shardRetired = true
+                return
+              }
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: READING_SHARD_WORKERS }, shardWorker))
+      } finally {
+        activeSources = Math.max(1, activeSources - 1)
+        scheduleUiPatch({ activeSources })
+      }
+    }))
+  }
+
+  const workerCount = Math.min(source ? READING_PRIMARY_WORKERS : BUILTIN_CONCURRENCY, pending.length)
+  const shardTask = launchShardAlternates()
+  await Promise.all(Array.from({ length: workerCount }, primaryWorker))
+  // 主队列已全部认领完：仅取消尚未加载完目录的慢协同源，让正在下载中的协同分片自然完成，绝不丢章
+  if (minUnclaimed >= pending.length && retryCursor >= retries.length) {
+    shardCatalogController.abort()
+  }
+  await shardTask
+  // 若协同源在收尾前有退回重试队列的章节，主源再扫一遍收干净
+  if (!shouldStop() && retryCursor < retries.length) {
+    await Promise.all(Array.from({ length: Math.min(4, retries.length - retryCursor) }, primaryWorker))
+  }
+
   await flush()
+  flushUiPatch()
   scheduler.abort()
+  shardController.abort()
+  shardCatalogController.abort()
   if (activeController === controller) activeController = null
   const remaining = failed + skipped
   const incomplete = remaining ? `${remaining} 章尚未下载。${lastError || lastSkipped}${lastSuggestion ? ` ${lastSuggestion}` : ''}` : undefined
@@ -505,7 +722,7 @@ async function runPool(token: number): Promise<void> {
   }
 
   useFanqie.setState((s) => ({
-    job: s.job ? { ...s.job, phase: 'done', current: '', unknownGlyphs } : s.job,
+    job: s.job ? { ...s.job, phase: 'done', current: '', unknownGlyphs, chaptersPerSec: computeSpeed() } : s.job,
   }))
   useUi.getState().toast(
     `《${book.title}》下载完成：${done} 章${unknownGlyphs ? ` · ${unknownGlyphs} 章有未识别字形` : ''}`,
@@ -558,6 +775,7 @@ export const useFanqie = create<FanqieState>((set, get) => ({
         succeeded: 0,
         retried: 0,
         fallbacks: 0,
+        activeSources: 1,
         wholeBookFormat,
       },
     })
@@ -610,4 +828,3 @@ export const useFanqie = create<FanqieState>((set, get) => ({
     set({ job: null })
   },
 }))
-

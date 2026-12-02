@@ -230,6 +230,12 @@ export function ProgressCard({
       </div>
       <div className="flex items-center gap-3 mt-2 text-[11.5px] text-on-surface-2 flex-wrap">
         <span className="tabular-nums">完成 {job.done}</span>
+        {job.chaptersPerSec !== undefined && job.chaptersPerSec > 0 && (
+          <span className="text-primary tabular-nums">{job.chaptersPerSec} 章/秒</span>
+        )}
+        {(job.activeSources ?? 1) > 1 && (
+          <span className="text-ok tabular-nums">{job.activeSources} 源并行</span>
+        )}
         {job.failed > 0 && <span className="text-danger tabular-nums">失败 {job.failed}</span>}
         {job.skipped > 0 && <span className="text-p1 tabular-nums">跳过 {job.skipped}</span>}
         {successRate !== undefined && <span className="tabular-nums">成功率 {successRate}%</span>}

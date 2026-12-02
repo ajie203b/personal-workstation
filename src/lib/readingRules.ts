@@ -14,9 +14,15 @@ const MAX_TOC_PAGES = 120
 const MAX_CHAPTER_PAGES = 12
 
 function parsePage(html: string): Document {
+  // 在进入 DOM 解析前先用正则剥离大段 script/style/svg/注释，显著降低整本 1000 章下载时的主线程解析开销
+  const stripped = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
   const doc = document.implementation.createHTMLDocument('')
   const template = doc.createElement('template')
-  template.innerHTML = html
+  template.innerHTML = stripped
   template.content.querySelectorAll('script, style, iframe, frame, object, embed, link, base, img, picture, audio, video, source, svg, meta[http-equiv]')
     .forEach(node => node.remove())
   doc.body.append(template.content)
@@ -536,7 +542,7 @@ export async function fetchReadingBook(
 export async function fetchReadingChapter(
   source: ReadingSource, meta: FanqieChapterMeta, catalog: ReadonlySet<string>, signal?: AbortSignal,
   beforeRequest?: () => Promise<void>, firstPageOnly = false,
-): Promise<{ content: string; unknownGlyphs: boolean }> {
+): Promise<{ content: string; unknownGlyphs: boolean; pageCount?: number }> {
   const chunks: string[] = []
   const visited = new Set<string>()
   let url: string | undefined = readingUrl(meta.itemId, source.base).href
@@ -561,7 +567,7 @@ export async function fetchReadingChapter(
     const next = localLink(first(page, source.chapter.nextContentUrl, currentPageUrl), currentPageUrl, source)
     url = next && !catalog.has(next) && !visited.has(next) ? next : undefined
   }
-  return { content: chunks.join('\n\n'), unknownGlyphs: false }
+  return { content: chunks.join('\n\n'), unknownGlyphs: false, pageCount: visited.size }
 }
 
 /** 抽检一本书的尾段正文章节，跳过末尾「新书已发/完本感言/请假条」等作者单章，避免误杀完本好书。 */
@@ -569,7 +575,7 @@ export async function verifyBookTailChapter(
   book: FanqieBookInfo,
   signal?: AbortSignal,
   beforeRequest?: () => Promise<void>,
-): Promise<{ ok: boolean; reason?: string; contentLength?: number }> {
+): Promise<{ ok: boolean; reason?: string; contentLength?: number; latencyMs?: number; paginated?: boolean }> {
   if (!book.readingSource) return { ok: true }
   const catalogCheck = inspectCatalogQuality(book)
   if (!catalogCheck.ok) return { ok: false, reason: catalogCheck.reason }
@@ -588,9 +594,18 @@ export async function verifyBookTailChapter(
   let lastReason = ''
   for (const target of candidates) {
     try {
+      const startedAt = Date.now()
       const data = await fetchReadingChapter(book.readingSource.source, target, catalog, signal, beforeRequest, false)
+      const latencyMs = Date.now() - startedAt
       const check = inspectChapterContent(data.content, target.title, { minChars: 120, allowShortHeading: false })
-      if (check.ok) return { ok: true, contentLength: check.visibleLength }
+      if (check.ok) {
+        return {
+          ok: true,
+          contentLength: check.visibleLength,
+          latencyMs,
+          paginated: (data.pageCount ?? 1) > 1,
+        }
+      }
       lastReason = `尾章《${target.title}》校验未通过：${check.reason}`
       // 明确命中付费墙、导流原站或反爬占位立即拒绝，不再重试前章
       if (check.issue && ['paywall', 'redirect', 'anticrawl'].includes(check.issue)) {

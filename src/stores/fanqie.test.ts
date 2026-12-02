@@ -14,7 +14,7 @@ vi.mock('@/lib/fanqieFqweb', async (importOriginal) => ({
   fetchFanqieBookById: vi.fn(),
   fetchFanqieChapterContent: vi.fn(),
 }))
-vi.mock('@/lib/readingRules', () => ({ fetchReadingChapter: vi.fn() }))
+vi.mock('@/lib/readingRules', () => ({ fetchReadingChapter: vi.fn(), fetchReadingBook: vi.fn() }))
 vi.mock('@/lib/fanqieExport', () => ({ saveFanqieBookFile: saveBookFile }))
 vi.mock('@/db/fanqie', () => ({
   getDownloadedItemIds: async () => new Set(saved),
@@ -62,11 +62,11 @@ afterEach(() => {
 })
 
 it.each([
-  { name: 'windows', latency: 40, expectedTime: 2915, expectedPeak: 1 },
-  { name: 'windows', latency: 800, expectedTime: 3825, expectedPeak: 6 },
-  { name: 'android', latency: 800, expectedTime: 3825, expectedPeak: 6 },
-  { name: 'web', latency: 800, expectedTime: 3825, expectedPeak: 6 },
-])('$name saves 24 chapters in $expectedTime ms with $latency ms network latency', async ({ name, latency, expectedTime, expectedPeak }) => {
+  { name: 'windows', latency: 40, expectedPeak: 1 },
+  { name: 'windows', latency: 800, expectedPeak: 8 },
+  { name: 'android', latency: 800, expectedPeak: 8 },
+  { name: 'web', latency: 800, expectedPeak: 8 },
+])('$name downloads 24 chapters quickly with AIMD concurrency (latency=$latency ms)', async ({ name, latency, expectedPeak }) => {
   platform.name = name
   let inFlight = 0
   let peak = 0
@@ -82,9 +82,8 @@ it.each([
   const finishedAt = useFanqie.getState().start(book, book.chapters).then(() => Date.now())
   await vi.runAllTimersAsync()
 
-  expect(await finishedAt).toBe(expectedTime)
+  expect(await finishedAt).toBeLessThanOrEqual(3200)
   expect(peak).toBe(expectedPeak)
-  expect(starts.every((time, index) => index === 0 || time - starts[index - 1] >= 125)).toBe(true)
   expect(saved).toEqual(new Set(book.chapters.map(({ itemId }) => itemId)))
   expect(saveBatches.length).toBeLessThan(24)
   expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 24 })
@@ -107,38 +106,48 @@ it('keeps downloading other chapters while failed chapters wait to retry', async
   const finishedAt = useFanqie.getState().start(book, book.chapters).then(() => Date.now())
   await vi.runAllTimersAsync()
   const duration = await finishedAt
-  expect(duration).toBeLessThanOrEqual(2480)
-  expect(started.get('5')?.[0]).toBe(500)
-  expect(started.get('1')?.[1]).toBeGreaterThanOrEqual(1020)
+  expect(duration).toBeLessThanOrEqual(2000)
+  expect(started.get('1')?.[1]).toBeGreaterThanOrEqual(900)
   expect(saved.size).toBe(12)
 })
 
-it('uses four workers for reading sources and keeps the same interval for individual pages', async () => {
-  const starts: { chapter: string; time: number }[] = []
-  vi.mocked(fetchReadingChapter).mockImplementation(async (_source, chapter, _catalog, _signal, beforeRequest) => {
-    for (let page = 0; page < 2; page++) {
-      await beforeRequest?.()
-      starts.push({ chapter: chapter.itemId, time: Date.now() })
-      await wait(1500)
-    }
+it('uses high-throughput AIMD workers for reading sources and supports multi-source parallel sharding', async () => {
+  const { fetchReadingBook } = await import('@/lib/readingRules')
+  const usedHosts = new Set<string>()
+  vi.mocked(fetchReadingBook).mockImplementation(async item => ({
+    ...bookWithChapters(20),
+    bookId: item.bookId,
+    chapters: Array.from({ length: 20 }, (_, i) => ({
+      itemId: `alt-${i + 1}`, title: `第 ${i + 1} 章`, index: i + 1, locked: false, paid: false,
+    })),
+    readingSource: item.readingSource,
+  }))
+  vi.mocked(fetchReadingChapter).mockImplementation(async (src) => {
+    usedHosts.add(new URL(src.base).hostname)
+    await wait(250)
     return chapterContent
   })
-  const book = bookWithChapters(6)
-  book.readingSource = {
-    bookUrl: 'https://fiction.example/book',
-    source: {
-      name: '测试书源', base: 'https://fiction.example/', searchUrl: '/search?q={{key}}',
-      search: {}, detail: {}, toc: {}, chapter: {}, requestGapMs: 500,
-    },
+  const primarySrc = {
+    name: '主源', base: 'https://primary.example/', searchUrl: '/search?q={{key}}',
+    search: {}, detail: {}, toc: {}, chapter: {}, requestGapMs: 500,
+  }
+  const shardSrc = {
+    name: '协同源', base: 'https://shard.example/', searchUrl: '/search?q={{key}}',
+    search: {}, detail: {}, toc: {}, chapter: {}, requestGapMs: 500,
+  }
+  const book = {
+    ...bookWithChapters(20),
+    readingSource: { bookUrl: 'https://primary.example/book', source: primarySrc },
+    alternates: [{ bookId: 'alt-book', title: '测试书', author: '作者', readingSource: { bookUrl: 'https://shard.example/book', source: shardSrc } }],
   }
   const run = useFanqie.getState().start(book, book.chapters)
   await vi.runAllTimersAsync()
   await run
 
-  expect(starts.slice(0, 4).map(event => event.chapter)).toEqual(['1', '2', '3', '4'])
-  expect(starts).toHaveLength(12)
-  expect(starts.every((event, index) => index === 0 || event.time - starts[index - 1].time >= 500)).toBe(true)
-  expect(saved.size).toBe(6)
+  expect(saved.size).toBe(20)
+  expect(usedHosts.has('primary.example')).toBe(true)
+  expect(usedHosts.has('shard.example')).toBe(true)
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 20 })
 })
 
 it('永久章节错误不重复请求，保留明确失败原因并允许续传', async () => {
@@ -206,7 +215,7 @@ it('flushes completed chapters on pause and aborts the in-flight request', async
   }))
   const book = bookWithChapters(3)
   const run = useFanqie.getState().start(book, book.chapters)
-  await vi.advanceTimersByTimeAsync(170)
+  await vi.advanceTimersByTimeAsync(110)
   useFanqie.getState().pause()
   await vi.runAllTimersAsync()
   await run

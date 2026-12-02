@@ -351,10 +351,17 @@ export async function searchNovelSources(
   }
 }
 
+interface VerifiedBookCandidate {
+  book: FanqieBookInfo
+  tailLatencyMs: number
+  paginated: boolean
+}
+
 async function openAndVerifyCandidate(
   item: NovelSearchResult,
   signal: AbortSignal,
-): Promise<FanqieBookInfo> {
+): Promise<VerifiedBookCandidate> {
+  const startedAt = Date.now()
   const detail = await withReadingTimeout(signal, 10_000, requestSignal => item.readingSource
     ? fetchReadingBook(item, requestSignal, undefined, 1)
     : fetchFanqieBookById(item.bookId, false, requestSignal))
@@ -363,14 +370,29 @@ async function openAndVerifyCandidate(
   if (!catalogCheck.ok) {
     throw new Error(catalogCheck.reason || '目录含付费章节或不完整')
   }
+  let tailLatencyMs = Date.now() - startedAt
+  let paginated = false
   if (detail.readingSource) {
     const tail = await withReadingTimeout(signal, 7_000, requestSignal =>
       verifyBookTailChapter(detail, requestSignal))
     if (!tail.ok) {
       throw new Error(tail.reason || '尾章校验未通过（疑似付费或内容不全）')
     }
+    tailLatencyMs = tail.latencyMs ?? tailLatencyMs
+    paginated = Boolean(tail.paginated)
   }
-  return detail
+  return { book: detail, tailLatencyMs, paginated }
+}
+
+function preferVerifiedCandidate(a: VerifiedBookCandidate, b: VerifiedBookCandidate): VerifiedBookCandidate {
+  const maxChapters = Math.max(a.book.chapters.length, b.book.chapters.length)
+  // 章数差距 > 5% 时优先保留目录更全的版本
+  if (maxChapters > 0 && Math.abs(a.book.chapters.length - b.book.chapters.length) / maxChapters > 0.05) {
+    return a.book.chapters.length >= b.book.chapters.length ? a : b
+  }
+  // 章数相近时优先选单页无分页且尾章响应更快的源，显著加快后续整本下载速度
+  if (a.paginated !== b.paginated) return a.paginated ? b : a
+  return a.tailLatencyMs <= b.tailLatencyMs ? a : b
 }
 
 /**
@@ -403,14 +425,14 @@ export async function fetchNovelSearchResult(result: NovelSearchResult, signal: 
     let hedgeTimer: ReturnType<typeof setTimeout> | undefined
     let graceTimer: ReturnType<typeof setTimeout> | undefined
     let startSecond!: () => void
-    const secondPromise = new Promise<FanqieBookInfo>((resolve, reject) => {
+    const secondPromise = new Promise<VerifiedBookCandidate>((resolve, reject) => {
       startSecond = () => {
         clearTimeout(hedgeTimer)
         startSecond = () => {}
         if (raceCtrl.signal.aborted) { reject(new Error('已取消')); return }
         void openAndVerifyCandidate(second, raceCtrl.signal).then(resolve, reject)
       }
-      hedgeTimer = setTimeout(() => startSecond(), 400)
+      hedgeTimer = setTimeout(() => startSecond(), 350)
     })
     const firstPromise = openAndVerifyCandidate(first, raceCtrl.signal).catch(err => {
       if (!raceCtrl.signal.aborted) startSecond()
@@ -418,14 +440,14 @@ export async function fetchNovelSearchResult(result: NovelSearchResult, signal: 
     })
     try {
       const winner = await Promise.any([firstPromise, secondPromise])
-      const otherPromise = winner.bookId === first.bookId ? secondPromise : firstPromise
+      const otherPromise = winner.book.bookId === first.bookId ? secondPromise : firstPromise
       const other = await Promise.race([
         otherPromise.catch(() => undefined),
         new Promise<undefined>(resolve => { graceTimer = setTimeout(() => resolve(undefined), 1_500) }),
       ])
-      const chosen = other && other.chapters.length > winner.chapters.length ? other : winner
+      const chosen = other ? preferVerifiedCandidate(winner, other) : winner
       raceCtrl.abort()
-      return attachAlternates(chosen)
+      return attachAlternates(chosen.book)
     } catch (agg) {
       signal.throwIfAborted()
       const errs = agg instanceof AggregateError ? agg.errors : [agg]
@@ -451,9 +473,9 @@ export async function fetchNovelSearchResult(result: NovelSearchResult, signal: 
     }
     const item = candidates[index]
     try {
-      const detail = await withReadingTimeout(signal, Math.min(remaining, 14_000), s =>
+      const verified = await withReadingTimeout(signal, Math.min(remaining, 14_000), s =>
         openAndVerifyCandidate(item, s))
-      return attachAlternates(detail)
+      return attachAlternates(verified.book)
     } catch (error) {
       signal.throwIfAborted()
       failures.push({ name: item.readingSource?.source.name ?? '番茄节点', reason: classifyReadingSourceError(error).reason })

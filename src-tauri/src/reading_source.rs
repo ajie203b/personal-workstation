@@ -72,7 +72,7 @@ async fn pooled_client_for(domain: &str, port: u16) -> Result<reqwest::Client, S
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12))
-        .pool_max_idle_per_host(6)
+        .pool_max_idle_per_host(16)
         .pool_idle_timeout(Duration::from_secs(60))
         .referer(false)
         .redirect(Policy::none())
