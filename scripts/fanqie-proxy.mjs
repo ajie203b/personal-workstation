@@ -70,7 +70,19 @@ const server = http.createServer(async (req, res) => {
   const correctionSearch = target.origin === 'https://www.so.com' && !target.username && !target.password
     && target.pathname === '/s' && /^\p{Script=Han}{3,20} 小说$/u.test(correctionQuery)
     && target.searchParams.size === 1
+  const keyword = target.searchParams.get('keyword') ?? ''
+  const validKeyword = keyword.length > 0 && keyword.length <= 96 && target.searchParams.getAll('keyword').length === 1
+  const wereadSearch = target.origin === 'https://weread.qq.com' && target.pathname === '/web/search/global'
+    && validKeyword && target.searchParams.size === 1
+  const zonghengSearch = target.origin === 'https://search.zongheng.com' && target.pathname === '/search/book'
+    && validKeyword && target.searchParams.size === 3
+    && target.searchParams.get('pageNo') === '1' && target.searchParams.get('pageSize') === '20'
+  const zonghengPage = !target.search && (
+    (target.origin === 'https://book.zongheng.com' && /^\/showchapter\/\d+\.html$/.test(target.pathname))
+    || (target.origin === 'https://read.zongheng.com' && /^\/chapter\/\d+\/\d+\.html$/.test(target.pathname))
+  )
   const publicSearch = ireaderSearch || correctionSearch
+    || (!target.username && !target.password && (wereadSearch || zonghengSearch || zonghengPage))
   if (!publicSearch && !ALLOWED.test(target.hostname)) {
     fail(res, 403, `域名不在白名单：${target.hostname}`)
     return

@@ -88,8 +88,8 @@ export async function readSourcePage(
   }
   signal?.throwIfAborted()
   const head = new TextDecoder().decode(bytes.subarray(0, 2048))
-  const encoding = charset || /charset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1] ||
-    /charset\s*=\s*["']?([\w-]+)/i.exec(head)?.[1] || 'utf-8'
+  const encoding = /charset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1] ||
+    /charset\s*=\s*["']?([\w-]+)/i.exec(head)?.[1] || charset || 'utf-8'
   try { return new TextDecoder(encoding).decode(bytes) }
   catch { return new TextDecoder().decode(bytes) }
 }

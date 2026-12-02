@@ -575,7 +575,7 @@ export function FanqiePage() {
       >
         <TopProgressLine active={busy} label="查找小说" />
         <label htmlFor="fq-search" className="text-[13px] font-medium">
-          书名关键词
+          书名或作者
         </label>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-[1_1_12rem]">

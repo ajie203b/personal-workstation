@@ -79,9 +79,12 @@ export function novelSearchScore(query: string): (item: SearchableNovel) => numb
     const name = compactNovelSearchText(title)
     const alternateTitles = aliases.map(compactNovelSearchText)
     if (name === key || alternateTitles.includes(key)) return 5
+    const authorKey = compactNovelSearchText(author)
+    if (authorKey === key) return 4.75
+    const edition = title.replace(/\s*[（(][^）)]*[）)]\s*$/u, '')
+    if (compactNovelSearchText(edition) === key) return 4.5
     if (name.startsWith(key)) return 4
     if (name.includes(key)) return 3
-    const authorKey = compactNovelSearchText(author)
     const otherNames = [...alternateTitles, authorKey]
     if (otherNames.some((other) => other.includes(key))) return 2
     const related = [...otherNames, ...topics.map(compactNovelSearchText)]

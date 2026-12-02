@@ -72,7 +72,7 @@ export function SearchResultCard({ item, onClick, showSource }: {
         <p className="text-[11.5px] text-on-surface-2 mt-0.5 truncate">{item.author || '作者待查询'}</p>
         {item.aliases?.length ? <p className="text-[11px] text-on-surface-2 mt-1 break-words">又名 {item.aliases.join('、')}</p> : null}
         <p className="text-[11px] text-on-surface-2 mt-1 tabular-nums">
-          {[meta, showSource && sourceText, item.approximate && '近似书名', item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
+          {[meta, showSource && sourceText, item.partialTitle && '部分书名匹配', item.approximate && '近似书名', item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
         </p>
         {item.abstract && <p className="text-[11px] text-on-surface-2 mt-1 line-clamp-2 leading-relaxed">{item.abstract}</p>}
       </div>

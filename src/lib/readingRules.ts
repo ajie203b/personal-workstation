@@ -104,6 +104,53 @@ function bookKey({ source, bookUrl }: ReadingBookSource): string {
   return 'reading-' + encodeURIComponent(new URL(source.base).origin + '\n' + bookUrl)
 }
 
+const ZONGHENG = 'https://book.zongheng.com/'
+const zonghengSource: ReadingSource = {
+  name: '纵横中文网', base: ZONGHENG, searchUrl: '', search: {}, detail: {},
+  toc: {
+    chapterList: '.chapter-list li:not(.vip) > a[href]',
+    chapterName: 'text', chapterUrl: 'href',
+  },
+  chapter: { content: '#Jcontent .content@html' }, requestGapMs: 1000,
+}
+
+export async function searchZonghengCatalog(keyword: string, signal: AbortSignal): Promise<FanqieSearchItem[]> {
+  const url = 'https://search.zongheng.com/search/book?' + new URLSearchParams({ keyword, pageNo: '1', pageSize: '20' })
+  const { body } = await httpText(url, { timeoutMs: 6_000, proxyFallback: true, signal })
+  signal.throwIfAborted()
+  const data = JSON.parse(body)
+  const rows = data?.data?.datas?.list
+  if (data?.code !== 0 || !Array.isArray(rows)) throw new Error('纵横未返回公开书目')
+  const books: FanqieSearchItem[] = []
+  const unhighlight = (value: unknown) => typeof value === 'string'
+    ? inline(value.replace(/<\/?font\b[^>]*>/gi, '')) : ''
+  for (const row of rows) {
+    if (!row || !/^\d{1,16}$/.test(String(row.bookId))) continue
+    const title = unhighlight(row.name)
+    if (!title) continue
+    const readingSource = { source: zonghengSource, bookUrl: ZONGHENG + 'showchapter/' + row.bookId + '.html' }
+    books.push({
+      bookId: bookKey(readingSource), title, author: unhighlight(row.authorName), readingSource,
+      abstract: unhighlight(row.description).slice(0, 300),
+      wordCount: Number.isSafeInteger(row.totalWord) ? row.totalWord : undefined,
+    })
+  }
+  return rankNovelSearchItems(keyword, books)
+}
+
+function readBookPage(url: string, signal?: AbortSignal) {
+  // 纵横目录列出旧版章节地址。公开阅读页已迁至 read 子域。
+  const address = new URL(url)
+  if (address.origin + '/' === ZONGHENG && !address.search) {
+    const chapter = /^\/chapter\/\d+\/\d+\.html$/.test(address.pathname)
+    if (chapter || /^\/showchapter\/\d+\.html$/.test(address.pathname)) {
+      if (chapter) address.hostname = 'read.zongheng.com'
+      return httpText(address.href, { signal, timeoutMs: 10_000, proxyFallback: true }).then(result => result.body)
+    }
+  }
+  return readSourcePage({ url }, signal)
+}
+
 const SEVENTEEN_K_BASE = 'https://www.17k.com/'
 const seventeenKSource: ReadingSource = {
   name: '17K 小说网',
@@ -203,7 +250,7 @@ export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSig
   if (!item.readingSource) throw new Error('缺少书源信息')
   const { source, bookUrl } = item.readingSource
   const url = readingUrl(bookUrl, source.base).href
-  const doc = parsePage(await readSourcePage({ url }, signal))
+  const doc = parsePage(await readBookPage(url, signal))
   const sanwuId = new URL(source.base).hostname === 'www.xkushu.info' ? /\/book\/(\d+)/.exec(url)?.[1] : undefined
   const tocLink = sanwuId ? '/ajax_novels/chapterlist/' + sanwuId + '.html' : first(doc, source.detail.tocUrl)
   const tocUrl = localLink(tocLink, url, source) ?? url
@@ -214,7 +261,7 @@ export async function fetchReadingBook(item: FanqieSearchItem, signal?: AbortSig
   for (const pageUrl of queue) {
     if (visited.size >= 24) throw new Error('目录页数超过当前书源支持的范围')
     visited.add(pageUrl)
-    const page = pageUrl === url ? doc : parsePage(await readSourcePage({ url: pageUrl }, signal))
+    const page = pageUrl === url ? doc : parsePage(await readBookPage(pageUrl, signal))
     for (const node of tryList(page, source.toc.chapterList)) {
       const itemId = localLink(first(node, source.toc.chapterUrl), pageUrl, source)
       const title = inline(first(node, source.toc.chapterName))
@@ -251,7 +298,7 @@ export async function fetchReadingChapter(
     visited.add(url)
     let page: Document
     await beforeRequest?.()
-    try { page = parsePage(await readSourcePage({ url }, signal)) }
+    try { page = parsePage(await readBookPage(url, signal)) }
     catch (error) {
       if (/HTTP 429\b/.test(String(error))) throw new FqwebError('RATE_LIMITED', '书源请求过多')
       throw error instanceof Error ? error : new Error(String(error))

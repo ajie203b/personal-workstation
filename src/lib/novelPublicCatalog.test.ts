@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
-import { parseIreaderSearch, parseNovelTitleCorrection, PUBLIC_CLASSICS } from './novelPublicCatalog'
+import { afterEach, expect, it, vi } from 'vitest'
+import { parseIreaderSearch, parseNovelTitleCorrection, PUBLIC_CLASSICS, searchWereadCatalog } from './novelPublicCatalog'
 import { normalizeNovelSearchQuery, novelSearchScore, rankNovelSearchItems } from './novelSearch'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('从微信读书搜索作者作品，只显示可打开的原站书目链接', async () => {
+  const bookInfo = { bookId: '41940621', title: '灵境行者', author: '卖报小郎君', readerLink: 'https://weread.qq.com/web/reader/27532860727ff68d2756e18' }
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ books: [
+    { bookInfo }, { bookInfo: { ...bookInfo, readerLink: 'https://other.test/web/reader/123' } },
+  ] })))
+  await expect(searchWereadCatalog('卖报小郎君', new AbortController().signal)).resolves.toMatchObject([
+    { title: '灵境行者', author: '卖报小郎君', external: { name: '微信读书', href: bookInfo.readerLink } },
+  ])
+})
 
 it('能把自然语言里的书名提出来，同时保留带作者的普通查询', () => {
   expect(normalizeNovelSearchQuery('我想找一本小说叫《红搂梦》，印象里是古典名著')).toBe('红搂梦')

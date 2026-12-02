@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchReadingBook, fetchReadingChapter, parse17kBookLink, search17kCatalog, searchReadingSource } from './readingRules'
+import { fetchReadingBook, fetchReadingChapter, parse17kBookLink, search17kCatalog, searchReadingSource, searchZonghengCatalog } from './readingRules'
 import { loadReadingPack, parseReadingPack, readingSearchRequest, readingUrl, READING_SOURCE_PACKS } from './readingSources'
 
 const source = {
@@ -15,6 +15,33 @@ const source = {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('按书源声明的 GBK 编码提交中文查询', () => {
+  const [definition] = parseReadingPack([{ ...source, searchUrl: '/?kw={{key}},{"charset":"GBK"}' }]).sources
+  expect(readingSearchRequest(definition, '小说&').url).toBe('https://books.example.test/?kw=%D0%A1%CB%B5%26')
+})
+
+it('纵横搜索能打开原作目录并读取公开章节', async () => {
+  const fetchPage = vi.fn(async (url: string) => {
+    const path = new URL(url)
+    if (path.hostname === 'search.zongheng.com') return Response.json({ code: 0, data: { datas: { list: [
+      { bookId: 2, name: '雪中悍刀行前传', authorName: '其他作者' },
+      { bookId: 189169, name: '<font color="RED">雪中悍刀行</font>', authorName: '烽火戏诸侯' },
+    ] } } })
+    if (path.href === 'https://book.zongheng.com/showchapter/189169.html') return new Response(
+      '<ul class="chapter-list"><li><a href="/chapter/189169/1.html">小二上酒</a></li><li class="vip"><a href="/chapter/189169/2.html">订阅章</a></li></ul>')
+    if (path.href === 'https://read.zongheng.com/chapter/189169/1.html') return new Response('<div id="Jcontent"><div class="content"><p>公开试读</p></div></div>')
+    throw new Error('unexpected URL')
+  })
+  vi.stubGlobal('fetch', fetchPage)
+  const signal = new AbortController().signal
+  const [item] = await searchZonghengCatalog('雪中悍刀行', signal)
+  expect(item).toMatchObject({ title: '雪中悍刀行', author: '烽火戏诸侯' })
+  const book = await fetchReadingBook(item, signal)
+  expect(book.chapters.map(c => c.title)).toEqual(['小二上酒'])
+  await expect(fetchReadingChapter(item.readingSource!.source, book.chapters[0], new Set(), signal))
+    .resolves.toMatchObject({ content: '公开试读' })
+})
 
 it('loads all ten preset URLs and decodes an octet-stream source pack', async () => {
   expect(READING_SOURCE_PACKS).toHaveLength(10)

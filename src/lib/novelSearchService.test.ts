@@ -11,9 +11,9 @@ vi.mock('./fanqieFqweb', () => ({
   completeFanqieResultCard: async (item: FanqieSearchItem) => item,
 }))
 vi.mock('./fanqieCatalogSearch', () => ({ searchFanqieCatalog: vi.fn() }))
-vi.mock('./readingRules', () => ({ searchReadingSource: vi.fn(), fetchReadingBook: vi.fn(), search17kCatalog: vi.fn() }))
+vi.mock('./readingRules', () => ({ searchReadingSource: vi.fn(), fetchReadingBook: vi.fn(), search17kCatalog: vi.fn(), searchZonghengCatalog: async () => [] }))
 vi.mock('./novelPublicCatalog', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./novelPublicCatalog')>(), searchIreaderCatalog: vi.fn(), suggestNovelTitleCorrection: vi.fn(),
+  ...await importOriginal<typeof import('./novelPublicCatalog')>(), searchIreaderCatalog: vi.fn(), searchWereadCatalog: async () => [], suggestNovelTitleCorrection: vi.fn(),
 }))
 vi.mock('./readingSources', async (importOriginal) => ({
   ...await importOriginal<typeof import('./readingSources')>(), loadReadingPack: vi.fn(),
@@ -69,7 +69,7 @@ describe('自动查找小说书源', () => {
     finishSecond(more)
     const final = await result
     expect(final.items).toHaveLength(32)
-    expect(final).toMatchObject({ searched: 7, failed: 1, forbidden: 1, failedPacks: 0 })
+    expect(final).toMatchObject({ searched: 9, failed: 1, forbidden: 1, failedPacks: 0 })
     expect(searchFanqieBooks).toHaveBeenCalledTimes(1)
     expect(loadReadingPack).toHaveBeenCalledTimes(8)
   })
@@ -95,7 +95,8 @@ describe('自动查找小说书源', () => {
     vi.mocked(searchFanqieBooks).mockResolvedValue([authorMatch, prefix])
     vi.mocked(searchFanqieCatalog).mockResolvedValue([indexed])
     const result = await searchNovelSources('目标书名', new AbortController().signal)
-    expect(result.items.map(book => book.bookId)).toEqual(['101', '102', '103'])
+    expect(result.items.map(book => book.bookId)).toEqual(['101', '103', '102'])
+    expect(result.items[2].partialTitle).toBe(true)
   })
 
   it('区分成功但没有命中、书源请求失败和书源包加载失败', async () => {
@@ -107,7 +108,20 @@ describe('自动查找小说书源', () => {
     })
     vi.mocked(searchReadingSource).mockResolvedValue([])
     await expect(searchNovelSources('重生', new AbortController().signal))
-      .resolves.toMatchObject({ items: [], searched: 5, failed: 1, forbidden: 0, failedPacks: 1 })
+      .resolves.toMatchObject({ items: [], searched: 7, failed: 1, forbidden: 0, failedPacks: 1 })
+  })
+
+  it('前四个站点无结果时继续查找，并在下次查询先试有结果的站点', async () => {
+    const sites = Array.from({ length: 6 }, (_, i) => source('rotate-' + i))
+    vi.mocked(loadReadingPack).mockImplementation(async pack =>
+      ({ total: 6, sources: pack.id === '772' ? sites : [] }))
+    vi.mocked(searchReadingSource).mockImplementation(async (site, query) =>
+      site === sites[5] ? [item('found', query, '作者', site)] : [])
+    const signal = new AbortController().signal
+    await expect(searchNovelSources('绍宋', signal)).resolves.toMatchObject({ items: [{ bookId: 'found' }] })
+    vi.mocked(searchReadingSource).mockClear()
+    await searchNovelSources('雪中悍刀行', signal)
+    expect(vi.mocked(searchReadingSource).mock.calls[0][0]).toBe(sites[5])
   })
 
   it('连续换词时暂缓刚超时的站点，同时保持其他书源可查', async () => {

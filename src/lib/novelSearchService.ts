@@ -2,14 +2,15 @@ import { mapWithConcurrency } from './concurrency'
 import { searchFanqieCatalog } from './fanqieCatalogSearch'
 import { completeFanqieResultCard, fetchFanqieBookById, searchFanqieBooks, searchFanqieTitleClue, type FanqieSearchItem } from './fanqieFqweb'
 import { compactNovelSearchText, normalizeNovelSearchQuery, novelQueryClues, novelSearchScore, rankNovelSearchItems } from './novelSearch'
-import { PUBLIC_CLASSICS, searchIreaderCatalog, suggestNovelTitleCorrection } from './novelPublicCatalog'
-import { fetchReadingBook, search17kCatalog, searchReadingSource } from './readingRules'
-import { loadReadingPack, READING_SOURCE_PACKS } from './readingSources'
+import { PUBLIC_CLASSICS, searchIreaderCatalog, searchWereadCatalog, suggestNovelTitleCorrection } from './novelPublicCatalog'
+import { fetchReadingBook, search17kCatalog, searchReadingSource, searchZonghengCatalog } from './readingRules'
+import { loadReadingPack, READING_SOURCE_PACKS, type ReadingSource } from './readingSources'
 
 export interface NovelSearchResult extends FanqieSearchItem {
   otherSources?: FanqieSearchItem[]
   external?: { name: string; href: string }
   approximate?: true
+  partialTitle?: true
 }
 
 export interface NovelSearchSnapshot {
@@ -25,17 +26,26 @@ const SEARCH_BUDGET_MS = 27_000
 const FIRST_PASS_GRACE_MS = 600
 const PACK_CONCURRENCY = 4
 const SITE_CONCURRENCY_PER_PACK = 2
-const SITES_PER_PACK = 4
+const MATCHING_SITES_PER_PACK = 4
+const MAX_ATTEMPTS_PER_PACK = 12
 const COOLDOWN_MS = 5 * 60_000
-const TIMEOUT_COOLDOWN_MS = 90_000
+const FAILURE_COOLDOWN_MS = 90_000
 const sourceCooldownUntil = new Map<string, number>()
+const productiveHosts = new Set<string>()
+const lastTriedAt = new Map<string, number>()
 const packs = READING_SOURCE_PACKS.filter(pack => pack.kind === '小说')
   .sort((a, b) => a.count - b.count)
 
+function sourcePriority(item: NovelSearchResult) {
+  if (item.readingSource?.source.base === 'https://book.zongheng.com/') return 0
+  if (item.bookId.startsWith('weread:')) return 1
+  if (item.indexedTitle) return 5
+  if (item.external) return 4
+  return item.readingSource ? 3 : 2
+}
+
 function groupResults(query: string, items: NovelSearchResult[]): NovelSearchResult[] {
-  const ordered = rankNovelSearchItems(query, items
-    .sort((a, b) => Number(Boolean(a.indexedTitle)) - Number(Boolean(b.indexedTitle))
-      || Number(Boolean(a.external)) - Number(Boolean(b.external))))
+  const ordered = rankNovelSearchItems(query, items.sort((a, b) => sourcePriority(a) - sourcePriority(b)))
   const groups = new Map<string, NovelSearchResult>()
   for (const item of ordered) {
     // 不同电子版保留独立书号和原站入口。
@@ -50,21 +60,21 @@ function groupResults(query: string, items: NovelSearchResult[]): NovelSearchRes
     const group = groups.get(key)
     if (!group) {
       groups.set(key, { ...item })
-    } else if (group.readingSource && !item.readingSource && !item.indexedTitle) {
-      const { otherSources = [], ...preferred } = group
-      groups.set(key, {
-        ...item, cover: item.cover || preferred.cover, abstract: item.abstract || preferred.abstract,
-        otherSources: [preferred, ...otherSources],
-      })
     } else {
+      group.cover ||= item.cover
+      group.abstract ||= item.abstract
       group.otherSources ??= []
       group.otherSources.push(item)
     }
   }
   const score = novelSearchScore(query)
   let approximateCount = 0
-  return [...groups.values()].flatMap(item => score(item) >= 1 ? [item]
-    : ++approximateCount <= 8 ? [{ ...item, approximate: true as const }] : [])
+  return [...groups.values()].flatMap(item => {
+    const match = score(item)
+    if (match === 3 || match === 4) return [{ ...item, partialTitle: true as const }]
+    if (match >= 1) return [item]
+    return ++approximateCount <= 8 ? [{ ...item, approximate: true as const }] : []
+  })
 }
 
 export async function searchNovelSources(
@@ -118,19 +128,24 @@ export async function searchNovelSources(
 
   const runSource = async (request: () => Promise<NovelSearchResult[]>, host?: string) => {
     if (requestSignal.aborted) return
+    let count = 0
     try {
-      collect(await request())
+      const items = await request()
+      collect(items)
+      count = items.length
+      if (host && !requestSignal.aborted && count) productiveHosts.add(host)
     } catch (error) {
       if (requestSignal.aborted) return
       status.failed++
       const message = error instanceof Error ? error.message : String(error)
       if (/\bHTTP\s+403\b/i.test(message)) status.forbidden++
       if (host && /\bHTTP\s+(403|429)\b/i.test(message)) sourceCooldownUntil.set(host, Date.now() + COOLDOWN_MS)
-      else if (host && /\b(?:timed out|timeout)\b|超时/i.test(message)) sourceCooldownUntil.set(host, Date.now() + TIMEOUT_COOLDOWN_MS)
+      else if (host) sourceCooldownUntil.set(host, Date.now() + FAILURE_COOLDOWN_MS)
     }
     if (requestSignal.aborted) return
     status.searched++
     update()
+    return count
   }
   const lookupIreader = (text: string) => sourceCooldownUntil.has('ireader.com.cn')
     ? Promise.resolve([]) : searchIreaderCatalog(text, requestSignal)
@@ -141,6 +156,8 @@ export async function searchNovelSources(
       runSource(() => searchFanqieBooks(keyword, items => { collect(items); update() }, requestSignal)),
       runSource(() => searchFanqieCatalog(keyword, requestSignal, items => { collect(items); update() })),
       runSource(() => search17kCatalog(keyword, requestSignal)),
+      runSource(() => searchZonghengCatalog(keyword, requestSignal)),
+      runSource(() => searchWereadCatalog(keyword, requestSignal)),
       runSource(() => lookupIreader(keyword), 'ireader.com.cn'),
     ])
     const clues = novelQueryClues(keyword)
@@ -149,7 +166,7 @@ export async function searchNovelSources(
       new Promise<void>(resolve => { graceTimer = setTimeout(resolve, FIRST_PASS_GRACE_MS) }),
     ]).then(async () => {
       clearTimeout(graceTimer)
-      const hasTitleMatch = () => [...byId.values()].some(item => score(item) >= 3)
+      const hasTitleMatch = () => [...byId.values()].some(item => score(item) >= 4.5)
       if (requestSignal.aborted || hasTitleMatch()) return
       // 两种线索可以同时取回。任一书源先拿到候选，就立即更新搜索结果。
       const lookup = (clue: string) => Promise.all([
@@ -189,17 +206,26 @@ export async function searchNovelSources(
             return
           }
           if (requestSignal.aborted) return
-          const candidates = []
-          for (const source of packSources) {
-            const host = new URL(source.base).hostname.replace(/^www\./, '')
-            if (tried.has(host) || sourceCooldownUntil.has(host)) continue
-            tried.add(host)
-            candidates.push({ host, source })
-            if (candidates.length === SITES_PER_PACK) break
+          const hostOf = (source: ReadingSource) => new URL(source.base).hostname.replace(/^www\./, '')
+          const candidates = packSources.map(source => ({ source, host: hostOf(source) }))
+            .sort((a, b) => Number(productiveHosts.has(b.host)) - Number(productiveHosts.has(a.host))
+              || (lastTriedAt.get(a.host) ?? 0) - (lastTriedAt.get(b.host) ?? 0))
+          const queue = candidates.values()
+          let matches = 0
+          let attempts = 0
+          const worker = async () => {
+            while (!requestSignal.aborted && attempts < MAX_ATTEMPTS_PER_PACK && matches < MATCHING_SITES_PER_PACK) {
+              const next = queue.next()
+              if (next.done) return
+              const { source, host } = next.value
+              if (tried.has(host) || sourceCooldownUntil.has(host)) continue
+              tried.add(host)
+              lastTriedAt.set(host, Date.now())
+              attempts++
+              if (await runSource(() => searchReadingSource(source, keyword, requestSignal), host)) matches++
+            }
           }
-          await mapWithConcurrency(candidates, SITE_CONCURRENCY_PER_PACK, ({ host, source }) =>
-            runSource(() => searchReadingSource(source, keyword, requestSignal), host),
-          )
+          await Promise.all(Array.from({ length: SITE_CONCURRENCY_PER_PACK }, worker))
         }),
       ]),
       stopped,

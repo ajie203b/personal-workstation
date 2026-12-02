@@ -1,4 +1,6 @@
 import { readLimitedResponse, withReadingTimeout } from './readingSourceHttp'
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
+import { isTauri } from './native'
 
 const REPOSITORY = 'https://gcore.jsdelivr.net/gh/yuedu520/yuedu/'
 const RAW_REPOSITORY = 'https://raw.githubusercontent.com/yuedu520/yuedu/main/'
@@ -47,6 +49,9 @@ export interface ReadingPackSummary {
 const PACK_LIMIT = 16 * 1024 * 1024
 const PACK_TTL = 30 * 60_000
 const cachedPacks = new Map<string, { loadedAt: number; summary: ReadingPackSummary }>()
+export function cachedReadingRuleCount(pack: ReadingSourcePack): number | undefined {
+  return cachedPacks.get(pack.id)?.summary.sources.length
+}
 const isRuleObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const sourceText = (value: unknown): string => typeof value === 'string' ? value.trim() : ''
@@ -76,6 +81,31 @@ function rules(value: unknown, keys: string[]): Record<string, string> {
   }))
 }
 
+let gbkBytes: Map<string, number> | undefined
+function encodeSearchKeyword(keyword: string, charset: string) {
+  if (!/^(?:gbk|gb2312|cp936)$/i.test(charset)) return encodeURIComponent(keyword)
+  if (!gbkBytes) {
+    gbkBytes = new Map()
+    const decoder = new TextDecoder('gbk')
+    const pair = new Uint8Array(2)
+    for (let lead = 0x81; lead <= 0xfe; lead++) {
+      pair[0] = lead
+      for (let trail = 0x40; trail <= 0xfe; trail++) {
+        if (trail === 0x7f) continue
+        pair[1] = trail
+        const char = decoder.decode(pair)
+        if (char.length === 1 && char !== '\uFFFD' && !gbkBytes.has(char)) gbkBytes.set(char, lead * 256 + trail)
+      }
+    }
+  }
+  return Array.from(keyword, char => {
+    if (char.charCodeAt(0) < 128) return encodeURIComponent(char)
+    const bytes = gbkBytes!.get(char)
+    if (bytes === undefined) throw new Error('此书源的编码不支持搜索词中的字符')
+    return '%' + (bytes >> 8).toString(16).toUpperCase() + '%' + (bytes & 255).toString(16).toUpperCase()
+  }).join('')
+}
+
 export function readingSearchRequest(source: ReadingSource, keyword: string) {
   const [path, optionsText] = source.searchUrl.split(/,(?=\s*\{)/, 2)
   const options: unknown = optionsText ? JSON.parse(optionsText) : {}
@@ -83,7 +113,9 @@ export function readingSearchRequest(source: ReadingSource, keyword: string) {
   const method = sourceText(options.method).toUpperCase() || 'GET'
   if (method !== 'GET' && method !== 'POST') throw new Error('书源搜索请求类型不兼容')
   if (options.webView || options.js || options.headers || options.header) throw new Error('书源需要扩展请求')
-  const substitute = (value: string) => value.replace(/\{\{\s*key\s*\}\}/g, encodeURIComponent(keyword))
+  const charset = sourceText(options.charset)
+  const encoded = encodeSearchKeyword(keyword, charset)
+  const substitute = (value: string) => value.replace(/\{\{\s*key\s*\}\}/g, encoded)
     .replace(/\{\{\s*page\s*\}\}/g, '1')
   const address = substitute(path.trim())
   const body = method === 'POST' ? substitute(sourceText(options.body)) : undefined
@@ -91,7 +123,7 @@ export function readingSearchRequest(source: ReadingSource, keyword: string) {
     (body !== undefined && (!body || body.length > 4096 || body.startsWith('[') || body.startsWith('{')))) {
     throw new Error('书源搜索模板不兼容')
   }
-  return { url: readingUrl(address, source.base).href, body, charset: sourceText(options.charset) }
+  return { url: readingUrl(address, source.base).href, body, charset }
 }
 
 function parseSource(value: unknown): ReadingSource | null {
@@ -167,8 +199,9 @@ export async function loadReadingPack(pack: ReadingSourcePack, signal: AbortSign
   for (const url of urls) {
     try {
       const bytes = await withReadingTimeout(signal, 15_000, async requestSignal => {
-        const response = await fetch(url, {
-          signal: requestSignal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'force-cache',
+        const fetchPack = isTauri() ? tauriFetch : fetch
+        const response = await fetchPack(url, {
+          signal: requestSignal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-cache',
         })
         if (!response.ok) throw new Error('书源包暂时无法下载（HTTP ' + response.status + '）')
         return readLimitedResponse(response, PACK_LIMIT)
@@ -182,5 +215,6 @@ export async function loadReadingPack(pack: ReadingSourcePack, signal: AbortSign
       lastError = error
     }
   }
+  if (cached) return cached.summary
   throw lastError
 }

@@ -1,10 +1,9 @@
 import { httpText } from './http'
-import { isNative, isTauri } from './native'
 import { compactNovelSearchText, novelSearchScore } from './novelSearch'
-import { readSourcePage } from './readingSourceHttp'
 import type { NovelSearchResult } from './novelSearchService'
 
 const IREADER = 'https://ireader.com.cn'
+const WEREAD = 'https://weread.qq.com'
 const classics = [
   { title: '红楼梦', author: '曹雪芹', aliases: ['石头记', '紅樓夢', '石頭記'], path: '紅樓夢' },
   { title: '三国演义', author: '罗贯中', aliases: ['三国志通俗演义', '三國演義', '三國志通俗演義'], path: '三國演義' },
@@ -78,8 +77,29 @@ export async function suggestNovelTitleCorrection(query: string, signal: AbortSi
 
 export async function searchIreaderCatalog(query: string, signal: AbortSignal): Promise<NovelSearchResult[]> {
   const url = IREADER + '/index.php?' + new URLSearchParams({ ca: 'search.index', keyword: query })
-  const html = isTauri() || isNative() ? await readSourcePage({ url }, signal)
-    : (await httpText(url, { timeoutMs: 4_000, proxyFallback: true, signal })).body
+  const { body: html } = await httpText(url, { timeoutMs: 6_000, proxyFallback: true, signal })
   signal.throwIfAborted()
   return parseIreaderSearch(html)
+}
+
+export async function searchWereadCatalog(query: string, signal: AbortSignal): Promise<NovelSearchResult[]> {
+  const url = WEREAD + '/web/search/global?' + new URLSearchParams({ keyword: query })
+  const { body } = await httpText(url, { timeoutMs: 6_000, proxyFallback: true, signal })
+  signal.throwIfAborted()
+  const data = JSON.parse(body)
+  if (!Array.isArray(data?.books)) throw new Error('微信读书未返回公开书目')
+  const books: NovelSearchResult[] = []
+  for (const entry of data.books) {
+    const info = entry?.bookInfo
+    if (!info || !/^\d{1,20}$/.test(String(info.bookId)) || typeof info.title !== 'string'
+      || !info.title.trim() || typeof info.readerLink !== 'string'
+      || !/^https:\/\/weread\.qq\.com\/web\/reader\/[a-zA-Z0-9]+$/.test(info.readerLink)) continue
+    books.push({
+      bookId: 'weread:' + info.bookId, title: info.title.trim(),
+      author: typeof info.author === 'string' ? info.author.trim() : undefined,
+      abstract: typeof info.intro === 'string' ? info.intro.slice(0, 300) : undefined,
+      external: { name: '微信读书', href: info.readerLink },
+    })
+  }
+  return books
 }
