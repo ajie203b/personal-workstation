@@ -1,4 +1,4 @@
-use std::{net::ToSocketAddrs, time::Duration};
+use std::{error::Error, net::ToSocketAddrs, time::Duration};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use tauri::Url;
