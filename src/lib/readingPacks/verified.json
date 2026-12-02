@@ -1,0 +1,64 @@
+[
+  {
+    "id": "https://www.zhuishushenqi.com/nansheng",
+    "name": "追书神器·综合",
+    "base": "https://www.zhuishushenqi.com/nansheng",
+    "searchUrl": "https://www.zhuishushenqi.com/search?val={{key}}",
+    "search": {
+      "bookList": "class.book",
+      "name": "class.name@text",
+      "author": "class.author@tag.span.0@text",
+      "bookUrl": "a@href"
+    },
+    "detail": {
+      "intro": "class.content intro@textNodes"
+    },
+    "toc": {
+      "chapterList": "id.J_chapterList@li@a",
+      "chapterName": "text",
+      "chapterUrl": "href"
+    },
+    "chapter": {
+      "content": "class.inner-text@p@html"
+    },
+    "requestGapMs": 500,
+    "group": "内置实测精选",
+    "updatedAt": 1681032821379,
+    "enabled": true,
+    "checkKeyword": "",
+    "curated": true
+  },
+  {
+    "id": "https://m.zhulang.com/",
+    "name": "逐浪小说·综合",
+    "base": "https://m.zhulang.com/",
+    "searchUrl": "https://m.zhulang.com/search/index.html?k={{key}}",
+    "search": {
+      "bookList": "id.ret-list@li",
+      "name": "h3@text",
+      "author": "h4@text",
+      "bookUrl": "a@href"
+    },
+    "detail": {
+      "name": "tag.h3.0@text",
+      "author": "class.yellow@text",
+      "intro": "id.bk-brief@p@text",
+      "tocUrl": "text.开始阅读@href"
+    },
+    "toc": {
+      "chapterList": "class.idx-ol@a",
+      "chapterName": "text",
+      "chapterUrl": "href",
+      "nextTocUrl": "class.blue.0@option!0@value"
+    },
+    "chapter": {
+      "content": "class.rd-txt@p@text"
+    },
+    "requestGapMs": 500,
+    "group": "内置实测精选",
+    "updatedAt": 0,
+    "enabled": true,
+    "checkKeyword": "",
+    "curated": true
+  }
+]

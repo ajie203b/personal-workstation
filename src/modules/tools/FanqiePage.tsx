@@ -36,6 +36,7 @@ import {
 import { compactNovelSearchText, declaredNovelAliases, normalizeNovelSearchQuery, novelPlatformSearchLinks, rankNovelSearchItems } from '@/lib/novelSearch'
 import { fetchNovelSearchResult, searchNovelSources, type NovelSearchResult, type NovelSearchSnapshot } from '@/lib/novelSearchService'
 import { fetchReadingBook, parse17kBookLink } from '@/lib/readingRules'
+import { readingSourceFailureLabel, type ReadingSourceFailureKind } from '@/lib/readingSourceQuality'
 import { importFanqieToDocs, saveFanqieBookFile, type FanqieFileFormat } from '@/lib/fanqieExport'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
 import { openExternal } from '@/lib/links'
@@ -218,6 +219,7 @@ export function FanqiePage() {
   const [resultLimit, setResultLimit] = useState(SEARCH_RESULTS_PAGE_SIZE)
   const results = onlineSearch?.items ?? null
   const [book, setBook] = useState<FanqieBookInfo | null>(null)
+  const [activeResult, setActiveResult] = useState<NovelSearchResult | null>(null)
   const [loadingBook, setLoadingBook] = useState(false)
   const [error, setError] = useState('')
   const [rangeMode, setRangeMode] = useState<'auto' | 'first' | 'custom'>('auto')
@@ -311,12 +313,22 @@ export function FanqiePage() {
   const bookSourceUrl = book ? book.readingSource?.bookUrl ?? `https://fanqienovel.com/page/${book.bookId}` : ''
   const webSearchUrl = searchedKeyword ? fanqieWebSearchUrl(searchedKeyword) : ''
   const sourceFailures = onlineSearch ? onlineSearch.failed - onlineSearch.forbidden : 0
+  const failureBreakdown = onlineSearch ? Object.entries(onlineSearch.failures)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => `${count} 个来源${readingSourceFailureLabel(kind as ReadingSourceFailureKind)}`) : []
   const searchNotice = onlineSearch && [
     onlineSearch.forbidden > 0 && `${onlineSearch.forbidden} 个来源拒绝访问（HTTP 403）`,
     sourceFailures > 0 && `${sourceFailures} 个来源暂不可用`,
     onlineSearch.failedPacks > 0 && `${onlineSearch.failedPacks} 个书源包未能读取`,
+    failureBreakdown.length && failureBreakdown.join('、'),
     onlineSearch.timedOut && '已显示限时内找到的结果',
   ].filter(Boolean).join('，')
+  const catalogIncomplete = Boolean(book && (book.catalogComplete === false || book.chapters.length < book.chapterCount))
+  const emptySearchHint = onlineSearch?.failures.cors
+    ? '网页版受跨域限制，请使用桌面版或安卓版；也可以检查网络后重新检测书源。'
+    : onlineSearch?.failures.timeout || onlineSearch?.failures.dns || onlineSearch?.failures.connection
+      ? '多个来源网络异常，请检查网络后在书源管理中重新检测；仍无结果时可换一段书名。'
+      : '可以换一段书名或用作者名查找；也可以在书源管理中检测来源后再试。'
 
   const scrollTop = () => document.getElementById('main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
 
@@ -331,6 +343,7 @@ export function FanqiePage() {
 
   const openBook = async (bookId: string, refresh = false, result?: NovelSearchResult) => {
     const request = ++bookRequest.current
+    if (result) setActiveResult(result)
     sourceRequest.current?.abort()
     setError('')
     const cached = library.find(row => row.id === bookId) ?? library.find(row =>
@@ -344,10 +357,15 @@ export function FanqiePage() {
     }
     setLoadingBook(true)
     try {
-      const selected = result ?? (book?.bookId === bookId ? book : cached ? libraryToInfo(cached) : undefined)
+      const savedResult = refresh && book?.bookId === bookId && book.alternates?.length ? {
+        bookId: book.bookId, title: book.title, author: book.author, readingSource: book.readingSource,
+        otherSources: book.alternates.map(item => ({ ...item, title: item.title || book.title })),
+      } as NovelSearchResult : null
+      const selectedResult = result ?? (refresh ? activeResult ?? savedResult : undefined)
+      const selected = selectedResult ?? (book?.bookId === bookId ? book : cached ? libraryToInfo(cached) : undefined)
       const controller = new AbortController()
       sourceRequest.current = controller
-      const info = result ? await fetchNovelSearchResult(result, controller.signal)
+      const info = selectedResult ? await fetchNovelSearchResult(selectedResult, controller.signal)
         : selected?.readingSource ? await (await import('@/lib/readingRules')).fetchReadingBook(selected, controller.signal)
           : await fetchFanqieBookById(bookId, refresh)
       if (bookRequest.current !== request) return
@@ -374,6 +392,7 @@ export function FanqiePage() {
     setOnlineSearch(null)
     setResultLimit(SEARCH_RESULTS_PAGE_SIZE)
     setBook(null)
+    setActiveResult(null)
     const ref = parse17kBookLink(q) ?? parseFanqieRef(q)
     setSearchedKeyword(ref ? '' : q)
     if (ref) {
@@ -438,6 +457,7 @@ export function FanqiePage() {
     sourceRequest.current?.abort()
     setLoadingBook(false)
     setBook(null)
+    setActiveResult(null)
     setError('')
     scrollTop()
   }
@@ -471,6 +491,7 @@ export function FanqiePage() {
     setSearching(false)
     setLoadingBook(false)
     setOnlineSearch(null)
+    setActiveResult(null)
     setSearchedKeyword('')
     setQuery(b.title)
     setError('')
@@ -660,8 +681,8 @@ export function FanqiePage() {
       {!book && !busy && onlineSearch && onlineSearch.items.length === 0 && (
         <div className="card">
           {onlineSearch.failed === onlineSearch.searched && (onlineSearch.failed > 0 || onlineSearch.timedOut) ? (
-            <EmptyState compact icon={Search} title="书源暂时无法查询" hint="可稍后再试，或在网页查找书籍。" />
-          ) : <EmptyState compact icon={Search} title="暂未找到相关书籍" hint="可以换一段书名，或用作者名查找作品。" />}
+            <EmptyState compact icon={Search} title="书源暂时无法查询" hint={emptySearchHint} />
+          ) : <EmptyState compact icon={Search} title="暂未找到相关书籍" hint={emptySearchHint} />}
         </div>
       )}
 
@@ -708,27 +729,33 @@ export function FanqiePage() {
             lastError={localBook?.lastError}
             resumeDisabled={Boolean(runningOther) || runningThis || loadingBook}
             onResumeMissing={() => resumeMissingBook(book)}
+            onSwitchSource={book.alternates?.length ? () => void openBook(book.bookId, true) : undefined}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" size="sm" disabled={!book.chapters.length || job?.phase === 'running' || loadingBook || Boolean(busyAction)}
-              onClick={() => startDownloadFor(book, book.chapters, 'txt')}>
+            <Button variant="primary" size="sm" disabled={!book.chapters.length || catalogIncomplete || job?.phase === 'running' || loadingBook || Boolean(busyAction)}
+              onClick={() => startDownloadFor(book, book.chapters, 'txt')} title={catalogIncomplete ? '目录不完整，请先刷新或换源' : undefined}>
               <Download size={14} /> 整本 TXT
             </Button>
-            <Button variant="outline" size="sm" disabled={!book.chapters.length || job?.phase === 'running' || loadingBook || Boolean(busyAction)}
-              onClick={() => startDownloadFor(book, book.chapters, 'epub')}>
+            <Button variant="outline" size="sm" disabled={!book.chapters.length || catalogIncomplete || job?.phase === 'running' || loadingBook || Boolean(busyAction)}
+              onClick={() => startDownloadFor(book, book.chapters, 'epub')} title={catalogIncomplete ? '目录不完整，请先刷新或换源' : undefined}>
               <Download size={14} /> 整本 EPUB
             </Button>
             <Button variant="ghost" size="sm" onClick={() => void openBook(book.bookId, true)}
               disabled={runningThis} state={loadingBook ? 'loading' : 'idle'}>
-              <RefreshCw size={14} /> 刷新目录
+              <RefreshCw size={14} /> {catalogIncomplete && book.alternates?.length ? '刷新 / 换源' : '刷新目录'}
             </Button>
+            {catalogIncomplete && <Button variant="outline" size="sm" disabled={!book.chapters.length || job?.phase === 'running' || loadingBook}
+              onClick={() => startDownloadFor(book, book.chapters)}>
+              <Download size={14} /> 下载已有章节
+            </Button>}
           </div>
 
           <section className="card p-4 flex items-start justify-between gap-3 flex-wrap">
             <div className="min-w-0">
               <h2 className="text-[13px] font-semibold">本地进度</h2>
               <p className="text-[11.5px] text-on-surface-2 mt-1">
-                已存 <span className="text-on-surface tabular-nums">{downloadedIds.size}</span> / {book.chapters.length || book.chapterCount} 章
+                已存 <span className="text-on-surface tabular-nums">{downloadedIds.size}</span> / 已加载 {book.chapters.length} 章
+                {catalogIncomplete && <> / 声明共 <span className="text-on-surface tabular-nums">{book.chapterCount}</span> 章</>}
               </p>
               {allBookMissingCount > 0 && downloadedIds.size > 0 && (
                 <div className="mt-2">

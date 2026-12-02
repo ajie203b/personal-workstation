@@ -1,4 +1,4 @@
-import type { ReadingProbeResult } from '@/lib/readingRules'
+import type { ReadingProbeResult } from '@/lib/readingSourceQuality'
 import { readingRuleSignature, readingSourceId, type ReadingSource } from '@/lib/readingSources'
 import { db } from './db'
 
@@ -7,12 +7,17 @@ export interface StoredReadingSource {
   signature: string
   source: ReadingSource
   enabled?: boolean
+  autoDisabled?: boolean
+  disabledReason?: string
 }
 
 export type ReadingSourceCheck = ReadingProbeResult & {
   id: string
   signature: string
   checkedAt: number
+  consecutiveFailures?: number
+  successes?: number
+  failures?: number
 }
 
 export interface ReadingDirectoryProgress {
@@ -25,6 +30,8 @@ export interface ReadingDirectoryProgress {
   saved: number
   skipped: number
   duplicates: number
+  failed?: number
+  failureSamples?: { id: string; kind: string; message: string }[]
 }
 
 export const isReadingSourceEnabled = (row: StoredReadingSource) => row.enabled ?? row.source.enabled !== false
@@ -51,7 +58,12 @@ export async function saveReadingSources(sources: readonly ReadingSource[], pref
         continue
       }
       if (previous) signatures.delete(previous.signature)
-      const updated = { ...row, enabled: previous?.enabled }
+      const updated = {
+        ...row,
+        enabled: previous?.enabled,
+        autoDisabled: previous?.autoDisabled,
+        disabledReason: previous?.disabledReason,
+      }
       updates.set(row.id, updated)
       ids.set(row.id, updated)
       signatures.set(row.signature, row.id)
@@ -61,7 +73,15 @@ export async function saveReadingSources(sources: readonly ReadingSource[], pref
   })
 }
 
-const checkTtl = { available: 7 * 24 * 60 * 60_000, inconclusive: 12 * 60 * 60_000, failed: 60 * 60_000 }
+const checkTtl = { available: 7 * 24 * 60 * 60_000, inconclusive: 6 * 60 * 60_000, failed: 15 * 60_000 }
+
+/** 最近一次的同规则结果，包括已过期的历史数据；用于评分和趋势，不代表当前可用。 */
+export function latestReadingCheck(
+  source: ReadingSource, checks: ReadonlyMap<string, ReadingSourceCheck>,
+): ReadingSourceCheck | undefined {
+  const result = checks.get(readingSourceId(source))
+  return result?.signature === readingRuleSignature(source) ? result : undefined
+}
 
 export function currentReadingCheck(
   source: ReadingSource, checks: ReadonlyMap<string, ReadingSourceCheck>, now = Date.now(),

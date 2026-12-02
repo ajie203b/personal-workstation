@@ -1,14 +1,18 @@
 import { db } from '@/db/db'
 import {
-  currentReadingCheck, isReadingSourceEnabled, loadReadingSourceLibrary, saveReadingSources,
-  type ReadingDirectoryProgress,
+  currentReadingCheck, isReadingSourceEnabled, latestReadingCheck, loadReadingSourceLibrary, saveReadingSources,
+  type ReadingDirectoryProgress, type ReadingSourceCheck,
 } from '@/db/readingSources'
 import { mapWithConcurrency } from './concurrency'
+import { CURATED_READING_SOURCES } from './curatedReadingSources'
 import { probeReadingSource } from './readingRules'
 import { readSourcePage } from './readingSourceHttp'
 import {
+  classifyReadingSourceError, shouldAutoDisableReadingSource, withReadingSourceRetry,
+} from './readingSourceQuality'
+import {
   loadReadingPack, mergeReadingSources, parseReadingPack, readingRuleSignature, readingSourceId, READING_SOURCE_PACKS,
-  type ReadingSource,
+  type ReadingSource, type ReadingPackSummary,
 } from './readingSources'
 
 export const READING_DIRECTORY_URL = 'https://www.yckceo.com/yuedu/shuyuan/index.html'
@@ -60,72 +64,116 @@ export async function importReadingFile(file: File) {
   return { ...result, duplicates: result.duplicates + (pack.duplicates ?? 0), skipped: pack.skipped ?? 0 }
 }
 
+type DirectoryRowResult = ReadingPackSummary & { error?: unknown }
+
 export async function importReadingDirectory(
   signal: AbortSignal, onProgress: (progress: ReadingDirectoryProgress) => void,
   onPageSaved?: (progress: ReadingDirectoryProgress) => Promise<void>,
 ) {
   const previous = await db.readingDirectory.get('yckceo')
   let progress: ReadingDirectoryProgress = previous && (previous.page <= previous.lastPage || previous.pending.length)
-    ? previous : { id: 'yckceo', revision: previous?.revision ?? 0, page: 1, lastPage: 1, pending: [], reviewed: 0, saved: 0, skipped: 0, duplicates: 0 }
+    ? { failed: 0, failureSamples: [], ...previous }
+    : {
+        id: 'yckceo', revision: previous?.revision ?? 0, page: 1, lastPage: 1, pending: [], reviewed: 0,
+        saved: 0, skipped: 0, duplicates: 0, failed: 0, failureSamples: [],
+      }
   const gate = requestGate(signal)
-  const request = async (url: string) => {
+  const request = async (url: string) => withReadingSourceRetry(async () => {
     await gate(400)
     return readSourcePage({ url }, signal)
-  }
+  }, { signal, retries: 2, baseDelayMs: 600 })
   const checkpoint = async (next: ReadingDirectoryProgress, sources: ReadingSource[] = []) => {
     progress = await db.transaction('rw', db.readingDirectory, db.readingSources, async () => {
       const current = await db.readingDirectory.get('yckceo')
       if ((current?.revision ?? 0) !== progress.revision) throw new Error('另一个窗口已更新导入进度，请继续导入')
       signal.throwIfAborted()
       const result = await saveReadingSources(sources)
-      const updated = { ...next, revision: progress.revision + 1,
-        saved: next.saved + result.saved, duplicates: next.duplicates + result.duplicates }
+      const updated = {
+        ...next,
+        revision: progress.revision + 1,
+        saved: next.saved + result.saved,
+        duplicates: next.duplicates + result.duplicates,
+      }
       await db.readingDirectory.put(updated)
       return updated
     })
     onProgress(progress)
   }
-  while (progress.pending.length || progress.page <= progress.lastPage) {
-    signal.throwIfAborted()
-    if (!progress.pending.length) {
-      const url = new URL(READING_DIRECTORY_URL)
-      if (progress.page > 1) url.searchParams.set('page', String(progress.page))
-      const { ids, lastPage } = parseReadingDirectory(await request(url.href), progress.page)
-      await checkpoint({ ...progress, page: progress.page + 1, lastPage, pending: ids })
-    }
-    let interrupted: unknown
-    const skippedRow = { sources: [], skipped: 1, duplicates: 0 }
-    const batch = progress.pending.slice(0, 12)
-    const results = await mapWithConcurrency(batch, 3, async id => {
-      if (interrupted || signal.aborted) return null
-      try {
-        const text = await request(new URL(`/yuedu/shuyuan/json/id/${id}.json`, READING_DIRECTORY_URL).href)
-        if (text.trimStart().startsWith('<')) throw new Error(`源仓库的书源 ${id} 暂未返回 JSON`)
-        try { return parseReadingPack(JSON.parse(text)) }
-        catch { return skippedRow }
-      } catch (error) {
-        if (/HTTP (?:404|410)\b/.test(String(error))) return skippedRow
-        interrupted ??= error
-        return null
+  try {
+    while (progress.pending.length || progress.page <= progress.lastPage) {
+      signal.throwIfAborted()
+      if (!progress.pending.length) {
+        const url = new URL(READING_DIRECTORY_URL)
+        if (progress.page > 1) url.searchParams.set('page', String(progress.page))
+        try {
+          const { ids, lastPage } = parseReadingDirectory(await request(url.href), progress.page)
+          await checkpoint({ ...progress, page: progress.page + 1, lastPage, pending: ids })
+        } catch (error) {
+          signal.throwIfAborted()
+          const failure = classifyReadingSourceError(error)
+          throw new Error(`源仓库第 ${progress.page} 页读取失败：${failure.reason}。${failure.suggestion}`)
+        }
       }
-    })
-    signal.throwIfAborted()
-    const done = new Set(batch.filter((_, index) => results[index] !== null))
-    const packs = results.filter(result => result !== null)
-    await checkpoint({ ...progress, reviewed: progress.reviewed + done.size,
-      skipped: progress.skipped + packs.reduce((count, pack) => count + (pack.skipped ?? 0), 0),
-      duplicates: progress.duplicates + packs.reduce((count, pack) => count + (pack.duplicates ?? 0), 0),
-      pending: progress.pending.filter(id => !done.has(id)),
-    }, packs.flatMap(pack => pack.sources))
-    if (interrupted) throw interrupted
-    if (!progress.pending.length) await onPageSaved?.(progress)
+      const batch = progress.pending.slice(0, 12)
+      const results = await mapWithConcurrency(batch, 3, async (id): Promise<DirectoryRowResult> => {
+        const skippedRow: DirectoryRowResult = { total: 1, sources: [], skipped: 1 }
+        try {
+          const text = await request(new URL(`/yuedu/shuyuan/json/id/${id}.json`, READING_DIRECTORY_URL).href)
+          if (text.trimStart().startsWith('<')) throw new Error(`源仓库的书源 ${id} 暂未返回 JSON`)
+          try { return parseReadingPack(JSON.parse(text)) }
+          catch { return skippedRow }
+        } catch (error) {
+          signal.throwIfAborted()
+          if (/HTTP (?:404|410)\b/.test(String(error))) return skippedRow
+          return { total: 1, sources: [], skipped: 0, error }
+        }
+      })
+      signal.throwIfAborted()
+      const failures = results.flatMap((result, index) => {
+        if (!result.error) return []
+        const failure = classifyReadingSourceError(result.error)
+        return [{ id: batch[index], kind: failure.kind, message: `${failure.reason}；${failure.suggestion}` }]
+      })
+      await checkpoint({
+        ...progress,
+        reviewed: progress.reviewed + batch.length,
+        skipped: progress.skipped + results.reduce((count, pack) => count + (pack.skipped ?? 0), 0),
+        duplicates: progress.duplicates + results.reduce((count, pack) => count + (pack.duplicates ?? 0), 0),
+        failed: (progress.failed ?? 0) + failures.length,
+        failureSamples: [...(progress.failureSamples ?? []), ...failures].slice(-5),
+        pending: progress.pending.filter(id => !batch.includes(id)),
+      }, results.flatMap(pack => pack.sources))
+      if (!progress.pending.length) await onPageSaved?.(progress)
+    }
+  } catch (error) {
+    // 目录页失败或用户继续操作时，也先检测已经落库的书源，避免“已保存但 0 条可用”的假象。
+    if (!signal.aborted && progress.saved) await onPageSaved?.(progress).catch(() => undefined)
+    throw error
   }
   return progress
 }
 
+export interface ReadingCheckOptions {
+  force?: boolean
+  concurrency?: number
+}
+
+export interface ReadingCheckSummary {
+  done: number
+  total: number
+  available: number
+  failed: number
+  inconclusive: number
+  autoDisabled: number
+  failedPacks: number
+}
+
 export async function checkReadingSources(
-  signal: AbortSignal, includePresets: boolean, onProgress: (done: number, total: number, failedPacks: number) => void,
-) {
+  signal: AbortSignal,
+  includePresets: boolean,
+  onProgress: (done: number, total: number, failedPacks: number) => void,
+  options: ReadingCheckOptions = {},
+): Promise<ReadingCheckSummary> {
   const { rows, checks } = await loadReadingSourceLibrary()
   const packs = includePresets ? READING_SOURCE_PACKS.filter(pack => pack.kind === '小说') : []
   const settled = await mapWithConcurrency(packs, 4, async pack => {
@@ -136,8 +184,10 @@ export async function checkReadingSources(
   const overrides = new Set(rows.flatMap(row => [row.id, row.signature]))
   const presets = settled.flatMap(result => result ?? []).filter(source => source.enabled !== false &&
     !overrides.has(readingSourceId(source)) && !overrides.has(readingRuleSignature(source)))
-  const sources = mergeReadingSources([...rows.filter(isReadingSourceEnabled).map(row => row.source), ...presets])
-  const pending = sources.filter(source => !currentReadingCheck(source, checks))
+  const selectedPresets = includePresets ? mergeReadingSources([...presets, ...CURATED_READING_SOURCES]) : presets
+  const eligibleRows = rows.filter(row => isReadingSourceEnabled(row) || (options.force && row.autoDisabled))
+  const sources = mergeReadingSources([...eligibleRows.map(row => row.source), ...selectedPresets])
+  const pending = sources.filter(source => options.force || !currentReadingCheck(source, checks))
   const hosts = new Map<string, ReadingSource[]>()
   for (const source of pending) {
     const host = new URL(source.base).hostname
@@ -147,8 +197,10 @@ export async function checkReadingSources(
   }
   const failedPacks = settled.filter(result => result === null).length
   let done = sources.length - pending.length
+  let autoDisabled = 0
+  const latest = new Map(checks)
   onProgress(done, sources.length, failedPacks)
-  await mapWithConcurrency([...hosts.values()], 6, async sites => {
+  await mapWithConcurrency([...hosts.values()], options.concurrency ?? 6, async sites => {
     const gate = requestGate(signal)
     for (const source of sites) {
       if (signal.aborted) return
@@ -157,9 +209,47 @@ export async function checkReadingSources(
         return null
       })
       if (!result || signal.aborted) return
-      await db.readingSourceChecks.put({ ...result, id: readingSourceId(source), signature: readingRuleSignature(source), checkedAt: Date.now() })
+      const id = readingSourceId(source)
+      const signature = readingRuleSignature(source)
+      const previous = latestReadingCheck(source, latest)
+      const consecutiveFailures = result.state === 'available' ? 0 : (previous?.consecutiveFailures ?? 0) + 1
+      const check: ReadingSourceCheck = {
+        ...result,
+        id,
+        signature,
+        checkedAt: Date.now(),
+        consecutiveFailures,
+        successes: (previous?.successes ?? 0) + Number(result.state === 'available'),
+        failures: (previous?.failures ?? 0) + Number(result.state === 'failed'),
+      }
+      latest.set(id, check)
+      const disable = shouldAutoDisableReadingSource(result, consecutiveFailures)
+      await db.transaction('rw', db.readingSourceChecks, db.readingSources, async () => {
+        await db.readingSourceChecks.put(check)
+        const row = await db.readingSources.get(id)
+        if (row && result.state === 'available' && row.autoDisabled) {
+          await db.readingSources.update(id, { enabled: true, autoDisabled: false, disabledReason: undefined })
+        } else if (disable && (!row || isReadingSourceEnabled(row))) {
+          autoDisabled++
+          const disabledReason = result.state === 'failed'
+            ? `连续 ${consecutiveFailures} 次检测失败：${result.reason}`
+            : `连续 ${consecutiveFailures} 次未能验证书源`
+          if (row) await db.readingSources.update(id, { enabled: false, autoDisabled: true, disabledReason })
+          else await db.readingSources.put({ id, signature, source, enabled: false, autoDisabled: true, disabledReason })
+        }
+      })
       onProgress(++done, sources.length, failedPacks)
     }
   })
   signal.throwIfAborted()
+  const finalChecks = sources.map(source => latest.get(readingSourceId(source))).filter(Boolean)
+  return {
+    done,
+    total: sources.length,
+    available: finalChecks.filter(check => check!.state === 'available').length,
+    failed: finalChecks.filter(check => check!.state === 'failed').length,
+    inconclusive: finalChecks.filter(check => check!.state === 'inconclusive').length,
+    autoDisabled,
+    failedPacks,
+  }
 }

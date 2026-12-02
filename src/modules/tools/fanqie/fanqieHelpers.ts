@@ -23,6 +23,9 @@ export function libraryToInfo(b: FanqieBook): FanqieBookInfo {
     chapters: b.chapters,
     fetchedAt: Date.now(),
     fontChanged: false,
+    catalogComplete: b.catalogComplete,
+    catalogNote: b.catalogNote,
+    alternates: b.alternates,
     readingSource: b.readingSource,
   }
 }

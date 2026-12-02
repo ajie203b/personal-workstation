@@ -1,9 +1,12 @@
-import { chapterHtmlToText, type FanqieBookInfo, type FanqieChapterMeta } from './fanqie'
+import { chapterHtmlToText, withCatalogStatus, type FanqieBookInfo, type FanqieChapterMeta } from './fanqie'
 import { FqwebError, type FanqieSearchItem } from './fanqieFqweb'
 import { httpText } from './http'
 import { compactNovelSearchText, normalizeNovelSearchQuery, rankNovelSearchItems } from './novelSearch'
 import { readSourcePage } from './readingSourceHttp'
+import { classifyReadingSourceError, withReadingSourceRetry, type ReadingProbeResult, type ReadingSourceStage } from './readingSourceQuality'
 import { readingSearchRequest, readingUrl, type ReadingBookSource, type ReadingSource } from './readingSources'
+
+export type { ReadingProbeResult } from './readingSourceQuality'
 
 function parsePage(html: string): Document {
   const doc = document.implementation.createHTMLDocument('')
@@ -188,6 +191,10 @@ function readBookPage(url: string, signal?: AbortSignal) {
   return readSourcePage({ url }, signal)
 }
 
+function readBookPageWithRetry(url: string, signal: AbortSignal | undefined, retries: number) {
+  return withReadingSourceRetry(() => readBookPage(url, signal), { signal, retries })
+}
+
 const SEVENTEEN_K_BASE = 'https://www.17k.com/'
 const seventeenKSource: ReadingSource = {
   name: '17K 小说网',
@@ -258,11 +265,14 @@ export async function search17kCatalog(keyword: string, signal: AbortSignal): Pr
   return rankNovelSearchItems(keyword, [...new Map(items.map(item => [item.bookId, item])).values()])
 }
 
-export async function searchReadingSource(source: ReadingSource, keyword: string, signal?: AbortSignal): Promise<FanqieSearchItem[]> {
+export async function searchReadingSource(
+  source: ReadingSource, keyword: string, signal?: AbortSignal, requestRetries = 0,
+): Promise<FanqieSearchItem[]> {
   const query = normalizeNovelSearchQuery(keyword)
   if (!compactNovelSearchText(query)) return []
   const request = readingSearchRequest(source, query)
-  const doc = parseRulePage(await readSourcePage(request, signal))
+  const body = await withReadingSourceRetry(() => readSourcePage(request, signal), { signal, retries: requestRetries })
+  const doc = parseRulePage(body)
   const results: FanqieSearchItem[] = []
   for (const node of tryList(doc, source.search.bookList)) {
     const title = inline(first(node, source.search.name))
@@ -284,13 +294,13 @@ export async function searchReadingSource(source: ReadingSource, keyword: string
 }
 
 export async function fetchReadingBook(
-  item: FanqieSearchItem, signal?: AbortSignal, probeBeforeRequest?: () => Promise<void>,
+  item: FanqieSearchItem, signal?: AbortSignal, probeBeforeRequest?: () => Promise<void>, requestRetries = 0,
 ): Promise<FanqieBookInfo> {
   if (!item.readingSource) throw new Error('缺少书源信息')
   const { source, bookUrl } = item.readingSource
   const url = readingUrl(bookUrl, source.base).href
   await probeBeforeRequest?.()
-  const doc = parseRulePage(await readBookPage(url, signal))
+  const doc = parseRulePage(await readBookPageWithRetry(url, signal, requestRetries))
   const sanwuId = new URL(source.base).hostname === 'www.xkushu.info' ? /\/book\/(\d+)/.exec(url)?.[1] : undefined
   const tocLink = sanwuId ? '/ajax_novels/chapterlist/' + sanwuId + '.html' : first(doc, source.detail.tocUrl)
   const tocUrl = localLink(tocLink, url, source) ?? url
@@ -298,13 +308,14 @@ export async function fetchReadingBook(
   const seenChapters = new Set<string>()
   const queue = new Set([tocUrl])
   const visited = new Set<string>()
+  let hasMoreCatalogPages = false
   for (const pageUrl of queue) {
     if (visited.size >= 24) throw new Error('目录页数超过当前书源支持的范围')
     visited.add(pageUrl)
     let page = doc
     if (pageUrl !== url) {
       await probeBeforeRequest?.()
-      page = parseRulePage(await readBookPage(pageUrl, signal))
+      page = parseRulePage(await readBookPageWithRetry(pageUrl, signal, requestRetries))
     }
     for (const node of tryList(page, source.toc.chapterList)) {
       const itemId = localLink(first(node, source.toc.chapterUrl), pageUrl, source)
@@ -314,21 +325,26 @@ export async function fetchReadingBook(
       const paid = /^(?:1|true|vip|付费)$/i.test(first(node, source.toc.isPay) || first(node, source.toc.isVip))
       chapters.push({ itemId, title, index: chapters.length + 1, locked: paid, paid })
     }
-    if (probeBeforeRequest) break
-    for (const raw of field(page, source.toc.nextTocUrl)) {
+    const nextPages = field(page, source.toc.nextTocUrl).flatMap(raw => {
       const next = localLink(raw, pageUrl, source)
-      if (next && !visited.has(next)) queue.add(next)
+      return next && !visited.has(next) ? [next] : []
+    })
+    if (probeBeforeRequest) {
+      hasMoreCatalogPages = nextPages.length > 0
+      break
     }
+    for (const next of nextPages) queue.add(next)
   }
   if (!chapters.length) throw new Error('书源没有返回可识别的章节目录')
-  return {
+  return withCatalogStatus({
     bookId: bookKey(item.readingSource),
     title: inline(first(doc, source.detail.name)) || item.title,
     author: inline(first(doc, source.detail.author)).replace(/^作者[:：]\s*/, '') || item.author || '',
     abstract: first(doc, source.detail.intro).slice(0, 3000) || item.abstract || '',
-    status: '', statusKind: 'unknown', tags: [source.name], chapterCount: chapters.length, chapters,
+    status: '', statusKind: 'unknown', tags: [source.name],
+    chapterCount: chapters.length + Number(hasMoreCatalogPages), chapters,
     fetchedAt: Date.now(), fontChanged: false, readingSource: item.readingSource,
-  }
+  })
 }
 
 export async function fetchReadingChapter(
@@ -358,28 +374,48 @@ export async function fetchReadingChapter(
   return { content: chunks.join('\n\n'), unknownGlyphs: false }
 }
 
-export type ReadingProbeResult =
-  | { state: 'available' }
-  | { state: 'inconclusive' | 'failed'; stage: 'search' | 'toc' | 'chapter'; reason: string }
+function probeFailure(stage: ReadingSourceStage, error: unknown, startedAt: number): ReadingProbeResult {
+  const failure = classifyReadingSourceError(error)
+  return { state: 'failed', stage, ...failure, latencyMs: Date.now() - startedAt }
+}
+
+function probeInconclusive(stage: ReadingSourceStage, reason: string, startedAt: number): ReadingProbeResult {
+  const failure = classifyReadingSourceError(reason)
+  return { state: 'inconclusive', stage, ...failure, reason, latencyMs: Date.now() - startedAt }
+}
 
 export async function probeReadingSource(
   source: ReadingSource, signal: AbortSignal, beforeRequest: () => Promise<void>,
 ): Promise<ReadingProbeResult> {
-  let stage: 'search' | 'toc' | 'chapter' = 'search'
+  const startedAt = Date.now()
+  let stage: ReadingSourceStage = 'search'
   try {
     await beforeRequest()
     const keyword = source.checkKeyword || '重生'
-    const [item] = await searchReadingSource(source, keyword, signal)
-    if (!item) return { state: 'inconclusive', stage, reason: `未找到“${keyword}”的测试书目` }
+    const [item, ...otherItems] = await searchReadingSource(source, keyword, signal, 1)
+    const searchLatencyMs = Date.now() - startedAt
+    if (!item) return probeInconclusive(stage, `未找到“${keyword}”的测试书目`, startedAt)
     stage = 'toc'
-    const book = await fetchReadingBook(item, signal, beforeRequest)
+    const book = await fetchReadingBook(item, signal, beforeRequest, 1)
+    const tocLatencyMs = Date.now() - startedAt - searchLatencyMs
     const sample = book.chapters.find(chapter => !chapter.locked)
-    if (!sample) return { state: 'inconclusive', stage, reason: '目录首页无可试读章节' }
+    if (!sample) return probeInconclusive(stage, '目录首页无可试读章节', startedAt)
     stage = 'chapter'
-    await fetchReadingChapter(source, sample, new Set(), signal, beforeRequest, true)
-    return { state: 'available' }
+    const chapterStartedAt = Date.now()
+    const chapter = await fetchReadingChapter(source, sample, new Set(), signal, beforeRequest, true)
+    return {
+      state: 'available',
+      latencyMs: Date.now() - startedAt,
+      searchLatencyMs,
+      tocLatencyMs,
+      chapterLatencyMs: Date.now() - chapterStartedAt,
+      resultCount: otherItems.length + 1,
+      chapterCount: book.chapterCount,
+      loadedChapterCount: book.chapters.length,
+      contentLength: chapter.content.replace(/\s/g, '').length,
+    }
   } catch (error) {
     signal.throwIfAborted()
-    return { state: 'failed', stage, reason: error instanceof Error ? error.message : String(error) }
+    return probeFailure(stage, error, startedAt)
   }
 }

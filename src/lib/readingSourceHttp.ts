@@ -44,8 +44,12 @@ export async function withReadingTimeout<T>(
   const abort = () => controller.abort(signal?.reason)
   signal?.addEventListener('abort', abort, { once: true })
   const timer = setTimeout(() => controller.abort(new Error('书源请求超时')), ms)
+  const cancelled = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+  })
   try {
-    return await run(controller.signal)
+    // 原生插件的请求本身未必响应 AbortSignal；先结束界面等待，避免一个死请求占住整轮搜索。
+    return await Promise.race([run(controller.signal), cancelled])
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
@@ -61,9 +65,9 @@ export async function readSourcePage(
   let contentType = ''
   if (Capacitor.isNativePlatform() || isTauri()) {
     try {
-      const result = isTauri()
+      const result = await withReadingTimeout(signal, 12_000, async () => isTauri()
         ? await invoke<NativeSourceResponse>('reading_source_request', { url, body })
-        : await android.request({ url, body })
+        : await android.request({ url, body }))
       bytes = base64ToBytes(result.bytes)
       contentType = result.contentType ?? ''
     } catch (error) {
@@ -82,7 +86,11 @@ export async function readSourcePage(
         return readLimitedResponse(response, PAGE_LIMIT)
       })
     } catch (error) {
-      if (error instanceof TypeError && !signal?.aborted) throw new Error('书源网页无法直连，可尝试桌面版或安卓版')
+      if (error instanceof TypeError && !signal?.aborted) {
+        // Node 的实时筛选会保留底层 DNS/TLS 原因；浏览器通常没有 cause，只能提示跨域限制。
+        if (error.cause) throw new Error(`书源连接失败：${String(error.cause)}`, { cause: error })
+        throw new Error('书源网页无法直连，可尝试桌面版或安卓版')
+      }
       throw error
     }
   }

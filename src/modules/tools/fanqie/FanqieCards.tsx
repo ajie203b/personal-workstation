@@ -7,6 +7,7 @@ import type { FanqieBook } from '@/db/db'
 import { formatDate, formatWordCount, type FanqieBookInfo } from '@/lib/fanqie'
 import type { NovelSearchResult } from '@/lib/novelSearchService'
 import { readingSourceLabel } from '@/lib/readingSources'
+import { formatReadingLatency, readingSourceFailureLabel } from '@/lib/readingSourceQuality'
 import { cn } from '@/lib/cn'
 
 export function Cover({ src, title, className }: { src?: string; title: string; className?: string }) {
@@ -51,11 +52,15 @@ export function SearchResultCard({ item, onClick, showSource }: {
   onClick: () => void
   showSource?: boolean
 }) {
-  const meta = [formatWordCount(item.wordCount), item.chapterCount ? `${item.chapterCount} 章` : ''].filter(Boolean).join(' · ')
+  const meta = [
+    formatWordCount(item.wordCount), item.chapterCount ? `声明 ${item.chapterCount} 章` : '',
+    item.sourceQuality !== undefined ? `质量 ${item.sourceQuality}` : '',
+    item.sourceLatencyMs !== undefined ? formatReadingLatency(item.sourceLatencyMs) : '',
+  ].filter(Boolean).join(' · ')
   const source = item.external?.name ?? (item.readingSource ? readingSourceLabel(item.readingSource.source.name)
     : item.indexedTitle ? '官网书单 · 待核验' : '内置书源'
   )
-  const sourceText = item.otherSources?.length ? `${1 + item.otherSources.length} 个来源` : source
+  const sourceText = item.otherSources?.length ? `${source} +${item.otherSources.length}` : source
   const Card = item.external ? 'a' : 'button'
   return (
     <Card
@@ -87,18 +92,21 @@ export function BookCard({
   lastError,
   onResumeMissing,
   resumeDisabled,
+  onSwitchSource,
 }: {
   book: FanqieBookInfo
   downloaded: number
   lastError?: string
   onResumeMissing?: () => void
   resumeDisabled?: boolean
+  onSwitchSource?: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const words = formatWordCount(book.wordCount)
   const updated = formatDate(book.updatedAt)
-  const totalChapters = book.chapters.length || book.chapterCount
+  const totalChapters = Math.max(book.chapters.length, book.chapterCount)
   const missingCount = Math.max(0, totalChapters - downloaded)
+  const incomplete = book.catalogComplete === false || book.chapters.length < totalChapters
 
   return (
     <section className="card p-4">
@@ -112,7 +120,7 @@ export function BookCard({
           <p className="text-[12.5px] text-on-surface-2 mt-1 truncate">{book.author}</p>
           <p className="text-[11.5px] text-on-surface-2 mt-1.5 tabular-nums">
             {words && <>{words} · </>}
-            {totalChapters} 章
+            {incomplete ? `已加载 ${book.chapters.length} / 声明 ${totalChapters} 章` : `${totalChapters} 章`}
             {updated && <> · {updated}</>}
           </p>
           {book.tags.length > 0 && (
@@ -131,6 +139,13 @@ export function BookCard({
           )}
         </div>
       </div>
+
+      {incomplete && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-p1/30 bg-p1/10 px-3 py-2 text-[11.5px] text-p1">
+          <span className="min-w-0 flex-1 leading-relaxed">{book.catalogNote || `当前目录只加载了 ${book.chapters.length} / ${totalChapters} 章，暂不能作为整本下载。`}</span>
+          {book.alternates?.length && onSwitchSource && <Button size="sm" variant="outline" disabled={resumeDisabled} onClick={onSwitchSource}>尝试备用来源</Button>}
+        </div>
+      )}
 
       {book.fontChanged && (
         <div className="mt-3 rounded-[10px] border border-p1/30 bg-p1/10 px-3 py-2 flex items-start gap-2 text-[11.5px] text-p1 leading-relaxed">
@@ -168,7 +183,8 @@ export function BookCard({
       )}
 
       <p className="mt-3 pt-3 border-t border-outline text-[11.5px] text-on-surface-2 leading-relaxed">
-        共 {book.chapters.length} 章，正文接口不需要登录即可下载。
+        {book.readingSource ? `来源：${readingSourceLabel(book.readingSource.source.name)} · ` : ''}
+        已加载 {book.chapters.length} 章{incomplete ? `，站点声明共 ${totalChapters} 章` : ''}。正文只用于个人离线阅读。
       </p>
     </section>
   )
@@ -192,6 +208,8 @@ export function ProgressCard({
   const running = job.phase === 'running'
   const progress = job.total ? Math.min(1, (job.phase === 'error' ? job.done : processed) / job.total) : job.phase === 'done' ? 1 : 0
   const pct = Math.round(progress * 100)
+  const successDenominator = (job.succeeded ?? 0) + job.failed
+  const successRate = successDenominator ? Math.round((job.succeeded ?? 0) / successDenominator * 100) : undefined
   const lineRatio = job.savingFile ? null : progress
   const lineTone = job.phase === 'error' ? 'danger' : job.phase === 'done' ? 'ok' : 'primary'
   const status = job.savingFile ? '正在保存整本 ' + job.wholeBookFormat?.toUpperCase() + ' · '
@@ -217,6 +235,9 @@ export function ProgressCard({
         <span className="tabular-nums">完成 {job.done}</span>
         {job.failed > 0 && <span className="text-danger tabular-nums">失败 {job.failed}</span>}
         {job.skipped > 0 && <span className="text-p1 tabular-nums">跳过 {job.skipped}</span>}
+        {successRate !== undefined && <span className="tabular-nums">成功率 {successRate}%</span>}
+        {(job.retried ?? 0) > 0 && <span className="tabular-nums">重试 {job.retried}</span>}
+        {(job.fallbacks ?? 0) > 0 && <span className="text-ok tabular-nums">备用源成功 {job.fallbacks}</span>}
         {job.unknownGlyphs > 0 && (
           <span className="text-p1 tabular-nums">含 {job.unknownGlyphs} 章未识别字形</span>
         )}
@@ -244,7 +265,10 @@ export function ProgressCard({
           有 {job.unknownGlyphs} 章正文含少量未映射字形（可能来自字体更新或生僻字），阅读或导出前可留意核对。
         </p>
       )}
-      {job.error && <p className="text-[11.5px] text-danger mt-1.5 leading-relaxed">{job.error}</p>}
+      {job.error && <p className="text-[11.5px] text-danger mt-1.5 leading-relaxed">
+        {job.failureKind && <span className="mr-1 font-medium">{readingSourceFailureLabel(job.failureKind)}：</span>}{job.error}
+      </p>}
+      {job.suggestion && <p className="text-[11.5px] text-on-surface-2 mt-1 leading-relaxed">建议：{job.suggestion}</p>}
     </section>
   )
 }
@@ -272,6 +296,8 @@ export function LibraryRow({
   const epubBusy = busyAction === `epub:${book.id}`
   const delBusy = busyAction === `del:${book.id}`
   const hasMissing = book.chapters.length > 0 && book.downloadedCount < book.chapterCount
+  const statsDenominator = (book.downloadStats?.succeeded ?? 0) + (book.downloadStats?.failed ?? 0)
+  const successRate = statsDenominator ? Math.round((book.downloadStats?.succeeded ?? 0) / statsDenominator * 100) : undefined
 
   return (
     <div className="flex gap-3 py-3">
@@ -290,6 +316,8 @@ export function LibraryRow({
           </div>
           <p className="text-[11px] text-on-surface-2 mt-0.5 truncate">
             {book.author} · {book.downloadedCount} / {book.chapterCount} 章
+            {successRate !== undefined && ` · 累计成功率 ${successRate}%`}
+            {(book.downloadStats?.fallbacks ?? 0) > 0 && ` · 备用源 ${book.downloadStats?.fallbacks} 章`}
           </p>
         </button>
         <div className="h-1 rounded-full bg-surface-3 mt-1.5 overflow-hidden max-w-[180px]">

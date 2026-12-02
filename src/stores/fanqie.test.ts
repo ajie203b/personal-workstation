@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FanqieBookInfo, FanqieChapterMeta } from '@/lib/fanqie'
-import { FqwebError, fetchFanqieChapterContent } from '@/lib/fanqieFqweb'
+import { FqwebError, fetchFanqieBookById, fetchFanqieChapterContent } from '@/lib/fanqieFqweb'
 import { fetchReadingChapter } from '@/lib/readingRules'
 import { SaveCancelledError } from '@/lib/saveFile'
 import { useFanqie } from './fanqie'
@@ -11,6 +11,7 @@ const { saved, platform, saveBatches, saveBookFile } = vi.hoisted(() => ({
 vi.mock('@/lib/native', () => ({ isNative: () => platform.name === 'android', isTauri: () => platform.name === 'windows' }))
 vi.mock('@/lib/fanqieFqweb', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/fanqieFqweb')>(),
+  fetchFanqieBookById: vi.fn(),
   fetchFanqieChapterContent: vi.fn(),
 }))
 vi.mock('@/lib/readingRules', () => ({ fetchReadingChapter: vi.fn() }))
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(0)
   fetchChapter.mockReset()
+  vi.mocked(fetchFanqieBookById).mockReset()
   saveBookFile.mockReset().mockResolvedValue('下载目录')
   vi.mocked(fetchReadingChapter).mockReset()
   saved.clear()
@@ -137,6 +139,35 @@ it('uses four workers for reading sources and keeps the same interval for indivi
   expect(starts).toHaveLength(12)
   expect(starts.every((event, index) => index === 0 || event.time - starts[index - 1].time >= 500)).toBe(true)
   expect(saved.size).toBe(6)
+})
+
+it('永久章节错误不重复请求，保留明确失败原因并允许续传', async () => {
+  fetchChapter.mockRejectedValue(new Error('书源请求失败（HTTP 404）'))
+  const book = bookWithChapters(1)
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(fetchChapter).toHaveBeenCalledTimes(1)
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'error', failed: 1, retried: 0, failureKind: 'notFound' })
+})
+
+it('备用目录可用中文章节号匹配阿拉伯数字章节并继续下载', async () => {
+  const book = { ...bookWithChapters(1), alternates: [{ bookId: '102', title: '测试书', author: '作者' }] }
+  vi.mocked(fetchFanqieBookById).mockResolvedValue({
+    ...bookWithChapters(1), bookId: '102',
+    chapters: [{ itemId: 'alt-1', title: '第一章 开始', index: 1, locked: false, paid: false }],
+  })
+  fetchChapter.mockImplementation(async itemId => {
+    if (itemId === '1') throw new Error('书源请求失败（HTTP 404）')
+    return chapterContent
+  })
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(fetchChapter).toHaveBeenCalledWith('alt-1', expect.any(AbortSignal))
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 1, failed: 0, fallbacks: 1 })
 })
 
 it('cancels queued requests when the source returns a rate limit', async () => {

@@ -16,7 +16,7 @@ export async function saveFanqieBook(info: FanqieBookInfo): Promise<FanqieBook> 
       abstract: info.abstract,
       status: info.status,
       wordCount: info.wordCount,
-      chapterCount: info.chapters.length || info.chapterCount,
+      chapterCount: Math.max(info.chapters.length, info.chapterCount),
       tags: info.tags,
       lastChapterTitle: info.lastChapterTitle,
       updatedAt: info.updatedAt,
@@ -25,6 +25,10 @@ export async function saveFanqieBook(info: FanqieBookInfo): Promise<FanqieBook> 
       createdAt: existing?.createdAt ?? now,
       savedAt: existing?.savedAt ?? now,
       lastError: existing?.lastError,
+      catalogComplete: info.catalogComplete,
+      catalogNote: info.catalogNote,
+      alternates: info.alternates ?? existing?.alternates,
+      downloadStats: existing?.downloadStats,
       readingSource: info.readingSource,
     }
     await db.fanqieBooks.put(row)
@@ -85,10 +89,15 @@ export async function saveFanqieChapters(bookId: string, chapters: DownloadedFan
   })
 }
 
-export async function updateFanqieProgress(bookId: string, lastError?: string): Promise<void> {
+export async function updateFanqieProgress(
+  bookId: string, lastError?: string, stats?: import('@/lib/fanqie').FanqieDownloadStats,
+): Promise<void> {
   await db.transaction('rw', db.fanqieChapters, db.fanqieBooks, async () => {
     const downloadedCount = await countFanqieChapters(bookId)
-    await db.fanqieBooks.update(bookId, { downloadedCount, savedAt: Date.now(), lastError })
+    await db.fanqieBooks.update(bookId, {
+      downloadedCount, savedAt: Date.now(), lastError,
+      ...(stats ? { downloadStats: stats } : {}),
+    })
   })
 }
 

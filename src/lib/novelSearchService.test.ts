@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CURATED_READING_SOURCES } from './curatedReadingSources'
 import { loadReadingSourceLibrary } from '@/db/readingSources'
 import { fetchNovelSearchResult, searchNovelSources } from './novelSearchService'
 import { searchFanqieCatalog } from './fanqieCatalogSearch'
@@ -48,17 +49,18 @@ describe('自动查找小说书源', () => {
     const second = { ...first, id: first.base + '#mobile', searchUrl: '/mobile?q={{key}}', name: '移动入口' }
     const failed = source('local-failed')
     const disabled = source('local-disabled')
-    const rows = [first, second, failed, disabled].map(site => ({
-      id: readingSourceId(site), signature: readingRuleSignature(site), source: site, enabled: site !== disabled,
+    const disabledCurated = { ...CURATED_READING_SOURCES[0], enabled: false }
+    const rows = [first, second, failed, disabled, disabledCurated].map(site => ({
+      id: readingSourceId(site), signature: readingRuleSignature(site), source: site, enabled: site !== disabled && site !== disabledCurated,
     }))
     vi.mocked(loadReadingSourceLibrary).mockResolvedValue({ rows, checks: new Map([
-      [readingSourceId(second), { id: readingSourceId(second), signature: readingRuleSignature(second), state: 'available', checkedAt: Date.now() }],
-      [readingSourceId(failed), { id: readingSourceId(failed), signature: readingRuleSignature(failed), state: 'failed', stage: 'search', reason: 'HTTP 403', checkedAt: Date.now() }],
+      [readingSourceId(second), { id: readingSourceId(second), signature: readingRuleSignature(second), state: 'available', latencyMs: 100, checkedAt: Date.now() }],
+      [readingSourceId(failed), { id: readingSourceId(failed), signature: readingRuleSignature(failed), state: 'failed', stage: 'search', kind: 'forbidden', retryable: false, suggestion: '', latencyMs: 100, reason: 'HTTP 403', checkedAt: Date.now() }],
     ]) })
     vi.mocked(loadReadingPack).mockResolvedValue({ total: 2, sources: [first, disabled] })
     vi.mocked(searchReadingSource).mockResolvedValue([])
     await searchNovelSources('重生', new AbortController().signal)
-    expect(vi.mocked(searchReadingSource).mock.calls.map(([site]) => site)).toEqual([second, first])
+    expect(vi.mocked(searchReadingSource).mock.calls.map(([site]) => site)).toEqual([second, ...CURATED_READING_SOURCES.slice(1), first])
   })
 
   it('并行查询不同站点，一个返回 403 时仍逐步合并「重生」的结果', async () => {
@@ -84,7 +86,7 @@ describe('自动查找小说书源', () => {
     const updates = vi.fn()
     const result = searchNovelSources('重生', new AbortController().signal, updates)
     await vi.waitFor(() => {
-      expect(searchReadingSource).toHaveBeenCalledTimes(3)
+      expect(searchReadingSource).toHaveBeenCalledTimes(3 + CURATED_READING_SOURCES.length)
       expect(updates.mock.calls.at(-1)?.[0]).toMatchObject({ items: [
         { bookId: '101', otherSources: [sameBook] }, { bookId: 'b' },
       ] })
@@ -92,9 +94,9 @@ describe('自动查找小说书源', () => {
     finishSecond(more)
     const final = await result
     expect(final.items).toHaveLength(32)
-    expect(final).toMatchObject({ searched: 9, failed: 1, forbidden: 1, failedPacks: 0 })
+    expect(final).toMatchObject({ searched: 9 + CURATED_READING_SOURCES.length, failed: 1, forbidden: 1, failedPacks: 0 })
     expect(searchFanqieBooks).toHaveBeenCalledTimes(1)
-    expect(loadReadingPack).toHaveBeenCalledTimes(8)
+    expect(loadReadingPack).toHaveBeenCalledTimes(9)
   })
 
   it('打开同一本书时在首选书源失败后自动使用备用书源', async () => {
@@ -103,12 +105,13 @@ describe('自动查找小说书源', () => {
     vi.mocked(fetchFanqieBookById).mockRejectedValue(new Error('HTTP 403'))
     vi.mocked(fetchReadingBook).mockResolvedValue({
       bookId: 'other', title: fallback.title, author: '作者甲', abstract: '', status: '',
-      statusKind: 'unknown', chapterCount: 0, tags: [], chapters: [], fetchedAt: 0, fontChanged: false,
+      statusKind: 'unknown', chapterCount: 1, tags: [], fetchedAt: 0, fontChanged: false, catalogComplete: true,
+      chapters: [{ itemId: 'chapter-1', title: '第一章', index: 1, locked: false, paid: false }],
       readingSource: fallback.readingSource,
     })
     await expect(fetchNovelSearchResult({ ...item('101', '重生之路', '作者甲'), otherSources: [fallback] },
       new AbortController().signal)).resolves.toMatchObject({ bookId: 'other' })
-    expect(fetchReadingBook).toHaveBeenCalledWith(fallback, expect.any(AbortSignal))
+    expect(fetchReadingBook).toHaveBeenCalledWith(fallback, expect.any(AbortSignal), undefined, 1)
   })
 
   it('优先展示精确书名，来源可信度只用于同等匹配的结果', async () => {

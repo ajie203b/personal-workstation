@@ -387,6 +387,10 @@ export interface FanqieBook {
   createdAt: number
   savedAt: number
   lastError?: string
+  catalogComplete?: boolean
+  catalogNote?: string
+  alternates?: import('@/lib/fanqie').FanqieAlternateSource[]
+  downloadStats?: import('@/lib/fanqie').FanqieDownloadStats
   readingSource?: import('@/lib/readingSources').ReadingBookSource
 }
 

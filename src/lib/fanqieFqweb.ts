@@ -9,6 +9,8 @@ import {
   parseChapterJson,
   parseChapterPage,
   parseDirectoryJson,
+  mergeFanqieCatalogs,
+  withCatalogStatus,
 } from './fanqie'
 import { decodeFanqieText, hasUnknownFanqieGlyphs } from './fanqieFont'
 import { compactNovelSearchText as compact, declaredNovelAliases, normalizeNovelSearchQuery, novelSearchScore, rankNovelSearchItems } from './novelSearch'
@@ -225,7 +227,7 @@ function bookFromRaw(raw: Record<string, unknown>, chapters: FanqieChapterMeta[]
   const bookId = str(raw.book_id)
   if (!bookId) throw new FqwebError('BAD_DATA', '书籍信息缺少 book_id')
   const completed = num(raw.creation_status) === 0
-  return {
+  return withCatalogStatus({
     bookId,
     title: str(raw.book_name) || str(raw.book_short_name) || `小说 ${bookId}`,
     author: str(raw.author) || '佚名',
@@ -234,14 +236,14 @@ function bookFromRaw(raw: Record<string, unknown>, chapters: FanqieChapterMeta[]
     status: completed ? '已完结' : '连载中',
     statusKind: completed ? 'done' : 'serial',
     wordCount: num(raw.word_number),
-    chapterCount: chapters.length || num(raw.serial_count) || 0,
+    chapterCount: Math.max(chapters.length, num(raw.serial_count) ?? 0),
     tags: tagsOf(raw),
     lastChapterTitle: str(raw.last_chapter_title) || undefined,
     updatedAt: msFromSeconds(raw.last_chapter_update_time ?? raw.last_publish_time),
     chapters,
     fetchedAt: Date.now(),
     fontChanged: false,
-  }
+  })
 }
 
 function chapterFromRaw(raw: unknown, index: number): FanqieChapterMeta | null {
@@ -286,16 +288,13 @@ export function parseFqwebCatalog(raw: unknown): FanqieBookInfo {
 async function fetchOfficialBookById(bookId: string, signal: AbortSignal): Promise<FanqieBookInfo> {
   const html = await fetchText(`${FANQIE_SITE}/page/${bookId}`, 12_000, 'text/html,*/*', true, signal)
   const info = parseBookPage(html)
-  if (!info.chapters.length) {
+  if (info.chapters.length < info.chapterCount) {
     try {
       const dirRaw = JSON.parse(
         await fetchText(`${FANQIE_SITE}/api/reader/directory/detail?bookId=${bookId}`, 12_000, undefined, true, signal),
       ) as unknown
       const chapters = parseDirectoryJson(dirRaw)
-      if (chapters.length) {
-        info.chapters = chapters
-        info.chapterCount = chapters.length
-      }
+      if (chapters.length) return mergeFanqieCatalogs(info, { ...info, chapters, chapterCount: chapters.length })
     } catch {
       signal.throwIfAborted()
     }
@@ -304,10 +303,13 @@ async function fetchOfficialBookById(bookId: string, signal: AbortSignal): Promi
   return info
 }
 
-/** 书源响应快时只使用书源，等待过久时并行尝试官网目录。 */
-async function loadCatalog(bookId: string): Promise<FanqieBookInfo> {
+/** 响应快不是唯一标准：不完整目录必须与另一条链路比较后再返回。 */
+async function loadCatalog(bookId: string, requestSignal?: AbortSignal): Promise<FanqieBookInfo> {
   const controller = new AbortController()
   const { signal } = controller
+  const cancel = () => controller.abort(requestSignal?.reason)
+  requestSignal?.addEventListener('abort', cancel, { once: true })
+  if (requestSignal?.aborted) cancel()
   let startFallback = () => {}
   let timer: ReturnType<typeof setTimeout> | undefined
   const fallback = new Promise<FanqieBookInfo>((resolve, reject) => {
@@ -318,24 +320,40 @@ async function loadCatalog(bookId: string): Promise<FanqieBookInfo> {
     }
     timer = setTimeout(() => startFallback(), CATALOG_FALLBACK_DELAY)
   })
-  const primary = fqwebRequest('/catalog', { book_id: bookId }, 12_000, parseFqwebCatalog, signal).catch(error => {
+  let primaryInfo: FanqieBookInfo | undefined
+  const primary = fqwebRequest('/catalog', { book_id: bookId }, 12_000, parseFqwebCatalog, signal).then(info => {
+    primaryInfo = info
+    return info
+  })
+  const primaryWithFallback = primary.catch(error => {
     if (!signal.aborted) startFallback()
     throw error
   })
   try {
-    return await Promise.any([primary, fallback])
-  } catch {
-    return await primary
+    let first: FanqieBookInfo
+    try {
+      first = await Promise.any([primaryWithFallback, fallback])
+    } catch (error) {
+      startFallback()
+      try { first = await fallback }
+      catch { throw error }
+    }
+    if (first.catalogComplete) return first
+    startFallback()
+    const other = first === primaryInfo ? fallback : primary
+    const candidate = await other.catch(() => undefined)
+    return candidate ? mergeFanqieCatalogs(first, candidate) : first
   } finally {
     clearTimeout(timer)
+    requestSignal?.removeEventListener('abort', cancel)
     controller.abort()
   }
 }
 
-export function fetchFanqieBookById(bookId: string, refresh = false): Promise<FanqieBookInfo> {
+export function fetchFanqieBookById(bookId: string, refresh = false, signal?: AbortSignal): Promise<FanqieBookInfo> {
   const previous = catalogCache.get(bookId)
   if (!refresh && previous && Date.now() - previous.startedAt < CATALOG_TTL) return previous.result
-  const result = loadCatalog(bookId).then(info => {
+  const result = loadCatalog(bookId, signal).then(info => {
     const entry = catalogCache.get(bookId)
     if (entry?.result === result && info.bookId === bookId) entry.summary = summarizeBook(info)
     return info

@@ -76,8 +76,8 @@ it('纵横搜索能打开原作目录并读取公开章节', async () => {
     .resolves.toMatchObject({ content: '公开试读' })
 })
 
-it('loads all ten preset URLs and decodes an octet-stream source pack', async () => {
-  expect(READING_SOURCE_PACKS).toHaveLength(10)
+it('loads all preset URLs and decodes an octet-stream source pack', async () => {
+  expect(READING_SOURCE_PACKS).toHaveLength(11)
   expect(READING_SOURCE_PACKS.map(pack => pack.url)).toContain('https://cdn.jsdelivr.net/gh/yeyulingfeng01/yuedu.github.io@1.1/202003.txt')
   const fetchPage = vi.fn(async () => new Response(JSON.stringify([source]), {
     headers: { 'content-type': 'application/octet-stream' },
@@ -139,6 +139,31 @@ it('runs form search, a paginated directory and chapter downloads without follow
   expect(permittedAt).toEqual([4, 5])
   expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname))
     .toEqual(['/search.html', '/book/1', '/toc/1', '/toc/2', '/chapter/1', '/chapter/1/page2'])
+})
+
+it('检测时标记未展开的分页目录，正常打开仍读取完整目录', async () => {
+  const pages: Record<string, string> = {
+    '/book/1': '<h1>测试书</h1><a class="toc-link" href="/toc/1">目录</a>',
+    '/toc/1': '<div class="chapters"><a href="/chapter/1">第一章</a></div><a class="next" href="/toc/2">下一页</a>',
+    '/toc/2': '<div class="chapters"><a href="/chapter/2">第二章</a></div>',
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(pages[new URL(url).pathname])))
+  const [definition] = parseReadingPack([source]).sources
+  const item = { bookId: 'book', title: '测试书', readingSource: { source: definition, bookUrl: definition.base + 'book/1' } }
+
+  await expect(fetchReadingBook(item, undefined, async () => {})).resolves.toMatchObject({
+    chapterCount: 2, catalogComplete: false, chapters: [{ title: '第一章' }],
+  })
+  await expect(fetchReadingBook(item)).resolves.toMatchObject({
+    chapterCount: 2, catalogComplete: true, chapters: [{ title: '第一章' }, { title: '第二章' }],
+  })
+})
+
+it('拒绝单引号旧请求配置，不把配置文本拼进搜索 URL', () => {
+  const [valid] = parseReadingPack([source]).sources
+  const searchUrl = valid.searchUrl + ",{'method':'post','body':'searchkey={{key}}'}"
+  expect(() => readingSearchRequest({ ...valid, searchUrl }, '测试')).toThrow()
+  expect(parseReadingPack([{ ...valid, searchUrl }]).sources).toEqual([])
 })
 
 it('finds a single character anywhere in returned titles and filters unrelated results', async () => {

@@ -21,6 +21,22 @@ export interface FanqieChapterMeta {
   wordCount?: number
 }
 
+export interface FanqieAlternateSource {
+  bookId: string
+  title: string
+  author?: string
+  readingSource?: ReadingBookSource
+}
+
+export interface FanqieDownloadStats {
+  attempts: number
+  succeeded: number
+  failed: number
+  retried: number
+  fallbacks: number
+  updatedAt: number
+}
+
 export interface FanqieBookInfo {
   bookId: string
   title: string
@@ -37,6 +53,11 @@ export interface FanqieBookInfo {
   updatedAt?: number
   chapters: FanqieChapterMeta[]
   fetchedAt: number
+  /** 有证据表明目录不全时为 false；旧数据未标记时由界面按声明章数判断。 */
+  catalogComplete?: boolean
+  catalogNote?: string
+  /** 搜索合并出的可下载备用来源，供打开目录和正文下载失败时切换。 */
+  alternates?: FanqieAlternateSource[]
   /** @font-face 里的字体指纹；和内置表不一致时正文可能夹方框 */
   fontKey?: string
   fontChanged: boolean
@@ -54,6 +75,51 @@ export interface FanqieChapterData {
   bookId?: string
   fontKey?: string
   unknownGlyphs: boolean
+}
+
+export function inferredLatestChapterNumber(abstract: string, lastChapterTitle?: string): number | undefined {
+  const candidates = [lastChapterTitle ?? '']
+  const abstractMatches = abstract.match(/(?:最新章节|更新至|已更新至)[^。\n]{0,60}/g) ?? []
+  candidates.push(...abstractMatches.slice(-3))
+  for (const text of [...candidates].reverse()) {
+    const value = /第\s*(\d{1,7})\s*[章节回]/.exec(text)?.[1]
+    if (value) return Number(value)
+  }
+  return undefined
+}
+
+/** chapterCount 永远表示已知声明总数；chapters.length 只表示已经加载的目录条数。 */
+export function withCatalogStatus<T extends FanqieBookInfo>(info: T): T {
+  const loaded = info.chapters.length
+  const inferred = inferredLatestChapterNumber(info.abstract, info.lastChapterTitle)
+  const chapterCount = Math.max(loaded, info.chapterCount || 0, inferred || 0)
+  const catalogComplete = loaded > 0 && chapterCount <= loaded
+  const catalogNote = !loaded
+    ? '书源没有返回章节目录'
+    : !catalogComplete
+      ? `目录可能不完整：已加载 ${loaded} 章，站点声明或最新章节提示共 ${chapterCount} 章。可刷新目录或切换备用来源。`
+      : undefined
+  return { ...info, chapterCount, catalogComplete, catalogNote }
+}
+
+export function mergeFanqieCatalogs(primary: FanqieBookInfo, secondary: FanqieBookInfo): FanqieBookInfo {
+  if (primary.bookId !== secondary.bookId) return withCatalogStatus(primary)
+  const chapters: FanqieChapterMeta[] = []
+  const seen = new Set<string>()
+  for (const chapter of [...primary.chapters, ...secondary.chapters]) {
+    if (!chapter.itemId || seen.has(chapter.itemId)) continue
+    seen.add(chapter.itemId)
+    chapters.push({ ...chapter, index: chapters.length + 1 })
+  }
+  return withCatalogStatus({
+    ...primary,
+    cover: primary.cover || secondary.cover,
+    abstract: primary.abstract || secondary.abstract,
+    wordCount: primary.wordCount || secondary.wordCount,
+    lastChapterTitle: primary.lastChapterTitle || secondary.lastChapterTitle,
+    chapterCount: Math.max(primary.chapterCount, secondary.chapterCount),
+    chapters,
+  })
 }
 
 export class FanqieParseError extends Error {
@@ -237,7 +303,7 @@ export function parseBookPage(html: string): FanqieBookInfo {
   const fontKey = parseFontKey(html)
   const lastPublish = asNumber(page.lastPublishTime)
 
-  return {
+  return withCatalogStatus({
     bookId,
     title,
     author: decodeHtmlEntities(asString(authorRaw)) || '佚名',
@@ -245,7 +311,7 @@ export function parseBookPage(html: string): FanqieBookInfo {
     abstract: decodeHtmlEntities(asString(page.abstract) || asString(page.description)).trim(),
     ...parseStatus(statusLabel, page.creationStatus),
     wordCount: asNumber(page.wordNumber),
-    chapterCount: chapters.length || (asNumber(page.chapterTotal) ?? 0),
+    chapterCount: Math.max(chapters.length, asNumber(page.chapterTotal) ?? 0),
     tags: [...new Set(categoryTags)].slice(0, 6),
     lastChapterTitle: decodeHtmlEntities(asString(page.lastChapterTitle)) || undefined,
     updatedAt: lastPublish ? lastPublish * 1000 : undefined,
@@ -253,7 +319,7 @@ export function parseBookPage(html: string): FanqieBookInfo {
     fetchedAt: Date.now(),
     fontKey,
     fontChanged: Boolean(fontKey) && fontKey !== FANQIE_FONT_KEY,
-  }
+  })
 }
 
 /** 目录接口兜底：书籍页结构变化时，至少还能拿到章节列表 */

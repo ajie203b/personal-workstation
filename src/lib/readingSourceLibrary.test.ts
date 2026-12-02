@@ -43,12 +43,15 @@ it('遇到临时错误可从当前条目继续，跨页合并新版和重复书�
   vi.stubGlobal('fetch', fetchPage)
   const signal = new AbortController().signal
   const progress = vi.fn()
-  await expect(importReadingDirectory(signal, progress)).rejects.toThrow('HTTP 429')
+  await expect(importReadingDirectory(signal, progress)).resolves.toMatchObject({
+    reviewed: 3, skipped: 1, saved: 1, failed: 1, pending: [],
+    failureSamples: [{ id: '19', kind: 'rateLimit' }],
+  })
   expect(await db.readingSources.count()).toBe(1)
   failed = false
   fetchPage.mockClear()
-  await expect(importReadingDirectory(signal, progress)).resolves.toMatchObject({ reviewed: 3, skipped: 1, saved: 2, pending: [] })
-  expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/yuedu/shuyuan/json/id/19.json'])
+  await expect(importReadingDirectory(signal, progress)).resolves.toMatchObject({ reviewed: 3, skipped: 1, saved: 1, duplicates: 1, failed: 0, pending: [] })
+  expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname)).toContain('/yuedu/shuyuan/json/id/19.json')
   expect(await db.readingSources.toArray()).toMatchObject([{ source: { name: '更新的书源' } }])
 })
 

@@ -9,12 +9,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.InetAddress;
-import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import javax.net.ssl.SSLException;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
@@ -29,9 +31,10 @@ import okhttp3.ResponseBody;
 public class ReadingSourcePlugin extends Plugin {
     private static final int MAX_BYTES = 3 * 1024 * 1024;
     private static final MediaType FORM = MediaType.get("application/x-www-form-urlencoded");
+    private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
-        .followRedirects(false)
+        // 跟随系统网络/VPN 配置；只跟随 HTTPS 重定向，继续经过下面的公网 DNS 校验。
+        .followRedirects(true)
         .followSslRedirects(false)
         .callTimeout(12, TimeUnit.SECONDS)
         .dns(host -> {
@@ -73,11 +76,25 @@ public class ReadingSourcePlugin extends Plugin {
             call.reject("书源请求地址或参数无效");
             return;
         }
-        Request.Builder request = new Request.Builder().url(url).header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+        Request.Builder request = new Request.Builder().url(url)
+            .header("User-Agent", BROWSER_UA)
+            .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
         if (form != null) request.post(RequestBody.create(form, FORM));
         HTTP.newCall(request.build()).enqueue(new Callback() {
             @Override public void onFailure(Call request, IOException error) {
-                call.reject("书源连接失败或超时");
+                String message;
+                if (error instanceof UnknownHostException) {
+                    message = "书源域名解析失败：" + error.getMessage();
+                } else if (error instanceof SSLException) {
+                    message = "书源安全连接失败：" + error.getMessage();
+                } else if (error instanceof SocketTimeoutException) {
+                    message = "书源请求超时";
+                } else if (error instanceof InterruptedIOException) {
+                    message = "书源连接超时或响应中断：" + error.getMessage();
+                } else {
+                    message = "书源连接失败：" + error.getClass().getSimpleName() + "，" + error.getMessage();
+                }
+                call.reject(message);
             }
 
             @Override public void onResponse(Call request, Response response) {

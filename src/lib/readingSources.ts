@@ -1,11 +1,13 @@
 import { readLimitedResponse, withReadingTimeout } from './readingSourceHttp'
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { isTauri } from './native'
+import bundledReadingPackUrl from './readingPacks/b778fe6b.json?url'
 
 const REPOSITORY = 'https://gcore.jsdelivr.net/gh/yuedu520/yuedu/'
 const RAW_REPOSITORY = 'https://raw.githubusercontent.com/yuedu520/yuedu/main/'
 
 export const READING_SOURCE_PACKS = [
+  { id: 'b778fe6b', title: '阅读精选（内置）', count: 3907, compatibleCount: 661, kind: '小说', url: bundledReadingPackUrl, featured: true },
   { id: '250422', title: '新手书源', count: 2159, kind: '小说', url: REPOSITORY + '250422.json' },
   { id: '250410', title: '单站小说书源', count: 1, kind: '小说', url: REPOSITORY + '250410.json' },
   { id: '250412', title: '69书源（起点）', count: 1, kind: '小说', url: REPOSITORY + '250412.json' },
@@ -31,6 +33,8 @@ export interface ReadingSource {
   updatedAt?: number
   enabled?: boolean
   checkKeyword?: string
+  /** 随应用内置、仍会参与同样的实时检测和淘汰。 */
+  curated?: boolean
   base: string
   searchUrl: string
   search: Record<string, string>
@@ -146,7 +150,7 @@ function encodeSearchKeyword(keyword: string, charset: string) {
 }
 
 export function readingSearchRequest(source: ReadingSource, keyword: string) {
-  const optionsStart = source.searchUrl.search(/,(?=\s*\{\s*(?:"|\}))/)
+  const optionsStart = source.searchUrl.search(/,(?=\s*\{)/)
   const path = optionsStart === -1 ? source.searchUrl : source.searchUrl.slice(0, optionsStart)
   const optionsText = optionsStart === -1 ? '' : source.searchUrl.slice(optionsStart + 1)
   const options: unknown = optionsText ? JSON.parse(optionsText) : {}
@@ -167,7 +171,19 @@ export function readingSearchRequest(source: ReadingSource, keyword: string) {
   return { url: readingUrl(address, source.base).href, body, charset }
 }
 
+function isNormalizedSource(value: unknown): value is ReadingSource {
+  return isRuleObject(value) && typeof value.base === 'string' && typeof value.searchUrl === 'string'
+    && isRuleObject(value.search) && isRuleObject(value.detail) && isRuleObject(value.toc)
+    && isRuleObject(value.chapter) && typeof value.name === 'string'
+}
+
 function parseSource(value: unknown): ReadingSource | null {
+  if (isNormalizedSource(value)) {
+    try {
+      readingSearchRequest(value, '小说')
+      return { ...value, requestGapMs: Math.max(500, Math.min(value.requestGapMs || 500, 5000)) }
+    } catch { return null }
+  }
   if (!isRuleObject(value) || !['0', ''].includes(String(value.bookSourceType ?? ''))) return null
   const name = sourceText(value.bookSourceName).slice(0, 120)
   const rawBase = sourceText(value.bookSourceUrl)
@@ -227,7 +243,7 @@ function parseSource(value: unknown): ReadingSource | null {
 
 export function parseReadingPack(raw: unknown): ReadingPackSummary {
   const rows = Array.isArray(raw) ? raw : isRuleObject(raw) && Array.isArray(raw.data) ? raw.data : [raw]
-  if (!rows.length || !rows.some(row => isRuleObject(row) && typeof row.bookSourceName === 'string')) {
+  if (!rows.length || !rows.some(row => isNormalizedSource(row) || (isRuleObject(row) && typeof row.bookSourceName === 'string'))) {
     throw new Error('这个文件不是《阅读》书源 JSON')
   }
   const compatible: ReadingSource[] = []
