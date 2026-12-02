@@ -13,6 +13,7 @@ export type ReadingSourceFailureKind =
   | 'parse'
   | 'empty'
   | 'incomplete'
+  | 'paid'
   | 'unsupported'
   | 'unknown'
 
@@ -32,6 +33,8 @@ export interface ReadingProbeMetrics {
   chapterCount?: number
   loadedChapterCount?: number
   contentLength?: number
+  sampledChapters?: number
+  tailVerified?: boolean
 }
 
 export type ReadingProbeResult =
@@ -67,7 +70,8 @@ const FAILURE_LABELS: Record<ReadingSourceFailureKind, string> = {
   server: '站点服务异常',
   parse: '规则未匹配',
   empty: '内容为空',
-  incomplete: '章节不完整',
+  incomplete: '内容不完整',
+  paid: '需付费/试读',
   unsupported: '规则不兼容',
   unknown: '未知错误',
 }
@@ -81,12 +85,15 @@ export function classifyReadingSourceError(error: unknown): ReadingSourceFailure
   const make = (kind: ReadingSourceFailureKind, retryable: boolean, suggestion: string): ReadingSourceFailure => ({
     kind, retryable, suggestion, reason: reason || FAILURE_LABELS[kind],
   })
-  if (status === 401 || status === 403) return make('forbidden', false, '站点可能有访问验证；可稍后重试或换用其他书源。')
+  if (status === 401 || status === 403) return make('forbidden', false, '站点可能有访问验证；已自动跳过或换用其他免费源。')
   if (status === 404 || status === 410) return make('notFound', false, '该书目或规则地址已失效，请更新书源或切换备用源。')
   if (status === 408) return make('timeout', true, '网络较慢，可自动重试；仍失败时切换其他书源。')
   if (status === 429) return make('rateLimit', true, '已触发站点限流，请降低并发并稍后再试。')
   if (status === 423 || status === 451) return make('forbidden', false, '站点限制当前内容访问，请换用可公开阅读的来源。')
   if (status >= 500) return make('server', true, '站点服务暂时异常，可自动重试或切换备用源。')
+  if (/付费|vip|解锁|试读|原站跳转|转码提示|商业/.test(text)) {
+    return make('paid', false, '该来源含付费章节、仅试读或需跳转原站，已自动过滤。')
+  }
   if (/书源网页无法直连|cors|cross-origin|跨域/.test(text)) {
     return make('cors', false, '网页版受跨域限制，请使用桌面版或安卓版，或启动本机跨域代理。')
   }
@@ -94,7 +101,7 @@ export function classifyReadingSourceError(error: unknown): ReadingSourceFailure
     return make('dns', false, '域名可能已失效或当前 DNS 异常，请更新书源或更换网络。')
   }
   if (/certificate|cert_|ssl|tls|handshake|安全连接/.test(text)) {
-    return make('tls', false, '站点证书或 TLS 配置异常，请更新书源，不建议绕过证书校验。')
+    return make('tls', false, '站点证书或 TLS 配置异常，请更新书源。')
   }
   if (/timeout|timed out|超时/.test(text)) return make('timeout', true, '可自动重试；多次超时后应降低优先级并切换备用源。')
   if (/目录页数|章节分页过多|不支持|不兼容|缺少书源|扩展请求/.test(text)) {
@@ -103,11 +110,13 @@ export function classifyReadingSourceError(error: unknown): ReadingSourceFailure
   if (/没有返回可识别|无法解析|不是有效 json|解析|选择器|规则/.test(text)) {
     return make('parse', false, '网页结构或规则可能已变化，请更新书源或切换备用源。')
   }
-  if (/正文为空|没有返回正文|章节为空|内容为空|试读/.test(text)) {
-    return make('empty', false, '该来源只有空内容或试读，可尝试其他来源。')
+  if (/不完整|缺失|截断|过短|防盗|未完待续/.test(text)) {
+    return make('incomplete', false, '该来源内容不完整或存在防盗占位，已自动切换备用源。')
   }
-  if (/不完整|缺失|截断/.test(text)) return make('incomplete', true, '可刷新目录或切换章节更完整的备用源。')
-  if (/failed to fetch|networkerror|network request failed|load failed|连接|中断|ECONN|socket|response/.test(text)) {
+  if (/正文为空|没有返回正文|章节为空|内容为空/.test(text)) {
+    return make('empty', false, '该来源返回空内容，可切换其他免费源。')
+  }
+  if (/failed to fetch|networkerror|network request failed|load failed|连接|中断|econn|socket|response/.test(text)) {
     return make('connection', true, '请检查网络后重试；若仅该书源失败，可更新或停用它。')
   }
   return make('unknown', true, '可重试一次；仍失败时请查看原因并切换备用源。')
@@ -161,33 +170,37 @@ export function readingSourceQuality(
   curated = false,
 ): ReadingSourceQuality {
   const consecutiveFailures = check?.consecutiveFailures ?? 0
-  if (!check) return { score: curated ? 58 : 35, state: 'unchecked', consecutiveFailures }
+  if (!check) return { score: curated ? 68 : 30, state: 'unchecked', consecutiveFailures }
   if (check.state === 'failed') {
-    const permanent = ['dns', 'tls', 'notFound', 'parse', 'unsupported'].includes(check.kind)
+    if (check.kind === 'paid') {
+      return { score: 0, state: check.state, latencyMs: check.latencyMs, consecutiveFailures }
+    }
+    const permanent = ['dns', 'tls', 'notFound', 'parse', 'unsupported', 'incomplete'].includes(check.kind)
     return {
-      score: Math.max(0, (permanent ? 12 : 24) - consecutiveFailures * 5),
+      score: Math.max(0, (permanent ? 10 : 22) - consecutiveFailures * 5),
       state: check.state,
       latencyMs: check.latencyMs,
       consecutiveFailures,
     }
   }
   if (check.state === 'inconclusive') {
-    return { score: Math.max(8, 30 - consecutiveFailures * 3), state: check.state, latencyMs: check.latencyMs, consecutiveFailures }
+    return { score: Math.max(8, 28 - consecutiveFailures * 3), state: check.state, latencyMs: check.latencyMs, consecutiveFailures }
   }
   const latency = Math.max(0, check.latencyMs ?? 0)
-  const speed = latency <= 800 ? 25 : latency <= 1500 ? 22 : latency <= 3000 ? 17 : latency <= 6000 ? 11 : latency <= 12_000 ? 5 : 0
+  const speed = latency <= 1500 ? 25 : latency <= 3000 ? 22 : latency <= 6000 ? 17 : latency <= 10_000 ? 11 : latency <= 16_000 ? 5 : 0
   const loaded = check.loadedChapterCount ?? check.chapterCount ?? 0
   const declared = check.chapterCount ?? loaded
   const complete = declared > 0 && loaded >= declared
   const ratio = declared > 0 ? loaded / declared : 0
-  const completeness = complete ? 20 : ratio >= 0.8 ? 12 : loaded > 0 ? 6 : 0
+  const completeness = complete ? 20 : ratio >= 0.85 ? 12 : loaded > 0 ? 4 : 0
   const length = check.contentLength ?? 0
-  const content = length >= 800 ? 15 : length >= 100 ? 10 : length >= 20 ? 5 : 0
+  const content = length >= 1200 ? 15 : length >= 500 ? 12 : length >= 120 ? 8 : 0
+  const tailBonus = check.tailVerified ? 5 : 0
   const results = Math.min(5, check.resultCount ?? 0)
   const checks = (check.successes ?? 0) + (check.failures ?? 0)
   const stability = checks ? Math.round(10 * (check.successes ?? 0) / checks) : 5
   return {
-    score: Math.min(100, Math.round(25 + speed + completeness + content + results + stability + (curated ? 5 : 0))),
+    score: Math.min(100, Math.round(20 + speed + completeness + content + tailBonus + results + stability + (curated ? 5 : 0))),
     state: check.state,
     latencyMs: latency,
     chapterCount: declared,
@@ -198,10 +211,12 @@ export function readingSourceQuality(
 
 export function shouldAutoDisableReadingSource(result: ReadingProbeResult, consecutiveFailures: number): boolean {
   if (result.state === 'available') return false
-  if (result.state === 'failed' && ['dns', 'tls', 'notFound', 'parse', 'unsupported'].includes(result.kind)) {
-    return consecutiveFailures >= 3
+  // 检测到付费墙/原站跳转立即自动停用，零容忍
+  if (result.state === 'failed' && result.kind === 'paid') return true
+  if (result.state === 'failed' && ['dns', 'tls', 'notFound', 'parse', 'unsupported', 'incomplete'].includes(result.kind)) {
+    return consecutiveFailures >= 2
   }
-  return consecutiveFailures >= 5
+  return consecutiveFailures >= 4
 }
 
 export function formatReadingLatency(ms?: number): string {

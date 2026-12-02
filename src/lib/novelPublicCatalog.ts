@@ -4,6 +4,13 @@ import type { NovelSearchResult } from './novelSearchService'
 
 const IREADER = 'https://ireader.com.cn'
 const WEREAD = 'https://weread.qq.com'
+
+export interface NovelTitleGuess {
+  title: string
+  author?: string
+  sourceName: string
+}
+
 const classics = [
   { title: '红楼梦', author: '曹雪芹', aliases: ['石头记', '紅樓夢', '石頭記'], path: '紅樓夢' },
   { title: '三国演义', author: '罗贯中', aliases: ['三国志通俗演义', '三國演義', '三國志通俗演義'], path: '三國演義' },
@@ -11,6 +18,7 @@ const classics = [
   { title: '水浒传', author: '施耐庵', aliases: ['水滸傳'], path: '水滸傳' },
 ]
 
+/** 仅用于辅助识别公版名著的别称与标准书名，不再作为「去原站」卡片直接展示。 */
 export const PUBLIC_CLASSICS: NovelSearchResult[] = classics.map(({ title, author, aliases, path }) => ({
   bookId: 'wikisource:' + path,
   title,
@@ -77,14 +85,14 @@ export async function suggestNovelTitleCorrection(query: string, signal: AbortSi
 
 export async function searchIreaderCatalog(query: string, signal: AbortSignal): Promise<NovelSearchResult[]> {
   const url = IREADER + '/index.php?' + new URLSearchParams({ ca: 'search.index', keyword: query })
-  const { body: html } = await httpText(url, { timeoutMs: 6_000, proxyFallback: true, signal })
+  const { body: html } = await httpText(url, { timeoutMs: 5_000, proxyFallback: true, signal })
   signal.throwIfAborted()
   return parseIreaderSearch(html)
 }
 
 export async function searchWereadCatalog(query: string, signal: AbortSignal): Promise<NovelSearchResult[]> {
   const url = WEREAD + '/web/search/global?' + new URLSearchParams({ keyword: query })
-  const { body } = await httpText(url, { timeoutMs: 6_000, proxyFallback: true, signal })
+  const { body } = await httpText(url, { timeoutMs: 5_000, proxyFallback: true, signal })
   signal.throwIfAborted()
   const data = JSON.parse(body)
   if (!Array.isArray(data?.books)) throw new Error('微信读书未返回公开书目')
@@ -102,4 +110,79 @@ export async function searchWereadCatalog(query: string, signal: AbortSignal): P
     })
   }
   return books
+}
+
+function cleanCanonicalTitle(raw: string): string {
+  return raw
+    .replace(/\s*[（(](?:全[一二三四五六七八九十\d]+册|精校版?|完整版?|实体版?|典藏版?|全集|影视原著|电影原著|电视剧原著|出版版?|合集)[^）)]*[）)]\s*$/u, '')
+    .trim()
+}
+
+/**
+ * 仅在用户输入较为模糊、免费书源未精确命中时调用：
+ * 借助微信读书 / 掌阅 / 360 纠错与公版名著别名猜测用户想找的标准书名与作者，
+ * 返回纯文本候选供免费书源二次检索或前端展示「猜你想找」，绝不产出「去原站」链接卡片。
+ */
+export async function guessNovelTitlesFromPlatforms(
+  query: string,
+  signal: AbortSignal,
+): Promise<NovelTitleGuess[]> {
+  const queryKey = compactNovelSearchText(query)
+  if (!queryKey) return []
+  const score = novelSearchScore(query)
+  const candidates: NovelTitleGuess[] = []
+
+  // 1) 公版名著别名（如「石头记」->「红楼梦」）
+  for (const classic of classics) {
+    if (score(classic) > 0 && compactNovelSearchText(classic.title) !== queryKey) {
+      candidates.push({ title: classic.title, author: classic.author, sourceName: '名著别称' })
+    }
+  }
+
+  // 2) 并行查微信读书、掌阅、360 纠错（只提取书名与作者）
+  const [weread, ireader, correction] = await Promise.allSettled([
+    searchWereadCatalog(query, signal),
+    searchIreaderCatalog(query, signal),
+    suggestNovelTitleCorrection(query, signal),
+  ])
+  signal.throwIfAborted()
+
+  if (correction.status === 'fulfilled' && correction.value) {
+    candidates.push({ title: cleanCanonicalTitle(correction.value), sourceName: '搜索纠错' })
+  }
+  if (weread.status === 'fulfilled') {
+    for (const item of weread.value.slice(0, 6)) {
+      const title = cleanCanonicalTitle(item.title)
+      if (title) candidates.push({ title, author: item.author, sourceName: '微信读书' })
+    }
+  }
+  if (ireader.status === 'fulfilled') {
+    for (const item of ireader.value.slice(0, 6)) {
+      const title = cleanCanonicalTitle(item.title)
+      if (title) candidates.push({ title, author: item.author, sourceName: '掌阅' })
+    }
+  }
+
+  const deduped = new Map<string, NovelTitleGuess & { rank: number }>()
+  for (const entry of candidates) {
+    const key = compactNovelSearchText(entry.title)
+    if (!key) continue
+    const rank = score({ title: entry.title, author: entry.author }) + (entry.sourceName === '搜索纠错' ? 0.6 : 0)
+    // 平台接口自带相关性排序；即使字面编辑距离较大（例如只记了主角/副标题），微信读书/掌阅首位候选也保留为弱猜测
+    const effectiveRank = rank > 0 ? rank : 0.2
+    const prev = deduped.get(key)
+    if (!prev || effectiveRank > prev.rank || (!prev.author && entry.author)) {
+      deduped.set(key, {
+        title: entry.title,
+        author: entry.author || prev?.author,
+        sourceName: entry.sourceName,
+        rank: Math.max(effectiveRank, prev?.rank ?? 0),
+      })
+    }
+  }
+
+  return [...deduped.values()]
+    .sort((a, b) => b.rank - a.rank)
+    .slice(0, 5)
+    .map(({ title, author, sourceName }) => ({ title, author, sourceName }))
 }

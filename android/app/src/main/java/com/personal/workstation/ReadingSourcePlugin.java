@@ -14,7 +14,11 @@ import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLException;
 import okhttp3.Call;
@@ -32,10 +36,13 @@ public class ReadingSourcePlugin extends Plugin {
     private static final int MAX_BYTES = 3 * 1024 * 1024;
     private static final MediaType FORM = MediaType.get("application/x-www-form-urlencoded");
     private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+    private static final Set<String> ALLOWED_HEADERS = new HashSet<>(Arrays.asList(
+        "referer", "user-agent", "accept", "accept-language", "content-type", "x-requested-with"
+    ));
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
-        // 跟随系统网络/VPN 配置；只跟随 HTTPS 重定向，继续经过下面的公网 DNS 校验。
+        // 跟随系统网络/VPN 配置；允许公开 HTTP/HTTPS 重定向，每跳均过公网 DNS 校验。
         .followRedirects(true)
-        .followSslRedirects(false)
+        .followSslRedirects(true)
         .callTimeout(12, TimeUnit.SECONDS)
         .dns(host -> {
             List<InetAddress> addresses = Arrays.asList(InetAddress.getAllByName(host));
@@ -64,22 +71,54 @@ public class ReadingSourcePlugin extends Plugin {
             && !(a == 0x3f && b == 0xff);
     }
 
+    private static boolean isValidPublicUrl(HttpUrl url) {
+        if (url == null) return false;
+        String scheme = url.scheme();
+        if (!"https".equals(scheme) && !"http".equals(scheme)) return false;
+        int expectedPort = "https".equals(scheme) ? 443 : 80;
+        if (url.port() != expectedPort || !url.username().isEmpty() || !url.password().isEmpty()) return false;
+        String host = url.host();
+        return host.matches("[a-z0-9.-]+\\.[a-z][a-z0-9-]*")
+            && !host.matches(".*\\.(localhost|local|internal|lan|home|onion)$");
+    }
+
     @PluginMethod
     public void request(PluginCall call) {
         String raw = call.getString("url", "");
         String form = call.getString("body");
+        JSObject headersObj = call.getObject("headers");
         HttpUrl url = raw.length() <= 4096 ? HttpUrl.parse(raw) : null;
-        if (url == null || !url.isHttps() || url.port() != 443 || !url.username().isEmpty() || !url.password().isEmpty()
-            || !url.host().matches("[a-z0-9.-]+\\.[a-z][a-z0-9-]*")
-            || url.host().matches(".*\\.(localhost|local|internal|lan|home|onion)$")
-            || form != null && (form.isEmpty() || form.length() > 4096)) {
+        if (!isValidPublicUrl(url) || (form != null && (form.isEmpty() || form.length() > 4096))) {
             call.reject("书源请求地址或参数无效");
             return;
         }
-        Request.Builder request = new Request.Builder().url(url)
-            .header("User-Agent", BROWSER_UA)
-            .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
-        if (form != null) request.post(RequestBody.create(form, FORM));
+        Request.Builder request = new Request.Builder().url(url);
+        boolean hasUa = false;
+        boolean hasAccept = false;
+        MediaType contentType = FORM;
+        if (headersObj != null) {
+            Iterator<String> keys = headersObj.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                String lower = key == null ? "" : key.trim().toLowerCase(Locale.ROOT);
+                if (!ALLOWED_HEADERS.contains(lower)) continue;
+                String val = headersObj.getString(key);
+                if (val == null) continue;
+                val = val.trim();
+                if (val.isEmpty() || val.length() > 512 || val.indexOf('\r') >= 0 || val.indexOf('\n') >= 0) continue;
+                if ("content-type".equals(lower)) {
+                    MediaType parsed = MediaType.parse(val);
+                    if (parsed != null) contentType = parsed;
+                    continue;
+                }
+                if ("user-agent".equals(lower)) hasUa = true;
+                if ("accept".equals(lower)) hasAccept = true;
+                request.header(lower, val);
+            }
+        }
+        if (!hasUa) request.header("User-Agent", BROWSER_UA);
+        if (!hasAccept) request.header("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8");
+        if (form != null) request.post(RequestBody.create(form, contentType));
         HTTP.newCall(request.build()).enqueue(new Callback() {
             @Override public void onFailure(Call request, IOException error) {
                 String message;
@@ -103,6 +142,11 @@ public class ReadingSourcePlugin extends Plugin {
                         call.reject("书源请求失败（HTTP " + response.code() + "）");
                         return;
                     }
+                    HttpUrl finalUrl = response.request().url();
+                    if (!isValidPublicUrl(finalUrl)) {
+                        call.reject("书源重定向到了不安全的地址");
+                        return;
+                    }
                     ResponseBody body = response.body();
                     if (body == null || body.contentLength() > MAX_BYTES) throw new IOException();
                     ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -114,8 +158,10 @@ public class ReadingSourcePlugin extends Plugin {
                             out.write(buffer, 0, count);
                         }
                     }
-                    call.resolve(new JSObject().put("bytes", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
-                        .put("contentType", response.header("Content-Type")));
+                    call.resolve(new JSObject()
+                        .put("bytes", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                        .put("contentType", response.header("Content-Type"))
+                        .put("finalUrl", finalUrl.toString()));
                 } catch (IOException error) {
                     call.reject("书源响应中断或过大");
                 }

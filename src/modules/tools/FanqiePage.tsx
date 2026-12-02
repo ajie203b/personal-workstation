@@ -29,13 +29,11 @@ import type { FanqieBook } from '@/db/db'
 import { isNative } from '@/lib/native'
 import { formatWordCount, parseFanqieRef, type FanqieBookInfo, type FanqieChapterMeta } from '@/lib/fanqie'
 import {
-  fanqieWebSearchUrl,
   fetchFanqieBookById,
   fetchFanqieBookByRef,
 } from '@/lib/fanqieFqweb'
-import { compactNovelSearchText, declaredNovelAliases, normalizeNovelSearchQuery, novelPlatformSearchLinks, rankNovelSearchItems } from '@/lib/novelSearch'
+import { compactNovelSearchText, declaredNovelAliases, normalizeNovelSearchQuery, rankNovelSearchItems } from '@/lib/novelSearch'
 import { fetchNovelSearchResult, searchNovelSources, type NovelSearchResult, type NovelSearchSnapshot } from '@/lib/novelSearchService'
-import { fetchReadingBook, parse17kBookLink } from '@/lib/readingRules'
 import { readingSourceFailureLabel, type ReadingSourceFailureKind } from '@/lib/readingSourceQuality'
 import { importFanqieToDocs, saveFanqieBookFile, type FanqieFileFormat } from '@/lib/fanqieExport'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
@@ -213,7 +211,6 @@ export function FanqiePage() {
 
   const [query, setQuery] = useState('')
   const [submittedQuery, setSubmittedQuery] = useState('')
-  const [searchedKeyword, setSearchedKeyword] = useState('')
   const [searching, setSearching] = useState(false)
   const [onlineSearch, setOnlineSearch] = useState<NovelSearchSnapshot | null>(null)
   const [resultLimit, setResultLimit] = useState(SEARCH_RESULTS_PAGE_SIZE)
@@ -311,24 +308,23 @@ export function FanqiePage() {
   const processed = job ? job.done + job.failed + job.skipped : 0
   const busy = searching || loadingBook
   const bookSourceUrl = book ? book.readingSource?.bookUrl ?? `https://fanqienovel.com/page/${book.bookId}` : ''
-  const webSearchUrl = searchedKeyword ? fanqieWebSearchUrl(searchedKeyword) : ''
   const sourceFailures = onlineSearch ? onlineSearch.failed - onlineSearch.forbidden : 0
   const failureBreakdown = onlineSearch ? Object.entries(onlineSearch.failures)
     .filter(([, count]) => count > 0)
     .map(([kind, count]) => `${count} 个来源${readingSourceFailureLabel(kind as ReadingSourceFailureKind)}`) : []
   const searchNotice = onlineSearch && [
-    onlineSearch.forbidden > 0 && `${onlineSearch.forbidden} 个来源拒绝访问（HTTP 403）`,
+    onlineSearch.forbidden > 0 && `${onlineSearch.forbidden} 个来源拒绝访问`,
     sourceFailures > 0 && `${sourceFailures} 个来源暂不可用`,
-    onlineSearch.failedPacks > 0 && `${onlineSearch.failedPacks} 个书源包未能读取`,
     failureBreakdown.length && failureBreakdown.join('、'),
-    onlineSearch.timedOut && '已显示限时内找到的结果',
+    onlineSearch.fqwebHealthy === false && '番茄完整节点暂不可用（已自动隐藏）',
+    onlineSearch.timedOut && '已显示限时内找到的免费完整结果',
   ].filter(Boolean).join('，')
   const catalogIncomplete = Boolean(book && (book.catalogComplete === false || book.chapters.length < book.chapterCount))
   const emptySearchHint = onlineSearch?.failures.cors
-    ? '网页版受跨域限制，请使用桌面版或安卓版；也可以检查网络后重新检测书源。'
+    ? '网页版受跨域限制，请使用桌面版或安卓版。'
     : onlineSearch?.failures.timeout || onlineSearch?.failures.dns || onlineSearch?.failures.connection
-      ? '多个来源网络异常，请检查网络后在书源管理中重新检测；仍无结果时可换一段书名。'
-      : '可以换一段书名或用作者名查找；也可以在书源管理中检测来源后再试。'
+      ? '多个免费书源网络异常，请检查网络或在「书源」中同步最新订阅源后再试。'
+      : '已自动过滤付费/试读、去原站和内容不全来源；可点击上方猜测书名，或在「书源」中同步最新订阅源。'
 
   const scrollTop = () => document.getElementById('main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
 
@@ -393,17 +389,15 @@ export function FanqiePage() {
     setResultLimit(SEARCH_RESULTS_PAGE_SIZE)
     setBook(null)
     setActiveResult(null)
-    const ref = parse17kBookLink(q) ?? parseFanqieRef(q)
-    setSearchedKeyword(ref ? '' : q)
+    const ref = parseFanqieRef(q)
     if (ref) {
       setSearching(false)
       setLoadingBook(true)
       try {
-        const cachedId = 'readingSource' in ref ? ref.bookId : ref.kind === 'book' || ref.kind === 'auto' ? ref.id : undefined
+        const cachedId = ref.kind === 'book' || ref.kind === 'auto' ? ref.id : undefined
         const cached = cachedId ? await getFanqieBook(cachedId).catch(() => undefined) : undefined
         if (bookRequest.current !== detailRequest) return
-        const info = cached?.chapters.length ? libraryToInfo(cached)
-          : 'readingSource' in ref ? await fetchReadingBook(ref, controller.signal) : await fetchFanqieBookByRef(ref)
+        const info = cached?.chapters.length ? libraryToInfo(cached) : await fetchFanqieBookByRef(ref)
         if (bookRequest.current === detailRequest) applyBook(info)
       } catch (e) {
         if (bookRequest.current === detailRequest) setError(searchErrorMessage(e))
@@ -492,7 +486,6 @@ export function FanqiePage() {
     setLoadingBook(false)
     setOnlineSearch(null)
     setActiveResult(null)
-    setSearchedKeyword('')
     setQuery(b.title)
     setError('')
     applyBook(libraryToInfo(b))
@@ -616,7 +609,7 @@ export function FanqiePage() {
           </Button>
         </div>
         <p id="fq-search-hint" className="text-[11.5px] text-on-surface-2 mt-2 leading-relaxed">
-          只记得部分书名也能搜。支持作者、别名、番茄和 17K 链接。
+          仅展示可免费全本下载的书源；输入模糊时自动识别标准书名并检索免费源。
         </p>
       </form>
 
@@ -655,17 +648,35 @@ export function FanqiePage() {
         <p role="status" className="px-1 text-[12px] text-on-surface-2">{searchNotice}</p>
       )}
 
+      {!book && onlineSearch?.suggestedTitles && onlineSearch.suggestedTitles.length > 0 && (
+        <div className="card p-3 flex flex-wrap items-center gap-2">
+          <span className="text-[11.5px] text-on-surface-2 shrink-0">猜你想找（自动用免费源检索）：</span>
+          {onlineSearch.suggestedTitles.map(guess => (
+            <button
+              key={`${guess.title}-${guess.author ?? ''}`}
+              type="button"
+              onClick={() => {
+                setQuery(guess.title)
+                void doSearch(guess.title)
+              }}
+              className="px-2.5 py-1 rounded-full bg-primary-soft text-primary text-[11.5px] font-medium hover:opacity-85 transition-opacity cursor-pointer"
+            >
+              《{guess.title}》{guess.author ? ` · ${guess.author}` : ''}
+            </button>
+          ))}
+        </div>
+      )}
+
       {!book && results && results.length > 0 && (
         <section className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between px-1">
-            <h2 className="text-[13.5px] font-semibold">搜索结果</h2>
+            <h2 className="text-[13.5px] font-semibold">可免费下载的搜索结果</h2>
             <span className="text-[11.5px] text-on-surface-2 tabular-nums">{results.length} 本</span>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {results.slice(0, resultLimit).map((item) => (
               <SearchResultCard key={item.bookId} item={item} showSource onClick={() => {
-                if (item.external) openExternal(item.external.href)
-                else void openBook(item.bookId, false, item)
+                void openBook(item.bookId, false, item)
               }} />
             ))}
           </div>
@@ -681,26 +692,8 @@ export function FanqiePage() {
       {!book && !busy && onlineSearch && onlineSearch.items.length === 0 && (
         <div className="card">
           {onlineSearch.failed === onlineSearch.searched && (onlineSearch.failed > 0 || onlineSearch.timedOut) ? (
-            <EmptyState compact icon={Search} title="书源暂时无法查询" hint={emptySearchHint} />
-          ) : <EmptyState compact icon={Search} title="暂未找到相关书籍" hint={emptySearchHint} />}
-        </div>
-      )}
-
-      {!book && !busy && webSearchUrl && (results || error) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-          <span className="text-[11.5px] text-on-surface-2">在原平台查找</span>
-          {[{ name: '番茄', href: webSearchUrl }, ...novelPlatformSearchLinks(searchedKeyword)].map(({ name, href }) => (
-            <a
-              key={name}
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => { e.preventDefault(); openExternal(href) }}
-              className="inline-flex items-center gap-1.5 text-[12.5px] text-primary hover:underline"
-            >
-              {name} <ExternalLink size={12} aria-hidden />
-            </a>
-          ))}
+            <EmptyState compact icon={Search} title="免费书源暂时无法查询" hint={emptySearchHint} />
+          ) : <EmptyState compact icon={Search} title="暂未找到可免费全本下载的书籍" hint={emptySearchHint} />}
         </div>
       )}
 

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { FanqieBook } from '@/db/db'
 import type { FanqieBookInfo, FanqieChapterMeta } from '@/lib/fanqie'
 import { fetchFanqieBookById, FqwebError, fetchFanqieChapterContent } from '@/lib/fanqieFqweb'
+import { inspectChapterContent } from '@/lib/readingContentGuard'
 import { classifyReadingSourceError, type ReadingSourceFailureKind } from '@/lib/readingSourceQuality'
 import { withReadingTimeout } from '@/lib/readingSourceHttp'
 import type { FanqieFileFormat } from '@/lib/fanqieExport'
@@ -22,8 +23,8 @@ const BUILTIN_REQUEST_GAP_MS = 125
 const RETRY_DELAY_MS = 1_000
 const SAVE_BATCH_SIZE = 8
 const SAVE_INTERVAL_MS = 750
-/** 正文接口连续失败这么多次就停，避免对公共节点死循环重试 */
-const MAX_FAILURE_STREAK = 4
+/** 正文接口连续失败这么多次就熔断换源或停止，避免死磕付费/失效源 */
+const MAX_FAILURE_STREAK = 3
 
 export type FanqiePhase = 'idle' | 'running' | 'paused' | 'done' | 'error'
 
@@ -114,7 +115,7 @@ async function runPool(token: number): Promise<void> {
   const wholeBookFormat = useFanqie.getState().job?.wholeBookFormat
   const downloaded = await getDownloadedItemIds(book.id)
   const source = book.readingSource?.source
-  const reading = source || activeInfo?.alternates?.some(item => item.readingSource)
+  let reading = source || activeInfo?.alternates?.some(item => item.readingSource)
     ? await import('@/lib/readingRules') : undefined
   if (paused || token !== runToken) return
   const pending = activeChapters.filter((ch) => !downloaded.has(ch.itemId))
@@ -201,9 +202,29 @@ async function runPool(token: number): Promise<void> {
     if (!(await slot) || shouldStop()) throw new DOMException('下载已暂停', 'AbortError')
   }
 
+  let dynamicAlternatesLoaded = false
+  let dynamicAlternates: NonNullable<FanqieBookInfo['alternates']> = [...(activeInfo?.alternates ?? [])]
+  const ensureAlternates = async () => {
+    if (dynamicAlternates.length || dynamicAlternatesLoaded) return dynamicAlternates
+    dynamicAlternatesLoaded = true
+    try {
+      const { findDynamicAlternatesForBook } = await import('@/lib/novelSearchService')
+      const exclude = new Set([book.id, ...dynamicAlternates.map(item => item.bookId)])
+      const discovered = await findDynamicAlternatesForBook(book.title, book.author, exclude, controller.signal)
+      if (discovered.length) {
+        dynamicAlternates = [...dynamicAlternates, ...discovered]
+        if (!reading && discovered.some(item => item.readingSource)) {
+          reading = await import('@/lib/readingRules')
+        }
+      }
+    } catch { /* ignore dynamic alternate lookup errors */ }
+    return dynamicAlternates
+  }
+
   const fetchAlternate = async (meta: FanqieChapterMeta): Promise<{ content: string; unknownGlyphs: boolean; sourceName: string }> => {
+    const pool = await ensureAlternates()
     let alternateError = ''
-    for (const item of activeInfo?.alternates ?? []) {
+    for (const item of pool) {
       if (shouldStop() || item.bookId === book.id) continue
       try {
         const info = await loadAlternate(item)
@@ -220,18 +241,23 @@ async function runPool(token: number): Promise<void> {
           ? await reading!.fetchReadingChapter(item.readingSource.source, match, new Set(info.chapters.map(chapter => chapter.itemId)),
             controller.signal, waitForRequestSlot)
           : await fetchFanqieChapterContent(match.itemId, controller.signal)
-        if (data.content.replace(/\s/g, '').length < (item.readingSource ? 1 : 30)) {
-          throw new Error('备用书源没有返回完整正文')
+        const quality = inspectChapterContent(data.content, meta.title, {
+          minChars: 50,
+          expectedWordCount: meta.wordCount,
+          allowShortHeading: true,
+        })
+        if (!quality.ok) {
+          throw new Error(quality.reason || '备用书源没有返回完整正文')
         }
-        return { ...data, sourceName: item.readingSource?.source.name ?? '番茄官网' }
+        return { ...data, sourceName: item.readingSource?.source.name ?? '番茄节点' }
       } catch (error) {
         if (shouldStop()) throw error
         if (error instanceof FqwebError && error.code === 'RATE_LIMITED') throw error
         const failure = classifyReadingSourceError(error)
-        alternateError = `${item.readingSource?.source.name ?? '番茄官网'}：${failure.reason}；${failure.suggestion}`
+        alternateError = `${item.readingSource?.source.name ?? '番茄节点'}：${failure.reason}；${failure.suggestion}`
       }
     }
-    throw new Error(alternateError || '没有可匹配同名章节的备用来源')
+    throw new Error(alternateError || '没有可匹配同名章节的免费备用来源')
   }
 
   useFanqie.setState((s) => ({
@@ -282,15 +308,31 @@ async function runPool(token: number): Promise<void> {
 
   const storeChapter = async (meta: FanqieChapterMeta, data: { content: string; unknownGlyphs: boolean }, fromAlternate = false) => {
     if (paused || token !== runToken) return
-    failureStreak = 0
-    const visible = data.content.replace(/\s/g, '').length
-    const sectionHeading = 'sectionHeading' in data && data.sectionHeading
+    const sectionHeading = 'sectionHeading' in data && Boolean(data.sectionHeading)
       && data.content.replace(/\s/g, '') === meta.title.replace(/\s/g, '')
-    if ((!sectionHeading && visible < (source ? 1 : 30)) || (meta.wordCount && meta.wordCount > 100 && visible < meta.wordCount * 0.45)) {
-      lastSkipped = '《' + meta.title + '》的正文为空或不完整'
+    const check = sectionHeading
+      ? { ok: true, visibleLength: data.content.replace(/\s/g, '').length }
+      : inspectChapterContent(data.content, meta.title, {
+          minChars: 50,
+          expectedWordCount: meta.wordCount,
+          allowShortHeading: true,
+        })
+    if (!check.ok) {
+      // 付费/导流/防盗/残章在未尝试备用源前可触发换源补救；若无备用源则计为跳过并提示原因
+      if (!fromAlternate && (dynamicAlternates.length > 0 || !dynamicAlternatesLoaded)
+        && check.issue && ['paywall', 'redirect', 'anticrawl', 'truncated'].includes(check.issue)) {
+        try {
+          const alt = await fetchAlternate(meta)
+          await storeChapter(meta, alt, true)
+          if (check.issue === 'paywall' || check.issue === 'redirect') primaryUnavailable = true
+          return
+        } catch { /* fall through to skip */ }
+      }
+      lastSkipped = `《${meta.title}》${check.reason || '的正文为空或不完整'}`
       patchJob({ skipped: ++skipped })
       return
     }
+    failureStreak = 0
     succeeded++
     lifetime.succeeded++
     if (fromAlternate) {
@@ -369,9 +411,12 @@ async function runPool(token: number): Promise<void> {
         const failure = classifyReadingSourceError(error)
         lastFailure = failure.kind
         lastSuggestion = failure.suggestion
-        if (failure.retryable) failureStreak++
+        if (failure.retryable || ['paid', 'empty', 'incomplete', 'forbidden', 'parse'].includes(failure.kind)) {
+          failureStreak++
+        }
         if (failureStreak >= MAX_FAILURE_STREAK) {
-          if (activeInfo?.alternates?.length) {
+          const pool = await ensureAlternates()
+          if (pool.length) {
             try {
               const data = await fetchAlternate(meta)
               await storeChapter(meta, data, true)
@@ -399,11 +444,12 @@ async function runPool(token: number): Promise<void> {
           retries.push({ meta, readyAt: Date.now() + RETRY_DELAY_MS })
           continue
         }
-        if (activeInfo?.alternates?.length) {
+        const alternates = dynamicAlternates.length ? dynamicAlternates : (['paid', 'incomplete', 'forbidden', 'empty'].includes(failure.kind) ? await ensureAlternates() : [])
+        if (alternates.length) {
           try {
             const data = await fetchAlternate(meta)
             await storeChapter(meta, data, true)
-            if (['dns', 'tls', 'forbidden', 'parse', 'unsupported'].includes(failure.kind)) primaryUnavailable = true
+            if (['dns', 'tls', 'forbidden', 'parse', 'unsupported', 'paid'].includes(failure.kind)) primaryUnavailable = true
             continue
           } catch (fallbackError) {
             if (shouldStop()) return

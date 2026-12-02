@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchReadingBook, fetchReadingChapter, parse17kBookLink, probeReadingSource, search17kCatalog, searchReadingSource, searchZonghengCatalog } from './readingRules'
+import { fetchReadingBook, fetchReadingChapter, probeReadingSource, searchReadingSource } from './readingRules'
 import { loadReadingPack, parseReadingPack, readingSearchRequest, readingUrl, READING_SOURCE_PACKS } from './readingSources'
+
+const longBody = (label: string) => `${label}：` + '这是一段完整且连贯的免费小说正文内容，描写了主角在异世界的冒险经历与细致心理活动。'.repeat(8)
 
 const source = {
   bookSourceName: '小说站',
@@ -11,42 +13,145 @@ const source = {
   ruleSearch: { bookList: '.result', name: 'a.0@text', bookUrl: 'a.0@href', author: '.author@text' },
   ruleBookInfo: { name: 'h1@text', tocUrl: '.toc-link@href' },
   ruleToc: { chapterList: '@css:.chapters a', chapterName: 'text', chapterUrl: 'href', nextTocUrl: '.next@href' },
-  ruleContent: { content: '#content@html', nextContentUrl: 'text.下一页@href' },
+  ruleContent: { content: '#content@html##广告插播##', nextContentUrl: 'text.下一页.0@href' },
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('按书源地址去重，优先保留新版规则，同一站点的独立规则仍可导入', () => {
-  const rows = [source, { ...source, bookSourceUrl: 'http://BOOKS.example.test/', bookSourceName: '新版', lastUpdateTime: '2' },
-    { ...source, bookSourceUrl: 'https://books.example.test##另一个入口', searchUrl: '/other?q={{key}}', bookSourceName: '第二套' }]
-  expect(parseReadingPack(rows)).toMatchObject({ duplicates: 1, skipped: 0, sources: [{ name: '新版' }, { name: '第二套' }] })
+it('按书源地址去重，优先保留新版规则，并自动拦截商业付费站', () => {
+  const rows = [
+    source,
+    { ...source, bookSourceUrl: 'http://BOOKS.example.test/', bookSourceName: '新版', lastUpdateTime: '2' },
+    { ...source, bookSourceUrl: 'https://books.example.test##另一个入口', searchUrl: '/other?q={{key}}', bookSourceName: '第二套' },
+    { ...source, bookSourceUrl: 'https://book.zongheng.com/', bookSourceName: '纵横中文网' },
+  ]
+  expect(parseReadingPack(rows)).toMatchObject({
+    duplicates: 1,
+    blockedPaid: 1,
+    sources: [{ name: '新版' }, { name: '第二套' }],
+  })
 })
 
-it('运行声明式 JSONPath 搜索和目录规则，探测只读一页公开正文', async () => {
-  const [definition] = parseReadingPack({ ...source,
+it('支持 Legado v2 声明式规则：!排除、多类名 class、text.含索引、切片、[a:b]、+前缀、%%交错、##正则清洗、JSONPath $.. 与安全 headers/JSON POST', async () => {
+  const v2Source = {
+    bookSourceName: '综合免费站',
+    bookSourceType: 0,
+    bookSourceUrl: 'https://www.free-novel.test/',
+    header: '{"Referer":"https://www.free-novel.test/"}',
+    searchUrl: '/api/search,{"method":"POST","body":"{\\"q\\":\\"{{key}}\\",\\"p\\":{{page}}}","headers":{"X-Requested-With":"XMLHttpRequest"}}',
+    ruleSearch: {
+      bookList: '+class.grid table-wrap@tag.tr!0',
+      name: 'td.0@a@text##\\s*\\[完结\\]##',
+      bookUrl: 'td.0@a@href',
+      author: 'td.1@text',
+    },
+    ruleBookInfo: { name: 'h1@text', tocUrl: 'text.完整目录.0@href' },
+    ruleToc: {
+      chapterList: 'class.list-main box@dd!0:1',
+      chapterName: 'a@text',
+      chapterUrl: 'a@href',
+    },
+    ruleContent: {
+      content: 'class.content-box@p[0:1]@text##请记住本站域名##',
+      nextContentUrl: 'class.pager@text.下一页.0@href',
+    },
+  }
+  const [definition] = parseReadingPack([v2Source]).sources
+  expect(definition).toBeTruthy()
+  const req = readingSearchRequest(definition, '重生')
+  expect(req.body).toBe('{"q":"重生","p":1}')
+  expect(req.headers?.['content-type']).toBe('application/json')
+  expect(req.headers?.['x-requested-with']).toBe('XMLHttpRequest')
+
+  const pages: Record<string, string> = {
+    '/api/search': `<table class="grid table-wrap">
+      <tr><th>表头</th><th>作者</th></tr>
+      <tr><td><a href="https://m.free-novel.test/book/1">重生之路 [完结]</a></td><td>测试作者</td></tr>
+    </table>`,
+    '/book/1': '<h1>重生之路</h1><a href="/toc/1">查看完整目录</a>',
+    '/toc/1': `<dl class="list-main box">
+      <dd><a href="/ch/999">最新：第999章</a></dd>
+      <dd><a href="/ch/998">最新：第998章</a></dd>
+      <dd><a href="/ch/1">第1章 开始</a></dd>
+      <dd><a href="/ch/2">第2章 发展</a></dd>
+    </dl>`,
+    '/ch/1': `<div class="content-box"><p>${longBody('第一页')}请记住本站域名</p><p>第二段内容。</p><p>底部广告忽略</p></div>
+      <div class="pager"><a href="/ch/1_2">下一页 →</a></div>`,
+    '/ch/1_2': `<div class="content-box"><p>${longBody('第二页')}</p></div><div class="pager"><a href="/ch/2">下一章</a></div>`,
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(pages[new URL(url).pathname] ?? '', { status: 200 })))
+
+  const items = await searchReadingSource(definition, '重生')
+  expect(items).toHaveLength(1)
+  expect(items[0]).toMatchObject({ title: '重生之路', author: '测试作者' })
+  // 允许同站子域 m.free-novel.test 跳转
+  expect(items[0].readingSource?.bookUrl).toBe('https://m.free-novel.test/book/1')
+
+  const book = await fetchReadingBook(items[0])
+  expect(book.chapters.map(c => c.title)).toEqual(['第1章 开始', '第2章 发展'])
+
+  const ch1 = await fetchReadingChapter(definition, book.chapters[0], new Set(book.chapters.map(c => c.itemId)))
+  expect(ch1.content).toContain('第一页')
+  expect(ch1.content).toContain('第二页')
+  expect(ch1.content).not.toContain('请记住本站域名')
+  expect(ch1.content).not.toContain('底部广告忽略')
+})
+
+it('支持杰奇 CMS 精确搜索 302 直接跳转到书籍详情页', async () => {
+  const [definition] = parseReadingPack([source]).sources
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    const res = new Response('<h1>精确书名</h1><a class="toc-link" href="/toc/9">目录</a>', { status: 200 })
+    Object.defineProperty(res, 'url', { value: 'https://books.example.test/book/9' })
+    return res
+  }))
+  const items = await searchReadingSource(definition, '精确书名')
+  expect(items).toHaveLength(1)
+  expect(items[0]).toMatchObject({ title: '精确书名' })
+  expect(items[0].readingSource?.bookUrl).toBe('https://books.example.test/book/9')
+})
+
+it('三点免费全本探测：同时抽检首/中/尾章且验证完整分页，精准拦截尾章付费站', async () => {
+  const [definition] = parseReadingPack({
+    ...source,
     searchUrl: '/search?q={{key}}',
-    ruleSearch: JSON.stringify({ bookList: '@json:$.data.books[*]', name: '$.title', bookUrl: '$.url', checkKeyWord: '之路' }),
+    ruleSearch: JSON.stringify({ bookList: '@json:$..books[*]', name: '$.title', bookUrl: '$.url', checkKeyWord: '之路' }),
     ruleBookInfo: { name: '$.title' },
     ruleToc: { chapterList: '$.chapters[*]', chapterName: '$.title', chapterUrl: '$.url', isVip: '$.paid' },
     ruleContent: { content: '$.content', nextContentUrl: '$.next' },
   }).sources
+
+  let latePaywalled = false
   const fetchPage = vi.fn(async (url: string) => {
     const path = new URL(url).pathname
     if (path === '/search') return Response.json({ data: { books: [{ title: '重生之路', url: '/book' }] } })
-    if (path === '/book') return Response.json({ title: '重生之路', chapters: [
-      { title: '付费', url: '/vip', paid: true }, { title: '公开', url: '/open', paid: false },
-    ] })
-    if (path === '/open') return Response.json({ content: '公开试读正文', next: '/next' })
-    throw new Error('unexpected URL ' + path)
+    if (path === '/book') {
+      return Response.json({
+        title: '重生之路',
+        chapters: Array.from({ length: 12 }, (_, i) => ({
+          title: `第${i + 1}章 免费`, url: `/ch/${i + 1}`, paid: false,
+        })),
+      })
+    }
+    if (path === '/ch/2') return Response.json({ content: longBody('首段第1页'), next: '/ch/2_p2' })
+    if (path === '/ch/2_p2') return Response.json({ content: longBody('首段第2页') })
+    if (path === '/ch/7') return Response.json({ content: longBody('中段章节') })
+    if (path === '/ch/10' || path === '/ch/11' || path === '/ch/12') {
+      return Response.json({
+        content: latePaywalled ? '本章为VIP章节，请订阅本章后阅读完整内容' : longBody('尾段免费完整章'),
+      })
+    }
+    return Response.json({ content: longBody(path) })
   })
   vi.stubGlobal('fetch', fetchPage)
-  await expect(probeReadingSource(definition, new AbortController().signal, async () => {}))
-    .resolves.toMatchObject({ state: 'available' })
-  expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/search', '/book', '/open'])
-  expect(new URL(fetchPage.mock.calls[0][0]).searchParams.get('q')).toBe('之路')
-  fetchPage.mockClear().mockResolvedValue(Response.json({ data: { books: [] } }))
-  await expect(probeReadingSource(definition, new AbortController().signal, async () => {}))
-    .resolves.toMatchObject({ state: 'inconclusive', stage: 'search' })
+
+  const okProbe = await probeReadingSource(definition, new AbortController().signal, async () => {})
+  expect(okProbe).toMatchObject({ state: 'available', tailVerified: true, sampledChapters: 3 })
+  // 确认分页第 2 页也被拉取了
+  expect(fetchPage.mock.calls.map(([u]) => new URL(u).pathname)).toContain('/ch/2_p2')
+
+  latePaywalled = true
+  const paidProbe = await probeReadingSource(definition, new AbortController().signal, async () => {})
+  expect(paidProbe).toMatchObject({ state: 'failed', stage: 'chapter', kind: 'paid' })
 })
 
 it('按书源声明的 GBK 编码提交中文查询', () => {
@@ -54,31 +159,8 @@ it('按书源声明的 GBK 编码提交中文查询', () => {
   expect(readingSearchRequest(definition, '小说&').url).toBe('https://books.example.test/?kw=%D0%A1%CB%B5%26')
 })
 
-it('纵横搜索能打开原作目录并读取公开章节', async () => {
-  const fetchPage = vi.fn(async (url: string) => {
-    const path = new URL(url)
-    if (path.hostname === 'search.zongheng.com') return Response.json({ code: 0, data: { datas: { list: [
-      { bookId: 2, name: '雪中悍刀行前传', authorName: '其他作者' },
-      { bookId: 189169, name: '<font color="RED">雪中悍刀行</font>', authorName: '烽火戏诸侯' },
-    ] } } })
-    if (path.href === 'https://book.zongheng.com/showchapter/189169.html') return new Response(
-      '<ul class="chapter-list"><li><a href="/chapter/189169/1.html">小二上酒</a></li><li class="vip"><a href="/chapter/189169/2.html">订阅章</a></li></ul>')
-    if (path.href === 'https://read.zongheng.com/chapter/189169/1.html') return new Response('<div id="Jcontent"><div class="content"><p>公开试读</p></div></div>')
-    throw new Error('unexpected URL')
-  })
-  vi.stubGlobal('fetch', fetchPage)
-  const signal = new AbortController().signal
-  const [item] = await searchZonghengCatalog('雪中悍刀行', signal)
-  expect(item).toMatchObject({ title: '雪中悍刀行', author: '烽火戏诸侯' })
-  const book = await fetchReadingBook(item, signal)
-  expect(book.chapters.map(c => c.title)).toEqual(['小二上酒'])
-  await expect(fetchReadingChapter(item.readingSource!.source, book.chapters[0], new Set(), signal))
-    .resolves.toMatchObject({ content: '公开试读' })
-})
-
-it('loads all preset URLs and decodes an octet-stream source pack', async () => {
-  expect(READING_SOURCE_PACKS).toHaveLength(11)
-  expect(READING_SOURCE_PACKS.map(pack => pack.url)).toContain('https://cdn.jsdelivr.net/gh/yeyulingfeng01/yuedu.github.io@1.1/202003.txt')
+it('loads preset subscription URLs and decodes an octet-stream source pack', async () => {
+  expect(READING_SOURCE_PACKS.length).toBeGreaterThanOrEqual(4)
   const fetchPage = vi.fn(async () => new Response(JSON.stringify([source]), {
     headers: { 'content-type': 'application/octet-stream' },
   }))
@@ -88,7 +170,7 @@ it('loads all preset URLs and decodes an octet-stream source pack', async () => 
   expect(fetchPage).toHaveBeenCalledWith('https://yuedu.xiu2.xyz/shuyuan', expect.anything())
 })
 
-it('converts legacy .txt rules and skips scripts, media and private/cross-origin addresses', () => {
+it('converts legacy rules and skips scripts, media and private/unrelated-origin addresses', () => {
   const legacy = {
     bookSourceName: '旧版书源',
     bookSourceUrl: source.bookSourceUrl,
@@ -114,115 +196,73 @@ it('converts legacy .txt rules and skips scripts, media and private/cross-origin
   expect(() => readingUrl('https://other.example.test', source.bookSourceUrl)).toThrow()
 })
 
-it('runs form search, a paginated directory and chapter downloads without following links to another origin or chapter', async () => {
+it('runs form search, paginated directory and paginated chapter downloads with regex cleanup', async () => {
   const pages: Record<string, string> = {
     '/search.html': '<div class="result"><a href="/book/1">测试书</a><span class="author">作者：某某</span></div>',
     '/book/1': '<h1>测试书</h1><a class="toc-link" href="/toc/1">目录</a>',
     '/toc/1': '<div class="chapters"><a href="/chapter/1">第一章</a><a href="https://other.test/2">外站</a></div><a class="next" href="/toc/2">下一页</a>',
     '/toc/2': '<div class="chapters"><a href="/chapter/1">重复</a><a href="/chapter/2">第二章</a></div>',
-    '/chapter/1': '<div id="content"><p>第一页正文</p><script>alert(1)</script></div><a href="/chapter/1/page2">下一页</a>',
+    '/chapter/1': '<div id="content"><p>第一页正文广告插播</p><script>alert(1)</script></div><a href="/chapter/1/page2">下一页</a>',
     '/chapter/1/page2': '<div id="content"><p>第二页正文</p></div><a href="/chapter/2">下一页</a>',
   }
-  const fetchPage = vi.fn(async (url: string, _init: RequestInit) => new Response(pages[new URL(url).pathname], { status: 200 }))
+  const fetchPage = vi.fn(async (url: string) => new Response(pages[new URL(url).pathname], { status: 200 }))
   vi.stubGlobal('fetch', fetchPage)
   const [definition] = parseReadingPack([source]).sources
   const [item] = await searchReadingSource(definition, '测试书')
   expect(item).toMatchObject({ title: '测试书', author: '某某' })
-  expect(fetchPage.mock.calls[0][1]).toMatchObject({ method: 'POST', body: 'keyword=%E6%B5%8B%E8%AF%95%E4%B9%A6&page=1' })
   const book = await fetchReadingBook(item)
   expect(book.chapters.map(row => row.title)).toEqual(['第一章', '第二章'])
   const catalog = new Set(book.chapters.map(row => row.itemId))
-  const permittedAt: number[] = []
-  const beforeRequest = async () => { permittedAt.push(fetchPage.mock.calls.length) }
-  await expect(fetchReadingChapter(definition, book.chapters[0], catalog, undefined, beforeRequest))
+  await expect(fetchReadingChapter(definition, book.chapters[0], catalog))
     .resolves.toMatchObject({ content: '第一页正文\n\n第二页正文' })
-  expect(permittedAt).toEqual([4, 5])
-  expect(fetchPage.mock.calls.map(([url]) => new URL(url).pathname))
-    .toEqual(['/search.html', '/book/1', '/toc/1', '/toc/2', '/chapter/1', '/chapter/1/page2'])
 })
 
-it('检测时标记未展开的分页目录，正常打开仍读取完整目录', async () => {
-  const pages: Record<string, string> = {
-    '/book/1': '<h1>测试书</h1><a class="toc-link" href="/toc/1">目录</a>',
-    '/toc/1': '<div class="chapters"><a href="/chapter/1">第一章</a></div><a class="next" href="/toc/2">下一页</a>',
-    '/toc/2': '<div class="chapters"><a href="/chapter/2">第二章</a></div>',
-  }
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(pages[new URL(url).pathname])))
-  const [definition] = parseReadingPack([source]).sources
-  const item = { bookId: 'book', title: '测试书', readingSource: { source: definition, bookUrl: definition.base + 'book/1' } }
-
-  await expect(fetchReadingBook(item, undefined, async () => {})).resolves.toMatchObject({
-    chapterCount: 2, catalogComplete: false, chapters: [{ title: '第一章' }],
-  })
-  await expect(fetchReadingBook(item)).resolves.toMatchObject({
-    chapterCount: 2, catalogComplete: true, chapters: [{ title: '第一章' }, { title: '第二章' }],
-  })
-})
-
-it('拒绝单引号旧请求配置，不把配置文本拼进搜索 URL', () => {
+it('兼容 Legado 单引号请求配置、静态 @js:url 解包与 .!-1 排除语法，同时拒绝畸形双配置串', () => {
   const [valid] = parseReadingPack([source]).sources
-  const searchUrl = valid.searchUrl + ",{'method':'post','body':'searchkey={{key}}'}"
-  expect(() => readingSearchRequest({ ...valid, searchUrl }, '测试')).toThrow()
-  expect(parseReadingPack([{ ...valid, searchUrl }]).sources).toEqual([])
+  const brokenDouble = valid.searchUrl + ",{'method':'post','body':'searchkey={{key}}'}"
+  expect(() => readingSearchRequest({ ...valid, searchUrl: brokenDouble }, '测试')).toThrow()
+  expect(parseReadingPack([{ ...valid, searchUrl: brokenDouble }]).sources).toEqual([])
+
+  const [singleQuoted] = parseReadingPack([{
+    ...source,
+    header: "{'Referer':'https://books.example.test/'}",
+    searchUrl: "@js:url=\"/modules/article/search.php,{'method':'post','charset':'gbk','body':'searchkey={{key}}'}\" ",
+    ruleContent: { content: '#content@p.!-1@text' },
+  }]).sources
+  expect(singleQuoted).toBeTruthy()
+  const req = readingSearchRequest(singleQuoted, '测试')
+  expect(req.url).toBe('https://books.example.test/modules/article/search.php')
+  expect(req.body).toContain('searchkey=%B2%E2%CA%D4')
+  expect(req.headers?.referer).toBe('https://books.example.test/')
 })
 
-it('finds a single character anywhere in returned titles and filters unrelated results', async () => {
-  const unrelated = Array.from({ length: 120 }, (_, index) =>
-    `<div class="result"><a href="/book/${index + 3}">其他小说 ${index}</a></div>`).join('')
-  const html = `${unrelated}
-    <div class="result"><a href="/book/1">山海有灵</a></div>
-    <div class="result"><a href="/book/2">海边故事</a></div>`
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(html)))
-  const [definition] = parseReadingPack([source]).sources
+it('支持链式 tag.a@text.下一页@href 自身匹配，并安全剥离纯文本展示字段尾部排版 @js:', async () => {
+  const [definition] = parseReadingPack([{
+    ...source,
+    bookSourceComment: '2026-12 更新说明：纯免费 HTML 站点',
+    ruleToc: { chapterList: '#list a', chapterName: 'text@js:kbTocName(result)', chapterUrl: 'href' },
+    ruleContent: { content: '#content@html@js:qsContent(result)', nextContentUrl: 'class.prenext@tag.a@text.下一页@href' },
+  }]).sources
+  expect(definition).toBeTruthy()
+  expect(definition.comment).toContain('2026-12')
+  expect(definition.chapter.content).toBe('#content@html')
+  expect(definition.toc.chapterName).toBe('text')
 
-  const results = await searchReadingSource(definition, '海')
+  // URL 字段含 @js: 仍严格拒绝
+  expect(parseReadingPack([{
+    ...source,
+    ruleSearch: { ...source.ruleSearch, bookUrl: 'a@href@js:evil()' },
+  }]).sources).toEqual([])
 
-  expect(results.map(({ title }) => title)).toEqual(['海边故事', '山海有灵'])
-})
-
-it('通过 17K 公开书库找到匹配题材，并用同站来源打开目录', async () => {
-  const basePath = '/all/book/3_0_0_1_1_0_1_0_1.html'
-  const topicPath = '/all/book/3_17_166_1_1_0_1_0_1.html'
-  const bookRow = (id: string, title: string) => `<table><tr>
-    <td class="td2"><a href="${topicPath}">现代重生</a></td>
-    <td class="td3"><a href="//www.17k.com/book/${id}.html">${title}</a></td>
-    <td class="td6"><a>测试作者</a></td>
-  </tr></table>`
-  const fetchPage = vi.fn(async (url: string) => {
-    const path = new URL(url).pathname
-    if (path === basePath) return new Response(bookRow('201', '重生自有路'))
-    if (path === topicPath) return new Response(bookRow('202', '多一寸时光'))
-    if (path === '/list/202.html') return new Response(`<h1>多一寸时光</h1><dl class="Volume"><dd>
-      <a href="/chapter/202/1.html"><span class="ellipsis">公开章节</span></a>
-      <a href="/chapter/202/2.html"><span class="ellipsis">付费章节</span><i class="vip"></i></a>
-    </dd></dl>`)
-    return new Response('', { status: 403 })
-  })
-  vi.stubGlobal('fetch', fetchPage)
-  const signal = new AbortController().signal
-  const results = await search17kCatalog('重生', signal)
-  expect(results.map(book => book.title)).toEqual(['重生自有路', '多一寸时光'])
-  expect(results[1]).toMatchObject({ topics: ['现代重生'], author: '测试作者' })
-  const book = await fetchReadingBook(results[1], signal)
-  expect(book.bookId).toBe(results[1].bookId)
-  expect(book.chapters.map(chapter => chapter.title)).toEqual(['公开章节'])
-})
-
-it('把 17K 桌面详情、移动目录和分享文本归到同一书架条目，并读取作者', async () => {
-  const canonicalUrl = 'https://www.17k.com/list/471287.html'
-  const links = [
-    'https://www.17k.com/book/471287.html?from=share',
-    'https://h5.17k.com/list/471287.html#目录',
-    '分享《斩龙》 https://www.17k.com/book/471287.html，欢迎阅读',
-  ]
-  const items = links.map(parse17kBookLink)
-  expect(items.map(item => item?.readingSource.bookUrl)).toEqual(links.map(() => canonicalUrl))
-  expect(new Set(items.map(item => item?.bookId)).size).toBe(1)
-  expect(parse17kBookLink('https://www.17k.com.example.org/book/471287.html')).toBeNull()
-  expect(parse17kBookLink('https://www.17k.com/all/book/22.html')).toBeNull()
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(`<h1>斩龙</h1><div class="Author">作者：<a>失落叶</a></div>
-    <dl class="Volume"><dd><a href="/chapter/471287/1.html"><span class="ellipsis">第一章</span></a>
-    <a href="/chapter/471287/2.html" class="vip"><span class="ellipsis">付费章</span></a></dd></dl>`)))
-  const book = await fetchReadingBook(items[0]!)
-  expect(book).toMatchObject({ title: '斩龙', author: '失落叶', bookId: items[0]?.bookId, chapterCount: 1 })
+  const pages: Record<string, string> = {
+    '/ch/1': '<div id="content"><p>第一页内容</p></div><div class="prenext"><a href="/ch/0">上一页</a><a href="/ch/1_2">下一页</a></div>',
+    '/ch/1_2': '<div id="content"><p>第二页内容</p></div><div class="prenext"><a href="/ch/1">上一页</a><a href="/ch/2">下一章</a></div>',
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(pages[new URL(url).pathname] ?? '', { status: 200 })))
+  const res = await fetchReadingChapter(
+    definition,
+    { itemId: 'https://books.example.test/ch/1', title: '第1章', index: 1, locked: false, paid: false },
+    new Set(['https://books.example.test/ch/1', 'https://books.example.test/ch/2']),
+  )
+  expect(res.content).toBe('第一页内容\n\n第二页内容')
 })

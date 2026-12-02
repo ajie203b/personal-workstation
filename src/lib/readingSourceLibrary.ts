@@ -11,11 +11,110 @@ import {
   classifyReadingSourceError, shouldAutoDisableReadingSource, withReadingSourceRetry,
 } from './readingSourceQuality'
 import {
-  loadReadingPack, mergeReadingSources, parseReadingPack, readingRuleSignature, readingSourceId, READING_SOURCE_PACKS,
-  type ReadingSource, type ReadingPackSummary,
+  fetchReadingPackFromUrl, loadReadingPack, mergeReadingSources, parseReadingPack, readingRuleSignature,
+  readingSourceId, readingUrl, type ReadingPackSummary, type ReadingSource, type ReadingSourcePack,
 } from './readingSources'
 
 export const READING_DIRECTORY_URL = 'https://www.yckceo.com/yuedu/shuyuan/index.html'
+const SUBSCRIPTIONS_SETTING_KEY = 'readingSourceSubscriptions'
+
+export interface ReadingSourceSubscription {
+  id: string
+  name: string
+  url: string
+  addedAt: number
+  lastSyncedAt?: number
+  lastCount?: number
+  lastBlockedPaid?: number
+  lastError?: string
+}
+
+export async function loadReadingSubscriptions(): Promise<ReadingSourceSubscription[]> {
+  const row = await db.settings.get(SUBSCRIPTIONS_SETTING_KEY)
+  return Array.isArray(row?.value) ? (row.value as ReadingSourceSubscription[]) : []
+}
+
+async function saveReadingSubscriptions(list: ReadingSourceSubscription[]): Promise<void> {
+  await db.settings.put({ key: SUBSCRIPTIONS_SETTING_KEY, value: list })
+}
+
+export async function removeReadingSubscription(id: string): Promise<ReadingSourceSubscription[]> {
+  const list = (await loadReadingSubscriptions()).filter(item => item.id !== id)
+  await saveReadingSubscriptions(list)
+  return list
+}
+
+export async function importReadingSubscriptionUrl(
+  rawUrl: string,
+  signal: AbortSignal,
+  customName?: string,
+): Promise<{
+  subscription: ReadingSourceSubscription
+  saved: number
+  duplicates: number
+  skipped: number
+  blockedPaid: number
+  total: number
+}> {
+  const normalizedUrl = readingUrl(rawUrl.trim()).href
+  const pack = await fetchReadingPackFromUrl(normalizedUrl, signal)
+  const result = await saveReadingSources(pack.sources, true)
+  const existing = await loadReadingSubscriptions()
+  const now = Date.now()
+  const fallbackName = customName?.trim()
+    || new URL(normalizedUrl).hostname.replace(/^www\./, '')
+    + (pack.firstSourceName ? ` · ${pack.firstSourceName}` : '')
+  const prev = existing.find(item => item.url === normalizedUrl)
+  const subscription: ReadingSourceSubscription = {
+    id: prev?.id ?? normalizedUrl,
+    name: customName?.trim() || prev?.name || fallbackName.slice(0, 80),
+    url: normalizedUrl,
+    addedAt: prev?.addedAt ?? now,
+    lastSyncedAt: now,
+    lastCount: pack.sources.length,
+    lastBlockedPaid: pack.blockedPaid ?? 0,
+    lastError: undefined,
+  }
+  const nextList = [subscription, ...existing.filter(item => item.id !== subscription.id)]
+  await saveReadingSubscriptions(nextList)
+  return {
+    subscription,
+    saved: result.saved,
+    duplicates: result.duplicates + (pack.duplicates ?? 0),
+    skipped: pack.skipped ?? 0,
+    blockedPaid: pack.blockedPaid ?? 0,
+    total: pack.total,
+  }
+}
+
+export async function importReadingPackPreset(
+  pack: ReadingSourcePack,
+  signal: AbortSignal,
+) {
+  const summary = await loadReadingPack(pack, signal)
+  const result = await saveReadingSources(summary.sources, true)
+  const existing = await loadReadingSubscriptions()
+  const now = Date.now()
+  const subscription: ReadingSourceSubscription = {
+    id: pack.id,
+    name: pack.title,
+    url: pack.url,
+    addedAt: existing.find(item => item.id === pack.id)?.addedAt ?? now,
+    lastSyncedAt: now,
+    lastCount: summary.sources.length,
+    lastBlockedPaid: summary.blockedPaid ?? 0,
+    lastError: undefined,
+  }
+  await saveReadingSubscriptions([subscription, ...existing.filter(item => item.id !== pack.id && item.url !== pack.url)])
+  return {
+    subscription,
+    saved: result.saved,
+    duplicates: result.duplicates + (summary.duplicates ?? 0),
+    skipped: summary.skipped ?? 0,
+    blockedPaid: summary.blockedPaid ?? 0,
+    total: summary.total,
+  }
+}
 
 export function parseReadingDirectory(html: string, page: number) {
   const template = document.createElement('template')
@@ -57,11 +156,25 @@ function requestGate(signal: AbortSignal) {
   }
 }
 
+export async function importReadingJsonText(rawText: string) {
+  const cleaned = rawText.replace(/^\uFEFF/, '').trim()
+  if (!cleaned) throw new Error('请粘贴有效的书源 JSON 代码')
+  if (cleaned.length > 16 * 1024 * 1024) throw new Error('粘贴的书源内容超过 16 MB')
+  let parsedJson: unknown
+  try { parsedJson = JSON.parse(cleaned) } catch { throw new Error('粘贴的内容不是有效的 JSON 格式') }
+  const pack = parseReadingPack(parsedJson)
+  const result = await saveReadingSources(pack.sources, true)
+  return {
+    ...result,
+    duplicates: result.duplicates + (pack.duplicates ?? 0),
+    skipped: pack.skipped ?? 0,
+    blockedPaid: pack.blockedPaid ?? 0,
+  }
+}
+
 export async function importReadingFile(file: File) {
   if (file.size > 16 * 1024 * 1024) throw new Error('书源文件超过 16 MB')
-  const pack = parseReadingPack(JSON.parse(await file.text()))
-  const result = await saveReadingSources(pack.sources, true)
-  return { ...result, duplicates: result.duplicates + (pack.duplicates ?? 0), skipped: pack.skipped ?? 0 }
+  return importReadingJsonText(await file.text())
 }
 
 type DirectoryRowResult = ReadingPackSummary & { error?: unknown }
@@ -146,7 +259,6 @@ export async function importReadingDirectory(
       if (!progress.pending.length) await onPageSaved?.(progress)
     }
   } catch (error) {
-    // 目录页失败或用户继续操作时，也先检测已经落库的书源，避免“已保存但 0 条可用”的假象。
     if (!signal.aborted && progress.saved) await onPageSaved?.(progress).catch(() => undefined)
     throw error
   }
@@ -170,23 +282,19 @@ export interface ReadingCheckSummary {
 
 export async function checkReadingSources(
   signal: AbortSignal,
-  includePresets: boolean,
+  includeCurated: boolean,
   onProgress: (done: number, total: number, failedPacks: number) => void,
   options: ReadingCheckOptions = {},
 ): Promise<ReadingCheckSummary> {
   const { rows, checks } = await loadReadingSourceLibrary()
-  const packs = includePresets ? READING_SOURCE_PACKS.filter(pack => pack.kind === '小说') : []
-  const settled = await mapWithConcurrency(packs, 4, async pack => {
-    try { return (await loadReadingPack(pack, signal)).sources }
-    catch { return null }
-  })
   signal.throwIfAborted()
   const overrides = new Set(rows.flatMap(row => [row.id, row.signature]))
-  const presets = settled.flatMap(result => result ?? []).filter(source => source.enabled !== false &&
-    !overrides.has(readingSourceId(source)) && !overrides.has(readingRuleSignature(source)))
-  const selectedPresets = includePresets ? mergeReadingSources([...presets, ...CURATED_READING_SOURCES]) : presets
+  const curated = includeCurated
+    ? CURATED_READING_SOURCES.filter(source => source.enabled !== false &&
+      !overrides.has(readingSourceId(source)) && !overrides.has(readingRuleSignature(source)))
+    : []
   const eligibleRows = rows.filter(row => isReadingSourceEnabled(row) || (options.force && row.autoDisabled))
-  const sources = mergeReadingSources([...eligibleRows.map(row => row.source), ...selectedPresets])
+  const sources = mergeReadingSources([...eligibleRows.map(row => row.source), ...curated])
   const pending = sources.filter(source => options.force || !currentReadingCheck(source, checks))
   const hosts = new Map<string, ReadingSource[]>()
   for (const source of pending) {
@@ -195,11 +303,10 @@ export async function checkReadingSources(
     if (group) group.push(source)
     else hosts.set(host, [source])
   }
-  const failedPacks = settled.filter(result => result === null).length
   let done = sources.length - pending.length
   let autoDisabled = 0
   const latest = new Map(checks)
-  onProgress(done, sources.length, failedPacks)
+  onProgress(done, sources.length, 0)
   await mapWithConcurrency([...hosts.values()], options.concurrency ?? 6, async sites => {
     const gate = requestGate(signal)
     for (const source of sites) {
@@ -232,13 +339,13 @@ export async function checkReadingSources(
         } else if (disable && (!row || isReadingSourceEnabled(row))) {
           autoDisabled++
           const disabledReason = result.state === 'failed'
-            ? `连续 ${consecutiveFailures} 次检测失败：${result.reason}`
+            ? (result.kind === 'paid' ? `含付费/试读或原站导流：${result.reason}` : `连续 ${consecutiveFailures} 次检测失败：${result.reason}`)
             : `连续 ${consecutiveFailures} 次未能验证书源`
           if (row) await db.readingSources.update(id, { enabled: false, autoDisabled: true, disabledReason })
           else await db.readingSources.put({ id, signature, source, enabled: false, autoDisabled: true, disabledReason })
         }
       })
-      onProgress(++done, sources.length, failedPacks)
+      onProgress(++done, sources.length, 0)
     }
   })
   signal.throwIfAborted()
@@ -250,6 +357,6 @@ export async function checkReadingSources(
     failed: finalChecks.filter(check => check!.state === 'failed').length,
     inconclusive: finalChecks.filter(check => check!.state === 'inconclusive').length,
     autoDisabled,
-    failedPacks,
+    failedPacks: 0,
   }
 }

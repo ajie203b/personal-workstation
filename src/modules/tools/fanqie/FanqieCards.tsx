@@ -57,15 +57,12 @@ export function SearchResultCard({ item, onClick, showSource }: {
     item.sourceQuality !== undefined ? `质量 ${item.sourceQuality}` : '',
     item.sourceLatencyMs !== undefined ? formatReadingLatency(item.sourceLatencyMs) : '',
   ].filter(Boolean).join(' · ')
-  const source = item.external?.name ?? (item.readingSource ? readingSourceLabel(item.readingSource.source.name)
-    : item.indexedTitle ? '官网书单 · 待核验' : '内置书源'
-  )
+  const source = item.readingSource ? readingSourceLabel(item.readingSource.source.name) : '番茄完整节点'
   const sourceText = item.otherSources?.length ? `${source} +${item.otherSources.length}` : source
-  const Card = item.external ? 'a' : 'button'
   return (
-    <Card
-      {...(item.external ? { href: item.external.href, target: '_blank', rel: 'noopener noreferrer' } : { type: 'button' })}
-      onClick={(event) => { if (item.external) event.preventDefault(); onClick() }}
+    <button
+      type="button"
+      onClick={onClick}
       className="card card-hover press p-3 flex gap-3 text-left w-full cursor-pointer select-none"
     >
       <Cover src={item.cover} title={item.title} className="w-12 h-16 rounded-[8px]" />
@@ -77,12 +74,12 @@ export function SearchResultCard({ item, onClick, showSource }: {
         <p className="text-[11.5px] text-on-surface-2 mt-0.5 truncate">{item.author || '作者待查询'}</p>
         {item.aliases?.length ? <p className="text-[11px] text-on-surface-2 mt-1 break-words">又名 {item.aliases.join('、')}</p> : null}
         <p className="text-[11px] text-on-surface-2 mt-1 tabular-nums">
-          {[meta, showSource && sourceText, item.partialTitle && '部分书名匹配', item.approximate && '近似书名', item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
+          {[meta, showSource && sourceText, item.guessedFrom && `由“${item.guessedFrom}”联想`, item.partialTitle && '部分书名匹配', item.approximate && '近似书名', item.topics?.join('、')].filter(Boolean).join(' · ') || '点击查看详情'}
         </p>
         {item.abstract && <p className="text-[11px] text-on-surface-2 mt-1 line-clamp-2 leading-relaxed">{item.abstract}</p>}
       </div>
-      <span className="self-center text-[11.5px] text-primary shrink-0">{item.external ? '去原站' : '查看'}</span>
-    </Card>
+      <span className="self-center text-[11.5px] text-primary shrink-0">查看</span>
+    </button>
   )
 }
 

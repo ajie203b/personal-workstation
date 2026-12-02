@@ -20,10 +20,84 @@ import type { ReadingBookSource } from './readingSources'
  * 正文/目录优先来自公开的 FQWeb 节点（番茄 App 协议服务），失败时回退官网 SSR / 目录接口。
  * 搜索同时参考 FQWeb 与搜索引擎索引。
  */
-const FQWEB_BASES = [
+const DEFAULT_FQWEB_BASES = [
   'https://fq-book.nat.netsite.cc:8043',
   'https://fq-book.netsite.cc',
 ] as const
+
+const CUSTOM_FQWEB_KEY = 'kairos:fqweb-custom-base-v2'
+const HEALTH_OK_TTL_MS = 3 * 60_000
+const HEALTH_FAIL_TTL_MS = 2 * 60_000
+let fqwebHealthCache: { ok: boolean; checkedAt: number } | undefined
+
+export function normalizeCustomFqwebBase(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  if (!trimmed) return ''
+  let url: URL
+  try { url = new URL(trimmed) } catch { throw new Error('请输入有效的 http:// 或 https:// 节点地址') }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) {
+    throw new Error('节点地址仅支持公开 HTTP/HTTPS 网址')
+  }
+  if (/^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.)/i.test(url.hostname)
+    || /\.(?:localhost|local|internal|lan|home|onion)$/i.test(url.hostname)) {
+    throw new Error('节点地址不能指向本机或内网地址')
+  }
+  return url.toString().replace(/\/+$/, '')
+}
+
+export function getCustomFqwebBase(): string {
+  try {
+    const raw = globalThis.localStorage?.getItem(CUSTOM_FQWEB_KEY) ?? ''
+    return raw ? normalizeCustomFqwebBase(raw) : ''
+  } catch {
+    return ''
+  }
+}
+
+export function setCustomFqwebBase(raw: string): string {
+  const normalized = normalizeCustomFqwebBase(raw)
+  try {
+    if (normalized) globalThis.localStorage?.setItem(CUSTOM_FQWEB_KEY, normalized)
+    else globalThis.localStorage?.removeItem(CUSTOM_FQWEB_KEY)
+  } catch { /* ignore storage restrictions */ }
+  resetFqwebHealthCache()
+  return normalized
+}
+
+export function resetFqwebHealthCache(): void {
+  fqwebHealthCache = undefined
+  preferredBases.clear()
+}
+
+function getFqwebBases(): string[] {
+  const custom = getCustomFqwebBase()
+  return custom ? [custom, ...DEFAULT_FQWEB_BASES.filter(base => base !== custom)] : [...DEFAULT_FQWEB_BASES]
+}
+
+/** 轻量检测 FQWeb 完整正文节点是否健康；异常时返回 false，避免退化为官网试读锁章。 */
+export async function checkFqwebHealth(signal?: AbortSignal, force = false): Promise<boolean> {
+  if (!force && fqwebHealthCache) {
+    const ttl = fqwebHealthCache.ok ? HEALTH_OK_TTL_MS : HEALTH_FAIL_TTL_MS
+    if (Date.now() - fqwebHealthCache.checkedAt < ttl) return fqwebHealthCache.ok
+  }
+  try {
+    await fqwebRequest('/search', { query: '诡秘之主', page: 1 }, 2_500, (raw) => {
+      const outer = obj(obj(raw)?.data)
+      const code = outer?.code
+      const hasData = obj(outer?.data) !== null || Array.isArray(outer?.data)
+      if (!hasData || (code != null && !['0', '200'].includes(String(code)))) {
+        throw new FqwebError('BAD_DATA', 'FQWeb 节点返回异常')
+      }
+      return true
+    }, signal)
+    fqwebHealthCache = { ok: true, checkedAt: Date.now() }
+    return true
+  } catch {
+    signal?.throwIfAborted()
+    fqwebHealthCache = { ok: false, checkedAt: Date.now() }
+    return false
+  }
+}
 
 const BING_SEARCH = 'https://cn.bing.com/search'
 const FANQIE_SITE = 'https://fanqienovel.com'
@@ -148,8 +222,11 @@ async function fqwebRequest<T>(
   parse: (raw: unknown) => T,
   signal?: AbortSignal,
 ): Promise<T> {
-  const preferred = preferredBases.get(path) ?? FQWEB_BASES[0]
-  const bases = [preferred, ...FQWEB_BASES.filter((base) => base !== preferred)]
+  const allBases = getFqwebBases()
+  const preferred = preferredBases.get(path)
+  const bases = preferred && allBases.includes(preferred)
+    ? [preferred, ...allBases.filter((base) => base !== preferred)]
+    : allBases
   let dataError: FqwebError | undefined
   let sawWebCors = false
   for (const base of bases) {
