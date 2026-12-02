@@ -39,6 +39,7 @@ export class AdaptiveHostLimiter {
   private inFlight = 0
   private waiters: Array<() => void> = []
   private nextSlotAt = 0
+  private cooldownUntil = 0
   private successStreak = 0
   private ewmaLatencyMs = 0
 
@@ -94,13 +95,16 @@ export class AdaptiveHostLimiter {
     }
     this.inFlight++
     try {
-      const now = Date.now()
-      const scheduled = Math.max(now, this.nextSlotAt)
-      this.nextSlotAt = scheduled + this.gapMs
-      if (scheduled > now) {
-        await abortableSleep(scheduled - now, signal)
-      }
-      signal?.throwIfAborted()
+      let cooldown: number
+      do {
+        cooldown = this.cooldownUntil
+        const now = Date.now()
+        const scheduled = Math.max(now, this.nextSlotAt, cooldown)
+        this.nextSlotAt = scheduled + this.gapMs
+        if (scheduled > now) await abortableSleep(scheduled - now, signal)
+        signal?.throwIfAborted()
+        // 429 发生前已经排好时间的请求也要重新排队。
+      } while (cooldown !== this.cooldownUntil)
     } catch (err) {
       this.release()
       throw err
@@ -138,8 +142,7 @@ export class AdaptiveHostLimiter {
     const factor = kind === 'rateLimit' ? 2.5 : 1.7
     this.gapMs = Math.min(this.maxGapMs, Math.max(120, Math.round(this.gapMs * factor)))
     if (kind === 'rateLimit') {
-      // 触发 429 时给下一个发包槽位追加短暂冷却，避免连续撞限流墙
-      this.nextSlotAt = Math.max(this.nextSlotAt, Date.now() + 800)
+      this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + 800)
     }
   }
 

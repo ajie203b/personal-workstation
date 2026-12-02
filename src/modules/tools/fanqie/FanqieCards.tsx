@@ -187,6 +187,12 @@ export function BookCard({
   )
 }
 
+function downloadSuccessRate(succeeded: number, failed: number): number | undefined {
+  const total = succeeded + failed
+  if (!total) return undefined
+  return failed ? Math.min(99.9, Math.round(succeeded / total * 1000) / 10) : 100
+}
+
 export function ProgressCard({
   job,
   processed,
@@ -205,13 +211,13 @@ export function ProgressCard({
   const running = job.phase === 'running'
   const progress = job.total ? Math.min(1, (job.phase === 'error' ? job.done : processed) / job.total) : job.phase === 'done' ? 1 : 0
   const pct = Math.round(progress * 100)
-  const successDenominator = (job.succeeded ?? 0) + job.failed
-  const successRate = successDenominator ? Math.round((job.succeeded ?? 0) / successDenominator * 100) : undefined
+  const successRate = downloadSuccessRate(job.succeeded ?? 0, job.failed + job.skipped)
   const lineRatio = job.savingFile ? null : progress
   const lineTone = job.phase === 'error' ? 'danger' : job.phase === 'done' ? 'ok' : 'primary'
+  const hasMissing = job.failed + job.skipped > 0 && processed >= job.total
   const status = job.savingFile ? '正在保存整本 ' + job.wholeBookFormat?.toUpperCase() + ' · '
     : running ? (job.wholeBookFormat ? '正在下载整本' : '正在下载')
-      : job.phase === 'paused' ? '已暂停' : job.phase === 'done' ? '下载完成' : '下载中断'
+      : job.phase === 'paused' ? '已暂停' : job.phase === 'done' ? '下载完成' : hasMissing ? '下载结束，仍有缺章' : '下载中断'
   return (
     <section className="card relative overflow-hidden p-4">
       <TopProgressLine
@@ -299,8 +305,7 @@ export function LibraryRow({
   const epubBusy = busyAction === `epub:${book.id}`
   const delBusy = busyAction === `del:${book.id}`
   const hasMissing = book.chapters.length > 0 && book.downloadedCount < book.chapterCount
-  const statsDenominator = (book.downloadStats?.succeeded ?? 0) + (book.downloadStats?.failed ?? 0)
-  const successRate = statsDenominator ? Math.round((book.downloadStats?.succeeded ?? 0) / statsDenominator * 100) : undefined
+  const successRate = downloadSuccessRate(book.downloadStats?.succeeded ?? 0, book.downloadStats?.failed ?? 0)
 
   return (
     <div className="flex gap-3 py-3">

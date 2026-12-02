@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FanqieBookInfo, FanqieChapterMeta } from '@/lib/fanqie'
 import { FqwebError, fetchFanqieBookById, fetchFanqieChapterContent } from '@/lib/fanqieFqweb'
-import { fetchReadingChapter } from '@/lib/readingRules'
+import { fetchReadingBook, fetchReadingChapter } from '@/lib/readingRules'
 import { SaveCancelledError } from '@/lib/saveFile'
 import { useFanqie } from './fanqie'
 
@@ -15,6 +15,7 @@ vi.mock('@/lib/fanqieFqweb', async (importOriginal) => ({
   fetchFanqieChapterContent: vi.fn(),
 }))
 vi.mock('@/lib/readingRules', () => ({ fetchReadingChapter: vi.fn(), fetchReadingBook: vi.fn() }))
+vi.mock('@/lib/novelSearchService', () => ({ findDynamicAlternatesForBook: async () => [] }))
 vi.mock('@/lib/fanqieExport', () => ({ saveFanqieBookFile: saveBookFile }))
 vi.mock('@/db/fanqie', () => ({
   getDownloadedItemIds: async () => new Set(saved),
@@ -44,12 +45,21 @@ function bookWithChapters(count: number): FanqieBookInfo {
   }
 }
 
+function readingSource(name: string, host: string) {
+  const base = `https://${host}.example/`
+  return {
+    bookUrl: `${base}book`,
+    source: { name, base, searchUrl: '/search?q={{key}}', search: {}, detail: {}, toc: {}, chapter: {}, requestGapMs: 500 },
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(0)
   fetchChapter.mockReset()
   vi.mocked(fetchFanqieBookById).mockReset()
   saveBookFile.mockReset().mockResolvedValue('下载目录')
+  vi.mocked(fetchReadingBook).mockReset()
   vi.mocked(fetchReadingChapter).mockReset()
   saved.clear()
   saveBatches.length = 0
@@ -159,6 +169,125 @@ it('永久章节错误不重复请求，保留明确失败原因并允许续传'
 
   expect(fetchChapter).toHaveBeenCalledTimes(1)
   expect(useFanqie.getState().job).toMatchObject({ phase: 'error', failed: 1, retried: 0, failureKind: 'notFound' })
+})
+
+it('主源连续超时且备用目录缺少公告时，保留缺章并下载后续正文', async () => {
+  const primary = readingSource('主源', 'primary')
+  const backup = readingSource('备用源', 'backup')
+  const book = {
+    ...bookWithChapters(15),
+    readingSource: primary,
+    alternates: [{ bookId: 'backup', title: '测试书', author: '作者', readingSource: backup }],
+  }
+  book.chapters[0].title = '祝大家新年快乐'
+  book.chapters[1].title = '请假公告'
+  book.chapters[2].title = '更新通知'
+  vi.mocked(fetchReadingBook).mockResolvedValue({
+    ...book, bookId: 'backup', readingSource: backup, alternates: undefined,
+    chapters: book.chapters.slice(3).map(chapter => ({ ...chapter, itemId: `backup-${chapter.itemId}` })),
+  })
+  vi.mocked(fetchReadingChapter).mockImplementation(async source => {
+    if (source.base === primary.source.base) throw new Error('书源请求超时')
+    return chapterContent
+  })
+
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(saved).toEqual(new Set(book.chapters.slice(3).map(chapter => chapter.itemId)))
+  expect(useFanqie.getState().job).toMatchObject({
+    phase: 'error', done: 12, failed: 3, fallbacks: 12,
+    error: expect.stringContaining('3 章'),
+  })
+  const primaryCalls = vi.mocked(fetchReadingChapter).mock.calls.filter(([source]) => source.base === primary.source.base)
+  expect(primaryCalls.length).toBeLessThan(book.chapters.length)
+})
+
+it('备用源触发限流后使用其余可用来源下载', async () => {
+  const primary = readingSource('主源', 'primary')
+  const limited = readingSource('限流源', 'limited')
+  const healthy = readingSource('可用源', 'healthy')
+  const book = {
+    ...bookWithChapters(24),
+    readingSource: primary,
+    alternates: [
+      { bookId: 'limited', title: '测试书', author: '作者', readingSource: limited },
+      { bookId: 'healthy', title: '测试书', author: '作者', readingSource: healthy },
+    ],
+  }
+  vi.mocked(fetchReadingBook).mockImplementation(async item => ({
+    ...book, bookId: item.bookId, readingSource: item.readingSource, alternates: undefined,
+    chapters: book.chapters.map(chapter => ({ ...chapter, itemId: `${item.bookId}-${chapter.itemId}` })),
+  }))
+  vi.mocked(fetchReadingChapter).mockImplementation(async source => {
+    if (source.base === primary.source.base) throw new Error('书源请求失败（HTTP 404）')
+    if (source.base === limited.source.base) throw new FqwebError('RATE_LIMITED', '书源请求过多')
+    return chapterContent
+  })
+
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 24, failed: 0, fallbacks: 24 })
+  const limitedCalls = vi.mocked(fetchReadingChapter).mock.calls.filter(([source]) => source.base === limited.source.base)
+  expect(limitedCalls).toHaveLength(1)
+  expect(saveBatches.reduce((total, size) => total + size, 0)).toBe(24)
+})
+
+it('主源超时后，两条健康备用源仍能以平均 50 章每秒下载长篇', async () => {
+  const primary = readingSource('主源', 'primary')
+  const backupA = readingSource('备用源 A', 'backup-a')
+  const backupB = readingSource('备用源 B', 'backup-b')
+  const book = {
+    ...bookWithChapters(360), readingSource: primary,
+    alternates: [
+      { bookId: 'backup-a', title: '测试书', readingSource: backupA },
+      { bookId: 'backup-b', title: '测试书', readingSource: backupB },
+    ],
+  }
+  vi.mocked(fetchReadingBook).mockImplementation(async item => ({
+    ...book, bookId: item.bookId, readingSource: item.readingSource, alternates: undefined,
+    chapters: book.chapters.map(chapter => ({ ...chapter, itemId: `${item.bookId}-${chapter.itemId}` })),
+  }))
+  const downloadedByHost = new Map<string, number>()
+  vi.mocked(fetchReadingChapter).mockImplementation(async source => {
+    await wait(250)
+    if (source.base === primary.source.base) throw new Error('书源请求超时')
+    downloadedByHost.set(source.base, (downloadedByHost.get(source.base) ?? 0) + 1)
+    return chapterContent
+  })
+
+  const finishedAt = useFanqie.getState().start(book, book.chapters).then(() => Date.now())
+  await vi.runAllTimersAsync()
+  const duration = await finishedAt
+
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 360, failed: 0 })
+  expect(saved.size).toBe(360)
+  expect(downloadedByHost.get(backupA.source.base)).toBeGreaterThan(100)
+  expect(downloadedByHost.get(backupB.source.base)).toBeGreaterThan(100)
+  expect(saved.size / (duration / 1000)).toBeGreaterThan(50)
+  expect(useFanqie.getState().job?.chaptersPerSec).toBeGreaterThan(50)
+})
+
+it('只有一个网页书源时，偶发限流退避后能自动继续', async () => {
+  const book = { ...bookWithChapters(8), readingSource: readingSource('主源', 'primary') }
+  const requestTimes: number[] = []
+  vi.mocked(fetchReadingChapter)
+    .mockImplementation(async () => {
+      requestTimes.push(Date.now())
+      if (requestTimes.length === 1) throw new FqwebError('RATE_LIMITED', '书源请求过多')
+      return chapterContent
+    })
+
+  const run = useFanqie.getState().start(book, book.chapters)
+  await vi.runAllTimersAsync()
+  await run
+
+  expect(saved).toEqual(new Set(book.chapters.map(chapter => chapter.itemId)))
+  expect(requestTimes[1] - requestTimes[0]).toBeGreaterThanOrEqual(800)
+  expect(useFanqie.getState().job).toMatchObject({ phase: 'done', done: 8, failed: 0, retried: 1 })
 })
 
 it('备用目录可用中文章节号匹配阿拉伯数字章节并继续下载', async () => {
