@@ -1,5 +1,11 @@
 # 更新记录
 
+## v4.1.32 · 2026年12月3日
+
+- fix(tauri): move private capabilities out of public build
+
+安卓版本码为 136。
+
 ## v4.1.31 · 2026年12月3日
 
 - fix(tauri): use static command slices in build.rs for E0597
