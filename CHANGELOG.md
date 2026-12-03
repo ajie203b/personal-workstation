@@ -1,5 +1,11 @@
 # 更新记录
 
+## v4.1.31 · 2026年12月3日
+
+- fix(tauri): use static command slices in build.rs for E0597
+
+安卓版本码为 135。
+
 ## v4.1.30 · 2026年12月3日
 
 - feat: complete workstation overhaul (Phases 1-5)
