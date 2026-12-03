@@ -1,0 +1,1 @@
+function i(t,r){if(!(t instanceof Error))return r;const{name:o,message:e}=t;return o==="NotReadableError"||/requested file could not be read/i.test(e)?"无法读取文件。请先保存到本机，再重新选取。":o==="TimeoutError"||/timed?\s*out|timeout/i.test(e)?"请求超时。请检查网络后重试。":/failed to fetch|networkerror|load failed/i.test(e)?"无法连接。请检查网络后重试。":/[\u3400-\u9fff]/.test(e)?e:r}export{i as t};
