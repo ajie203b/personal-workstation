@@ -72,7 +72,7 @@ describe('OverlayAnswer：推理失败显示标记并可重试（回归）', () 
     expect(btn.textContent).toContain('46')
     expect(btn.style.left).toBe('8px')
     expect(btn.style.maxWidth).toBe('300px')
-    expect(onMeasure).toHaveBeenCalledWith('k1', expect.any(Number))
+    expect(onMeasure).toHaveBeenCalledWith('k1', expect.any(Number), expect.any(Number))
   })
 })
 

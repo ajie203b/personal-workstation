@@ -45,7 +45,7 @@ export function TopProgressLine({
     >
       {determinate ? (
         <div
-          className={cn('h-full w-full origin-left transition-transform duration-200 ease-out', barColor)}
+          className={cn('h-full w-full origin-left transition-transform duration-[var(--dur-2)] ease-out', barColor)}
           style={{ transform: `scaleX(${clamped})` }}
         />
       ) : (

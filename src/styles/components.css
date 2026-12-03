@@ -165,19 +165,7 @@ select:focus-visible {
 
 :where(.lucide[stroke-width="2"]) { stroke-width: 1.85; }
 
-/* 自有工具共用描边和透明底，品牌图保留原色。 */
-[data-tool-icon] { color: var(--tool-tint); }
-[data-tool-icon="pdf"] { --tool-tint: #b44752; }
-[data-tool-icon="math"] { --tool-tint: #356bac; }
-[data-tool-icon="idphoto"] { --tool-tint: #23799b; }
-[data-tool-icon="ocr"] { --tool-tint: #247b65; }
-[data-tool-icon="qr"] { --tool-tint: #56589b; }
-[data-tool-icon="ip"] { --tool-tint: #257786; }
-[data-tool-icon="article"] { --tool-tint: #946319; }
-[data-tool-icon="report"] { --tool-tint: #775598; }
-[data-tool-icon="media"] { --tool-tint: #94557e; }
-[data-tool-icon="novel"] { --tool-tint: #34687d; }
-.dark [data-tool-icon] { color: color-mix(in srgb, var(--tool-tint) 50%, white); }
+/* 工具图标采用谷歌四色构图令牌，保留各色通道原色，不统一染色覆盖 */
 
 .tool-list-card {
   position: relative;
@@ -202,9 +190,6 @@ select:focus-visible {
     background: var(--primary-soft);
     transform: translate(1.5px, -1.5px);
   }
-}
-@media (any-pointer: coarse) {
-  .tool-category-filter button { min-height: 44px; min-width: 44px; }
 }
 .tool-icon-tile {
   background: var(--surface-2);
@@ -339,23 +324,34 @@ select:focus-visible {
 .select-menu-open { animation: select-in var(--dur-2) var(--ease-soft-spring) both; }
 .select-menu-closed { animation: select-out var(--dur-1) var(--ease-standard) both; }
 
-/* 弹层与抽屉 */
+/* 弹层与抽屉：进场走可打断 transition + @starting-style，退场走短 animation 供 Radix Presence 等待卸载 */
 .modal-backdrop {
   opacity: var(--sheet-opacity, 1);
   transition: opacity var(--dur-2) var(--ease-standard);
 }
 .modal-backdrop[data-state='open']:not([data-drag-motion]) {
-  animation: fade-in var(--dur-2) var(--ease-standard);
+  @starting-style {
+    opacity: 0;
+  }
 }
 .modal-backdrop[data-state='closed'] {
   animation: modal-backdrop-out var(--dur-2) var(--ease-standard) both;
 }
 @keyframes modal-backdrop-out {
-  from { opacity: var(--sheet-opacity, 1); }
   to { opacity: 0; }
 }
+.dialog-panel {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--dur-2) var(--ease-standard),
+    transform var(--dur-2) var(--ease-standard);
+}
 .dialog-panel[data-state='open']:not([data-drag-motion]) {
-  animation: scale-in var(--dur-2) var(--ease-standard);
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 .dialog-panel[data-state='closed'] {
   animation: dialog-out var(--dur-1) var(--ease-standard) both;
@@ -382,18 +378,17 @@ select:focus-visible {
 .sheet-panel {
   --sheet-travel: translateX(100%);
   transform: translateX(var(--sheet-offset, 0px));
-  transition: transform var(--dur-2) var(--ease-standard);
+  transition: transform var(--dur-3) var(--ease-standard);
 }
 .sheet-panel[data-state='open']:not([data-drag-motion]) {
-  animation: sheet-in var(--dur-3) var(--ease-standard);
+  @starting-style {
+    transform: var(--sheet-travel);
+  }
 }
 .sheet-panel[data-state='closed'] {
   animation: sheet-out var(--dur-2) var(--ease-standard) both;
 }
 [data-drag-motion='dragging'] { transition: none !important; }
-@keyframes sheet-in {
-  from { transform: var(--sheet-travel); }
-}
 @keyframes sheet-out {
   to { transform: var(--sheet-travel); }
 }
@@ -401,10 +396,13 @@ select:focus-visible {
   .sheet-panel, .mobile-dialog-sheet {
     --sheet-travel: translateY(100%);
     transform: translateY(var(--sheet-offset, 0px));
-    transition: transform var(--dur-2) var(--ease-standard);
+    transition: transform var(--dur-3) var(--ease-standard);
   }
   .mobile-dialog-sheet[data-state='open']:not([data-drag-motion]) {
-    animation: sheet-in var(--dur-3) var(--ease-standard);
+    @starting-style {
+      opacity: 1;
+      transform: var(--sheet-travel);
+    }
   }
   .mobile-dialog-sheet[data-state='closed'] {
     animation: sheet-out var(--dur-2) var(--ease-standard) both;

@@ -17,7 +17,7 @@ export function columnExpression(rawRows: string[]): string | null {
 }
 
 /** 竖式优先识别两行；解析不确定或分行失败时保留完整笔迹的识别结果。 */
-export type InkRecognition = RecognizeOutput & { incompleteSystem?: boolean }
+export type InkRecognition = RecognizeOutput & { issue?: 'system' | 'column' }
 
 export async function recognizeInk(strokes: Stroke[], charHeight: number, recognize: (ink: Stroke[]) => Promise<RecognizeOutput>): Promise<InkRecognition> {
   const system = systemRows(strokes, charHeight)
@@ -59,8 +59,14 @@ export async function recognizeInk(strokes: Stroke[], charHeight: number, recogn
   const out = await recognize(strokes)
   if (system) {
     const completeEnvironment = /\\begin\{(?:cases|array|aligned|gathered)\}/.test(out.latex) && (out.latex.match(/\\\\/g) ?? []).length >= system.rows.length - 1
-    if (!completeEnvironment) return { ...out, latex: partialRows.length === system.rows.length ? partialRows.join('\n') : out.latex, incompleteSystem: true }
+    if (!completeEnvironment) return { ...out, latex: partialRows.length === system.rows.length ? partialRows.join('\n') : out.latex, issue: 'system' }
     return out
   }
-  return { ...out, latex: column ? out.latex : recoverTrailingEquals(out.latex, Boolean(detectTrailingEquals(strokes, charHeight))) }
+  if (column) {
+    const compact = normalizeLatex(out.latex).replace(/\s+/g, '').replace(/=$/, '')
+    const rows = compact.split(/(?<!^)(?=[+-]|\\(?:times|div|cdot))/)
+    const latex = rows.length === column.rows.length ? columnExpression(rows) : null
+    return latex ? { ...out, latex } : { ...out, issue: 'column' }
+  }
+  return { ...out, latex: recoverTrailingEquals(out.latex, Boolean(detectTrailingEquals(strokes, charHeight))) }
 }

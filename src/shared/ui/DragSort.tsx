@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { closestCenter, DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, useSortable, type SortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { GripVertical } from 'lucide-react'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/cn'
 import { SORT_DURATION, SORT_EASING, SORT_TRANSITION } from '@/lib/sortMotion'
@@ -74,9 +75,18 @@ export function DragSort({ ids, strategy, onMove, renderOverlay, children }: {
     useSensor(TouchSensor, { activationConstraint: { delay: 320, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
+  const position = (id: string | number) => ids.indexOf(String(id)) + 1
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter}
-      accessibility={{ screenReaderInstructions: { draggable: '长按后拖动排序。键盘按空格提起，方向键移动，再按空格放下，Escape 取消。' } }}
+      accessibility={{
+        screenReaderInstructions: { draggable: '长按后拖动排序。键盘按空格提起，方向键移动，再按空格放下，Escape 取消。' },
+        announcements: {
+          onDragStart: ({ active }) => '已提起第 ' + position(active.id) + ' 项。',
+          onDragOver: ({ over }) => over ? '移至第 ' + position(over.id) + ' 项。' : '当前没有可放置位置。',
+          onDragEnd: ({ over }) => over ? '已放在第 ' + position(over.id) + ' 项。' : '已放回原位。',
+          onDragCancel: () => '已取消拖动。',
+        },
+      }}
       onDragStart={({ active }) => { suppressUntil.current = Infinity; if (renderOverlay) setActiveId(String(active.id)); haptic('medium') }}
       onDragCancel={() => { suppressUntil.current = Date.now() + 350; if (renderOverlay) setActiveId(null) }}
       onDragEnd={({ active, over }) => {
@@ -118,19 +128,19 @@ export function DragSort({ ids, strategy, onMove, renderOverlay, children }: {
   )
 }
 
-export function DragSortItem({ id, children, className, label, tabIndex, as: Tag = 'div' }: {
-  id: string; children: ReactNode; className?: string; label?: string; tabIndex?: number; as?: 'li' | 'div'
+export function DragSortItem({ id, children, className, label, tabIndex, handleLabel, flipId, as: Tag = 'div' }: {
+  id: string; children: ReactNode; className?: string; label?: string; tabIndex?: number; as?: 'li' | 'div'; handleLabel?: string; flipId?: string
 }) {
   const hasOverlay = useContext(DragOverlayContext)
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, transition: SORT_TRANSITION })
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, transition: SORT_TRANSITION })
   const layoutTransition = hasOverlay ? (transition ?? 'transform 0ms') : `transform ${SORT_DURATION}ms ${SORT_EASING}`
   return (
-    <Tag ref={setNodeRef} {...attributes} {...listeners} tabIndex={tabIndex ?? attributes.tabIndex} role={Tag === 'li' ? 'listitem' : label ? 'group' : undefined} aria-label={label}
-      data-sortable={id} data-dragging={isDragging || undefined}
+    <Tag ref={setNodeRef} {...(!handleLabel ? { ...attributes, ...listeners, tabIndex: tabIndex ?? attributes.tabIndex } : {})} role={Tag === 'li' ? 'listitem' : label ? 'group' : undefined} aria-label={label}
+      data-sortable={id} data-flip-id={flipId} data-dragging={isDragging || undefined}
       onContextMenu={e => e.preventDefault()}
       className={cn(
-        'relative select-none outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-[14px]',
-        'cursor-grab active:cursor-grabbing',
+        'relative select-none outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md',
+        !handleLabel && 'cursor-grab active:cursor-grabbing',
         isDragging && (hasOverlay ? 'opacity-0' : 'z-30 shadow-xl ring-1 ring-primary/15 cursor-grabbing'),
         className,
       )}
@@ -145,6 +155,10 @@ export function DragSortItem({ id, children, className, label, tabIndex, as: Tag
         willChange: isDragging ? 'transform' : undefined,
         WebkitTouchCallout: 'none',
       }}>
+      {handleLabel && <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={handleLabel}
+        className="grid size-9 shrink-0 touch-manipulation place-items-center rounded-lg text-on-surface-2 hover:bg-surface-3 cursor-grab active:cursor-grabbing">
+        <GripVertical size={16} aria-hidden />
+      </button>}
       {children}
     </Tag>
   )

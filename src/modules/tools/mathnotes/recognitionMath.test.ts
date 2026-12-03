@@ -46,6 +46,9 @@ it('竖式优先逐行识别；无法可靠解析时回退整块识别', async (
   const fallback = await recognizeInk(strokes, 40, async () => ({ latex: ++calls === 1 ? '123' : calls === 2 ? '45' : '123+45=', confidence: .8, ms: 10 }))
   expect(fallback.latex).toBe('123+45=')
   expect(calls).toBe(3)
+  calls = 0
+  const incomplete = await recognizeInk(strokes, 40, async () => ({ latex: ++calls === 1 ? '123' : calls === 2 ? '45' : '1=', confidence: .8, ms: 10 }))
+  expect(computeRecognized(incomplete)).toMatchObject({ kind: 'error', message: expect.stringContaining('竖式') })
 })
 
 

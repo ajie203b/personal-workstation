@@ -134,10 +134,10 @@ export function AiQuotaPage() {
     <header className="flex items-center md:items-start gap-3">
       <div className="flex-1 min-w-0">
         <h1 className="hidden md:block text-xl font-bold">模型额度</h1>
-        <p className="text-[12.5px] md:text-sm md:mt-1 text-on-surface-2">记录会员和 API 额度，安排使用与续费</p>
+        <p className="text-caption md:text-sm md:mt-1 text-on-surface-2">记录会员和 API 额度，安排使用与续费</p>
       </div>
       <Button variant="primary" size="sm" onClick={() => { setDraft(blank()); setEditing(false); setError('') }}>
-        <Plus size={15} />添加
+        <Plus size={16} />添加
       </Button>
     </header>
     <p className="hidden md:block text-xs text-on-surface-2">数据由你手动填写和更新，保存在本机并随应用备份；无需填写 API 密钥。长按卡片可调整顺序。</p>
@@ -176,11 +176,11 @@ export function AiQuotaPage() {
     <DragSort ids={orderedEntries.map(entry => entry.id)} strategy={rectSwappingStrategy} onMove={moveEntry}
       renderOverlay={id => {
         const entry = orderedEntries.find(item => item.id === id)
-        return entry ? <div data-quota-overlay aria-hidden="true" className="h-full overflow-hidden rounded-[20px] shadow-xl ring-1 ring-primary/15"><QuotaCard entry={entry} onEdit={() => {}} onDelete={() => {}} overlay /></div> : null
+        return entry ? <div data-quota-overlay aria-hidden="true" className="h-full overflow-hidden rounded-lg shadow-xl ring-1 ring-primary/15"><QuotaCard entry={entry} onEdit={() => {}} onDelete={() => {}} overlay /></div> : null
       }}>
       <div className="grid auto-rows-fr grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{orderedEntries.map(entry => <DragSortItem key={entry.id} id={entry.id} label={`拖动排序 ${entry.name}`} className="h-full min-w-0"><QuotaCard entry={entry} hasRenewTask={activeRenewTitles.has(quotaRenewTaskTitle(entry.name))} onAdjust={(delta) => void adjustNumeric(entry, delta)} onRenewTask={() => void createRenewTask(entry)} onEdit={() => { setDraft({ ...entry }); setEditing(true); setError(''); document.getElementById('main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' }); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onDelete={() => setPendingDelete(entry)} onReadNote={() => setNoteEntry(entry)} /></DragSortItem>)}</div>
     </DragSort>
-    <p className="md:hidden text-[11px] text-on-surface-2/80 text-center pt-1">数据保存在本机并随备份同步 · 长按卡片可排序</p>
+    <p className="md:hidden text-xs text-on-surface-2/80 text-center pt-1">数据保存在本机并随备份同步 · 长按卡片可排序</p>
     {noteEntry && <Dialog open onOpenChange={() => setNoteEntry(null)} title="备注">
       <p className="mb-2 text-sm font-medium [overflow-wrap:anywhere]">{noteEntry.name}</p>
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{noteEntry.note}</p>
@@ -220,7 +220,7 @@ function QuotaCard({ entry, hasRenewTask = false, onEdit, onDelete, onReadNote, 
     <div className="flex items-start gap-3">
       <BrandIcon name={entry.name} provider={entry.provider} />
       <div className="min-w-0 flex-1"><h2 className="font-semibold leading-5 break-words">{entry.name}</h2><p className="mt-1 text-xs text-on-surface-2 break-words">{metadata}</p></div>
-      <div className="flex shrink-0"><button type="button" tabIndex={overlay ? -1 : undefined} aria-label={`编辑 ${entry.name}`} onClick={onEdit} className="p-2 rounded-lg text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"><Pencil size={15} /></button><button type="button" tabIndex={overlay ? -1 : undefined} aria-label={`删除 ${entry.name}`} onClick={onDelete} className="p-2 rounded-lg text-on-surface-2 hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"><Trash2 size={15} /></button></div>
+      <div className="flex shrink-0"><button type="button" tabIndex={overlay ? -1 : undefined} aria-label={`编辑 ${entry.name}`} onClick={onEdit} className="p-2 rounded-lg text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"><Pencil size={16} /></button><button type="button" tabIndex={overlay ? -1 : undefined} aria-label={`删除 ${entry.name}`} onClick={onDelete} className="p-2 rounded-lg text-on-surface-2 hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"><Trash2 size={16} /></button></div>
     </div>
     {mode === 'balance' && (
       <div className="flex items-end justify-between gap-2">
@@ -232,28 +232,28 @@ function QuotaCard({ entry, hasRenewTask = false, onEdit, onDelete, onReadNote, 
         </div>
         {!overlay && onAdjust && entry.balance != null && (
           <div className="inline-flex items-center gap-1 shrink-0">
-            <button type="button" aria-label={`减少 ${stepValue} 余额`} title={`-${stepValue}`} onClick={() => onAdjust(-stepValue)} className="grid place-items-center size-7 rounded-lg border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"><Minus size={13} /></button>
-            <button type="button" aria-label={`增加 ${stepValue} 余额`} title={`+${stepValue}`} onClick={() => onAdjust(stepValue)} className="grid place-items-center size-7 rounded-lg border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"><Plus size={13} /></button>
+            <button type="button" aria-label={`减少 ${stepValue} 余额`} title={`-${stepValue}`} onClick={() => onAdjust(-stepValue)} className="grid place-items-center size-7 rounded-lg border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"><Minus size={16} /></button>
+            <button type="button" aria-label={`增加 ${stepValue} 余额`} title={`+${stepValue}`} onClick={() => onAdjust(stepValue)} className="grid place-items-center size-7 rounded-lg border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"><Plus size={16} /></button>
           </div>
         )}
       </div>
     )}
     {mode === 'quota' && (summary ? <div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><p className="min-w-0 break-words"><span className="text-xs text-on-surface-2">剩余 </span><span className="font-bold tabular-nums">{number(summary.remaining)}</span> <span className="text-sm text-on-surface-2">{entry.unit}</span></p><div className="flex items-center gap-1.5"><p className="text-xs text-on-surface-2 tabular-nums">已用 {number(entry.used!)} / {number(entry.total!)}</p>{!overlay && onAdjust && <span className="inline-flex items-center gap-0.5"><button type="button" aria-label={`减少已用 ${stepValue}`} title={`已用 -${stepValue}`} onClick={() => onAdjust(-stepValue)} className="grid place-items-center size-6 rounded-md border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface cursor-pointer"><Minus size={11} /></button><button type="button" aria-label={`增加已用 ${stepValue}`} title={`已用 +${stepValue}`} onClick={() => onAdjust(stepValue)} className="grid place-items-center size-6 rounded-md border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface cursor-pointer"><Plus size={11} /></button></span>}</div></div>
-      <div className="mt-2 h-2 rounded-full bg-surface-3 overflow-hidden" role="progressbar" aria-label={`${entry.name} 已用额度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(summary.percent)}><div className={`h-full rounded-full transition-[width] duration-300 ${barTone}`} style={{ width: `${summary.percent}%` }} /></div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><p className="min-w-0 break-words"><span className="text-xs text-on-surface-2">剩余 </span><span className="font-bold tabular-nums">{number(summary.remaining)}</span> <span className="text-sm text-on-surface-2">{entry.unit}</span></p><div className="flex items-center gap-1.5"><p className="text-xs text-on-surface-2 tabular-nums">已用 {number(entry.used!)} / {number(entry.total!)}</p>{!overlay && onAdjust && <span className="inline-flex items-center gap-0.5"><button type="button" aria-label={`减少已用 ${stepValue}`} title={`已用 -${stepValue}`} onClick={() => onAdjust(-stepValue)} className="grid place-items-center size-6 rounded-md border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface cursor-pointer"><Minus size={16} /></button><button type="button" aria-label={`增加已用 ${stepValue}`} title={`已用 +${stepValue}`} onClick={() => onAdjust(stepValue)} className="grid place-items-center size-6 rounded-md border border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface cursor-pointer"><Plus size={16} /></button></span>}</div></div>
+      <div className="mt-2 h-2 rounded-full bg-surface-3 overflow-hidden" role="progressbar" aria-label={`${entry.name} 已用额度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(summary.percent)}><div className={`h-full w-full origin-left rounded-full transition-transform duration-[var(--dur-3)] ${barTone}`} style={{ transform: 'scaleX(' + summary.percent / 100 + ')' }} /></div>
       {summary.exceeded && <p className="mt-1 text-xs font-medium text-danger">已超过记录的总额度</p>}
     </div> : <p className="text-sm text-on-surface-2">{entry.total != null ? `总额度 ${number(entry.total)} ${entry.unit}` : entry.used != null ? `已用 ${number(entry.used)} ${entry.unit}` : '尚未填写额度'}</p>)}
     <footer className="mt-auto grid grid-cols-1 gap-2">
       {(entry.expiresAt || (mode !== 'none' && entry.resetAt)) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-outline pt-3">
-        {entry.expiresAt && <div className="flex items-center gap-2 text-sm"><CalendarDays size={15} className={expiry?.tone === 'expired' || expiry?.tone === 'soon' ? 'text-danger' : 'text-primary'} /><span className="font-medium tabular-nums">{entry.expiresAt}</span>{expiry && <span className={expiry.tone === 'expired' || expiry.tone === 'soon' ? 'text-xs font-semibold text-danger' : 'text-xs text-on-surface-2'}>{expiry.text}</span>}</div>}
+        {entry.expiresAt && <div className="flex items-center gap-2 text-sm"><CalendarDays size={16} className={expiry?.tone === 'expired' || expiry?.tone === 'soon' ? 'text-danger' : 'text-primary'} /><span className="font-medium tabular-nums">{entry.expiresAt}</span>{expiry && <span className={expiry.tone === 'expired' || expiry.tone === 'soon' ? 'text-xs font-semibold text-danger' : 'text-xs text-on-surface-2'}>{expiry.text}</span>}</div>}
         {!overlay && onRenewTask && (expiry?.tone === 'soon' || expiry?.tone === 'expired') && (
           <button
             type="button"
             disabled={hasRenewTask}
             onClick={onRenewTask}
             className={hasRenewTask
-              ? 'inline-flex items-center gap-1 h-6 px-2 rounded-full bg-surface-3 text-on-surface-2 text-[11px] font-medium cursor-default'
-              : 'inline-flex items-center gap-1 h-6 px-2 rounded-full bg-danger/10 text-danger text-[11px] font-medium hover:bg-danger/18 transition-colors cursor-pointer'}
+              ? 'inline-flex items-center gap-1 h-6 px-2 rounded-full bg-surface-3 text-on-surface-2 text-xs font-medium cursor-default'
+              : 'inline-flex items-center gap-1 h-6 px-2 rounded-full bg-danger/10 text-danger text-xs font-medium hover:bg-danger/18 transition-colors cursor-pointer'}
           >
             {hasRenewTask ? <><Check size={11.5} /> 已设提醒</> : <><BellPlus size={11.5} /> 转续费任务</>}
           </button>
@@ -272,7 +272,7 @@ function QuotaCard({ entry, hasRenewTask = false, onEdit, onDelete, onReadNote, 
 
 function BrandIcon({ name, provider, compact = false }: { name: string; provider: string; compact?: boolean }) {
   const brand = quotaBrand(name, provider)
-  return <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-[13px] bg-[#FAFBFD] shadow-[0_4px_12px_-5px_rgba(15,23,42,0.18),0_0_0_1px_rgba(15,23,42,0.07)] overflow-hidden ${compact ? 'h-10 w-10' : 'h-11 w-11'}`}>
+  return <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-md bg-[#FAFBFD] shadow-[0_4px_12px_-5px_rgba(15,23,42,0.18),0_0_0_1px_rgba(15,23,42,0.07)] overflow-hidden ${compact ? 'h-10 w-10' : 'h-11 w-11'}`}>
     {brand ? <img alt="" className={brand === 'lobe-xiaomimimo' ? 'h-9 w-9 object-contain' : 'h-7 w-7 object-contain'} src={`${import.meta.env.BASE_URL}brands/${brand}.svg`} /> : <span className="text-base font-bold text-slate-600">{provider.slice(0, 1).toUpperCase()}</span>}
   </span>
 }

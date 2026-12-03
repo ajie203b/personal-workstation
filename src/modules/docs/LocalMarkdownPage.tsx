@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ArrowLeft, ArrowUp, Check, ExternalLink, FileText, Folder, FolderOpen, FolderInput, ListTree, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, RefreshCw, Settings2 } from 'lucide-react'
-import { isTauri } from '@/lib/native'
+import { isMainWindow, isTauri } from '@/lib/native'
 import { fileName, parentPath, localFileKind, localLink, localMarkdown, type LocalDocument, type LocalFolder } from '@/lib/localMarkdown'
 import { openExternal } from '@/lib/links'
 import { cn } from '@/lib/cn'
@@ -50,7 +50,8 @@ export function LocalMarkdownPage() {
   const [folder, setFolder] = useState<LocalFolder | null>(null)
   const [doc, setDoc] = useState<LocalDocument | null>(null)
   const kind = doc ? localFileKind(doc.path) : undefined
-  const editable = kind === 'md' || kind === 'text' || kind === 'html'
+  const mainWindow = isMainWindow()
+  const editable = mainWindow && (kind === 'md' || kind === 'text' || kind === 'html')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [sideOpen, setSideOpen] = useState(true)
@@ -440,39 +441,39 @@ export function LocalMarkdownPage() {
   return <div className="local-markdown h-full min-h-0 flex flex-col bg-surface text-on-surface">
     <header className="h-12 shrink-0 flex items-center gap-1 border-b border-outline/70 px-2">
       <button className={iconButton} title={trail.length ? '返回上一份文件' : '返回文档工作站'} aria-label={trail.length ? '返回上一份文件' : '返回文档工作站'} onClick={() => void leavePage()}><ArrowLeft size={17} /></button>
-      <button className={iconButton} title={sideOpen ? '收起侧栏' : '展开侧栏'} aria-label={sideOpen ? '收起侧栏' : '展开侧栏'} onClick={() => setSideOpen(v => !v)}>{sideOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
-      <span className="ml-1 flex-1 min-w-0 truncate text-[13px] text-on-surface-2" title={file || folder?.directory}>
+      <button className={iconButton} title={sideOpen ? '收起侧栏' : '展开侧栏'} aria-label={sideOpen ? '收起侧栏' : '展开侧栏'} onClick={() => setSideOpen(v => !v)}>{sideOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}</button>
+      <span className="ml-1 flex-1 min-w-0 truncate text-caption text-on-surface-2" title={file || folder?.directory}>
         {file ? fileName(file) : '本地文档'}
         {editing && <span className={cn('ml-2', saveState === 'error' ? 'text-danger' : saveState === 'saved' ? 'text-on-surface-2' : 'text-primary')}>{saveState === 'saving' ? '保存中…' : saveState === 'unsaved' ? '未保存' : saveState === 'error' ? '保存失败' : '已保存到原文件'}</span>}
       </span>
-      {!file && <>
+      {!file && mainWindow && <>
         <Button size="sm" disabled={picking} aria-label="打开本地文件" onClick={() => void pick(false)}><FileText size={16} /><span className="hidden sm:inline">打开文件</span></Button>
         <Button size="sm" disabled={picking} aria-label="打开本地文件夹" onClick={() => void pick(true)}><FolderOpen size={16} /><span className="hidden sm:inline">打开文件夹</span></Button>
       </>}
       {doc && !loading && editable && (editing
         ? <Button size="icon" variant="primary" title="完成编辑（Ctrl+S 立即保存）" aria-label="完成编辑" onClick={() => void finishEditing()}><Check size={16} /></Button>
         : <Button size="icon" title="编辑原文件，修改直接写回磁盘" aria-label="编辑文档" onClick={startEditing}><PenLine size={16} /></Button>)}
-      {file && localFileKind(file) && !['md', 'text', 'html'].includes(localFileKind(file)!) && !loading && <Button size="sm" onClick={() => void localMarkdown.openWith(file).catch(e => toast(String(e)))}><ExternalLink size={15} />用其他应用编辑</Button>}
+      {file && localFileKind(file) && (!mainWindow || !editable) && !loading && <Button size="sm" onClick={() => void localMarkdown.openWith(file).catch(e => toast(String(e)))}><ExternalLink size={16} />用其他应用编辑</Button>}
       <Button size="icon" state={refresh.state} disabled={!file && !folder} title="刷新文档和文件夹" aria-label="刷新文档" onClick={() => void refreshDocument()}><RefreshCw size={16} /></Button>
-      {kind === 'md' && !loading && !editing && <button className={cn(iconButton, annotationsOpen && 'bg-surface-3')} title="批注与评论" aria-label="批注与评论" aria-expanded={annotationsOpen} onClick={() => setAnnotationsOpen(v => !v)}><MessageSquareText size={17} /></button>}
-      {doc && <button className={cn(iconButton, settings && 'bg-surface-3', editing && 'opacity-40')} disabled={editing} title="阅读设置" aria-label="阅读设置" aria-controls="reader-settings" aria-expanded={settings} onClick={() => setSettings(v => !v)}><Settings2 size={17} /></button>}
+      {kind === 'md' && !loading && !editing && <button className={cn(iconButton, annotationsOpen && 'bg-surface-3')} title="批注与评论" aria-label="批注与评论" aria-expanded={annotationsOpen} onClick={() => setAnnotationsOpen(v => !v)}><MessageSquareText size={16} /></button>}
+      {doc && <button className={cn(iconButton, settings && 'bg-surface-3', editing && 'opacity-40')} disabled={editing} title="阅读设置" aria-label="阅读设置" aria-controls="reader-settings" aria-expanded={settings} onClick={() => setSettings(v => !v)}><Settings2 size={16} /></button>}
     </header>
     <div className="flex-1 min-h-0 flex relative">
       {sideOpen && <aside className="w-64 max-w-[82vw] shrink-0 flex flex-col border-r border-outline/70 bg-surface absolute inset-y-0 left-0 z-10 shadow-lg md:static md:shadow-none" aria-label="文档导航">
         <div className="grid grid-cols-2 border-b border-outline/70 px-3" role="tablist" aria-label="侧栏内容">
-          {(['files', 'outline'] as const).map(value => <button key={value} role="tab" aria-selected={tab === value} onClick={() => setTab(value)} className={cn('flex items-center justify-center gap-2 py-3 text-[13px] border-b-2', tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-2')}>{value === 'files' ? <><Folder size={14} />文件</> : <><ListTree size={14} />目录</>}</button>)}
+          {(['files', 'outline'] as const).map(value => <button key={value} role="tab" aria-selected={tab === value} onClick={() => setTab(value)} className={cn('flex items-center justify-center gap-2 py-3 text-caption border-b-2', tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-2')}>{value === 'files' ? <><Folder size={16} />文件</> : <><ListTree size={16} />目录</>}</button>)}
         </div>
         <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
           {tab === 'files' ? <>
             <div className="shrink-0 px-2 pt-2">
               {folder && <div className="flex gap-1">
-                {folder.parent && <button className={cn(iconButton, 'w-auto px-2 gap-1 flex text-[13px]')} disabled={picking} onClick={() => void browseAdjacent(folder.parent!)}><ArrowUp size={14} />上一级</button>}
-                <button className={iconButton} title="切换文件夹" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={15} /></button>
+                {folder.parent && <button className={cn(iconButton, 'w-auto px-2 gap-1 flex text-caption')} disabled={picking} onClick={() => void browseAdjacent(folder.parent!)}><ArrowUp size={16} />上一级</button>}
+                {mainWindow && <button className={iconButton} title="切换文件夹" aria-label="切换文件夹" disabled={picking} onClick={() => void pick(true)}><FolderOpen size={16} /></button>}
               </div>}
               <p className="truncate px-2 py-2 text-xs text-on-surface-2" title={folder?.directory}>{folder ? fileName(folder.directory) : '尚未打开文件夹'}</p>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto py-2">
-              {folder?.entries.map(entry => <button key={entry.path} disabled={picking} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-[13px] hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browseAdjacent(entry.path) : void goFile(entry.path)}>
+              {folder?.entries.map(entry => <button key={entry.path} disabled={picking} aria-current={entry.path === doc?.path ? 'page' : undefined} className={cn('flex w-full min-w-0 items-center gap-2 border-l-2 px-4 py-2 text-left text-caption hover:bg-surface-2', entry.path === doc?.path ? 'border-primary text-primary bg-primary-soft' : 'border-transparent')} onClick={() => entry.directory ? void browseAdjacent(entry.path) : void goFile(entry.path)}>
                 {entry.directory ? <Folder size={16} className="shrink-0 text-on-surface-2" /> : <LocalFileIcon path={entry.path} />}<span className="truncate">{entry.name}</span>
               </button>)}
               {folder && !folder.entries.length && <p className="px-4 py-3 text-xs text-on-surface-2">此目录没有支持的文档</p>}
@@ -482,19 +483,19 @@ export function LocalMarkdownPage() {
               <TocList items={localToc} activeIndex={localToc.findIndex((item) => item.anchor === activeFlowAnchor)}
                 anchor={(item) => item.anchor ?? `f${item.page - 1}`} badge={() => ''} scrollRef={outlineScroll}
                 onJump={(anchor) => { setJump({ anchor, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }} />
-            ) : headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
+            ) : headings.length ? headings.map(heading => <button key={heading.blockIdx} className="block w-full truncate py-2 pr-3 text-left text-caption text-on-surface-2 hover:bg-surface-2 hover:text-on-surface" style={{ paddingLeft: 16 + (heading.level - 1) * 12 }} onClick={() => { setJump({ anchor: 'b' + heading.blockIdx, ts: Date.now() }); if (window.innerWidth < 768) setSideOpen(false) }}>{heading.text}</button>) : <p className="px-4 py-3 text-xs text-on-surface-2">文章没有标题目录</p>}
           </div>}
         </div>
-        {tab === 'files' && (folder?.canLink || folder?.linked) && <button type="button" disabled={picking} className="flex shrink-0 items-center gap-2 border-t border-outline px-4 py-3 text-left text-[13px] text-on-surface-2 hover:bg-surface-2 hover:text-primary disabled:opacity-50" onClick={() => void linkFolder()}>
-          <FolderInput size={15} className="shrink-0" />{folder.linked ? '在文档工作站查看' : '转入文档工作站'}
+        {mainWindow && tab === 'files' && (folder?.canLink || folder?.linked) && <button type="button" disabled={picking} className="flex shrink-0 items-center gap-2 border-t border-outline px-4 py-3 text-left text-caption text-on-surface-2 hover:bg-surface-2 hover:text-primary disabled:opacity-50" onClick={() => void linkFolder()}>
+          <FolderInput size={16} className="shrink-0" />{folder.linked ? '在文档工作站查看' : '转入文档工作站'}
         </button>}
       </aside>}
       <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
         {error && !conflict && <div role="alert" className="mx-6 mt-4 rounded-lg bg-danger/10 px-4 py-3 text-sm text-danger">{error}</div>}
         {conflict && editing && <div role="alert" className="mx-6 mt-4 flex flex-wrap items-center gap-2 rounded-lg bg-danger/10 px-4 py-3 text-sm text-danger">
           <span className="flex-1 min-w-40">文件已被其他程序修改，自动保存已暂停。</span>
-          <button className="rounded-lg border border-outline px-3 py-1.5 text-[12px] text-on-surface hover:bg-surface-2" onClick={() => void reloadExternal()}>重新加载外部版本</button>
-          <button className="rounded-lg bg-primary-action px-3 py-1.5 text-[12px] text-on-primary-action" onClick={() => void saveDraft(true)}>覆盖保存我的修改</button>
+          <button className="rounded-lg border border-outline px-3 py-1.5 text-xs text-on-surface hover:bg-surface-2" onClick={() => void reloadExternal()}>重新加载外部版本</button>
+          <button className="rounded-lg bg-primary-action px-3 py-1.5 text-xs text-on-primary-action" onClick={() => void saveDraft(true)}>覆盖保存我的修改</button>
         </div>}
         {loading ? <p role="status" className="px-8 py-12 text-sm text-on-surface-2">正在读取文件…</p> : editing && doc ? (kind === 'md'
           ? <LocalRichEditor markdown={draft} onChange={updateDraft} scrollRef={editorScroll} initialPosition={editPosition.current} renderImage={renderImage} />

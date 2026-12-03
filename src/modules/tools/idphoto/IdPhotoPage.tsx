@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { takeToolFiles } from '../toolFileDrop'
+import { toUserError } from '@/lib/userError'
 import { useNavigate } from 'react-router'
 import {
   AlertTriangle,
@@ -19,6 +21,7 @@ import { BackButton } from '@/shared/ui/BackButton'
 import { Button } from '@/shared/ui/Button'
 import { JellySwitch } from '@/shared/ui/JellySwitch'
 import { Segmented } from '@/shared/ui/Segmented'
+import { ToolResultCard } from '@/shared/ui/ToolResultCard'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
@@ -35,6 +38,7 @@ import {
 import {
   applyManualAdjust,
   computeCropBox,
+  cropCutsOffFace,
   fallbackCropBox,
   levelingRotation,
   refineCropWithAlpha,
@@ -90,6 +94,7 @@ export function IdPhotoPage() {
 
   const [faceState, setFaceState] = useState<FaceState>('idle')
   const [faceMsg, setFaceMsg] = useState('')
+  const [faceProgress, setFaceProgress] = useState<number | null>(null)
   const [points, setPoints] = useState<FacePoints | null>(null)
   const [adjust, setAdjust] = useState({ offsetX: 0, offsetY: 0, zoom: 1 })
   const [hairSafe, setHairSafe] = useState(true)
@@ -162,6 +167,7 @@ export function IdPhotoPage() {
     }
     return applyManualAdjust(base, adjust, image.width, image.height)
   }, [image, points, spec, adjust, matte, hairSafe])
+  const cutsOffFace = Boolean(crop && points && cropCutsOffFace(crop, points))
 
   const subjectPixels = useMemo(() => {
     if (!image) return null
@@ -173,7 +179,7 @@ export function IdPhotoPage() {
 
   // ---------- 选图 ----------
 
-  const onPickFile = async (file: File | undefined | null) => {
+  const onPickFile = useCallback(async (file: File | undefined | null) => {
     if (!file || busy) return
     const pickId = ++pickIdRef.current
     setBusy('读取照片')
@@ -193,15 +199,28 @@ export function IdPhotoPage() {
       setResult(null)
       setAdjust({ offsetX: 0, offsetY: 0, zoom: 1 })
       setFaceState('running')
-      setFaceMsg('正在定位人脸…')
+      setFaceProgress(null)
+      setFaceMsg('正在加载人脸模型…')
       setBusy('')
 
       // 人脸定位失败不拦路：退回手动框
       try {
         const { detectFacePoints } = await import('./idphotoEngine')
         if (pickIdRef.current !== pickId) return
-        let pts = await detectFacePoints({ data, width: w, height: h })
+        let pts = await detectFacePoints({ data, width: w, height: h }, ({ loaded, total }) => {
+          if (pickIdRef.current !== pickId) return
+          const loadedMb = (loaded / 1024 / 1024).toFixed(2)
+          if (total > 0) {
+            const pct = Math.min(100, Math.round((loaded / total) * 100))
+            const totalMb = (total / 1024 / 1024).toFixed(2)
+            setFaceProgress(pct / 100)
+            setFaceMsg(pct >= 100 ? '正在定位人脸…' : `下载人脸模型 ${pct}%（${loadedMb} / ${totalMb} MB）`)
+          } else if (loaded > 0) {
+            setFaceMsg(`下载人脸模型 ${loadedMb} MB…`)
+          }
+        })
         if (pickIdRef.current !== pickId) return
+        setFaceProgress(null)
         let leveled = false
         if (pts) {
           // 按两眼连线自动扶正：绕两眼中点转到水平，关键点同步旋转
@@ -230,16 +249,23 @@ export function IdPhotoPage() {
         if (pickIdRef.current !== pickId) return
         setPoints(null)
         setFaceState('error')
-        setFaceMsg(e instanceof Error ? e.message : '人脸模型加载失败，可手动取景')
+        setFaceMsg(e instanceof Error && /webgl|gpu/i.test(e.message)
+          ? '此设备无法启用 WebGL 人脸定位，请用下方的微调选项手动取景。'
+          : '人脸定位失败。可以重新选图，或用下方的微调选项手动取景。')
       }
     } catch (e) {
       if (pickIdRef.current === pickId) {
-        toast(e instanceof Error ? e.message : '这张图读不出来，换一张试试')
+        toast(toUserError(e, '无法打开这张照片。请换用 JPG 或 PNG 文件。'))
       }
     } finally {
       if (pickIdRef.current === pickId) setBusy('')
     }
-  }
+  }, [busy, toast])
+
+  useEffect(() => {
+    const [file] = takeToolFiles('idphoto')
+    if (file) void onPickFile(file)
+  }, [onPickFile])
 
   // ---------- 抠图 ----------
 
@@ -258,7 +284,7 @@ export function IdPhotoPage() {
         setMattingNote('精细抠图模型没拉下来，已用降级分割（边缘较粗），换个网络再试效果更好')
       }
     } catch (e) {
-      setMattingError(e instanceof Error ? e.message : '抠图失败')
+      setMattingError(toUserError(e, '抠图失败。可以重试，或先手动对位并导出原背景照片。'))
     } finally {
       setBusy('')
       setProgress(0)
@@ -371,8 +397,8 @@ export function IdPhotoPage() {
 
   useEffect(() => {
     const canvas = faceCanvasRef.current
-    if (canvas && image && crop) drawFacePreview(canvas, image, crop)
-  }, [image, crop])
+    if (canvas && image && crop) drawFacePreview(canvas, image, crop, cutsOffFace)
+  }, [image, crop, cutsOffFace])
 
   // 成片预览 + 实时排版缩略图预览
   useEffect(() => {
@@ -414,12 +440,12 @@ export function IdPhotoPage() {
       <header className="flex items-start gap-3.5">
         <ToolIconTile icon={IconToolIdPhoto} />
         <div className="min-w-0">
-          <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">证件照 / 报名照</h1>
-          <p className="text-[12.5px] text-on-surface-2 mt-0.5 leading-relaxed">
+          <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">证件照 / 报名照</h1>
+          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">
             人脸取景、抠图换底、按规格裁剪压 KB、多尺寸排版打印
           </p>
-          <p className="inline-flex items-center gap-1 text-[11px] text-ok mt-1 font-medium">
-            <Lock size={12} /> 照片不上传，全程在本机处理
+          <p className="inline-flex items-center gap-1 text-xs text-ok mt-1 font-medium">
+            <Lock size={16} /> 照片不上传，全程在本机处理
           </p>
         </div>
       </header>
@@ -430,34 +456,35 @@ export function IdPhotoPage() {
       {/* 2. 人脸取景 */}
       {image && crop && (
         <section className="card relative overflow-hidden p-4 flex flex-col gap-3">
-          <TopProgressLine active={faceState === 'running'} label="正在加载并定位人脸" />
+          <TopProgressLine active={faceState === 'running'} progress={faceProgress} label={faceMsg || '正在加载并定位人脸'} />
           <div className="flex items-center gap-2">
-            <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-surface-2 text-on-surface-2 shrink-0">
-              <ScanFace size={15} />
+            <span className="grid place-items-center w-8 h-8 rounded-sm bg-surface-2 text-on-surface-2 shrink-0">
+              <ScanFace size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[13.5px] font-medium">② 人脸取景</p>
-              <p className="text-[11px] text-on-surface-2 leading-relaxed">
-                {faceState === 'running' && '正在定位人脸…'}
+              <p className="text-caption font-medium">② 人脸取景</p>
+              <p className="text-xs text-on-surface-2 leading-relaxed tabular-nums">
+                {faceState === 'running' && (faceMsg || '正在定位人脸…')}
                 {faceState === 'found' && faceMsg}
                 {faceState === 'none' && faceMsg}
                 {faceState === 'error' && faceMsg}
                 {faceState === 'idle' && '白框是裁剪范围，红线是眼睛应处的高度'}
               </p>
             </div>
-            {faceState === 'running' && <Loader2 size={15} className="animate-spin text-on-surface-2 shrink-0" />}
+            {faceState === 'running' && <Loader2 size={16} className="animate-spin text-on-surface-2 shrink-0" />}
           </div>
 
           <canvas
             ref={faceCanvasRef}
             role="img"
             aria-label="人脸取景裁剪预览"
-            className="w-full rounded-[12px] bg-surface-2"
+            className="w-full rounded-md bg-surface-2"
           />
+          {cutsOffFace && <p role="status" className="text-sm text-danger">取景框裁掉了部分脸部。请调整位置或放宽取景框。</p>}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-on-surface-2">左右微调 {adjust.offsetX.toFixed(2)}</span>
+              <span className="text-xs text-on-surface-2">左右微调 {adjust.offsetX.toFixed(2)}</span>
               <input
                 type="range"
                 aria-label="左右微调"
@@ -474,7 +501,7 @@ export function IdPhotoPage() {
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-on-surface-2">上下微调 {adjust.offsetY.toFixed(2)}</span>
+              <span className="text-xs text-on-surface-2">上下微调 {adjust.offsetY.toFixed(2)}</span>
               <input
                 type="range"
                 aria-label="上下微调"
@@ -491,7 +518,7 @@ export function IdPhotoPage() {
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-on-surface-2">缩放 {adjust.zoom.toFixed(2)}</span>
+              <span className="text-xs text-on-surface-2">缩放 {adjust.zoom.toFixed(2)}</span>
               <input
                 type="range"
                 aria-label="缩放"
@@ -511,7 +538,7 @@ export function IdPhotoPage() {
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <Button
               variant="outline"
-              className="h-8 px-3 text-[12px] w-fit"
+              className="h-8 px-3 text-xs w-fit"
               onClick={() => {
                 setAdjust({ offsetX: 0, offsetY: 0, zoom: 1 })
                 setResult(null)
@@ -521,7 +548,7 @@ export function IdPhotoPage() {
             </Button>
             {matte && (
               <div className="flex items-center gap-2">
-                <span className="text-[12px] text-on-surface-2">护发留白（防削发梢）</span>
+                <span className="text-xs text-on-surface-2">护发留白（防削发梢）</span>
                 <JellySwitch
                   checked={hairSafe}
                   label="护发留白"
@@ -545,12 +572,12 @@ export function IdPhotoPage() {
             label="人像抠图与模型下载进度"
           />
           <div className="flex items-center gap-2">
-            <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-surface-2 text-on-surface-2 shrink-0">
-              <Scissors size={15} />
+            <span className="grid place-items-center w-8 h-8 rounded-sm bg-surface-2 text-on-surface-2 shrink-0">
+              <Scissors size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[13.5px] font-medium">③ 抠图</p>
-              <p className="text-[11px] text-on-surface-2 leading-relaxed">
+              <p className="text-caption font-medium">③ 抠图</p>
+              <p className="text-xs text-on-surface-2 leading-relaxed">
                 {busy === '抠图中'
                   ? progress > 0
                     ? `正在下载模型 / 抠图处理 · ${progress}%`
@@ -559,13 +586,13 @@ export function IdPhotoPage() {
               </p>
             </div>
             <Button onClick={() => void doMatting()} disabled={actionLocked} className="h-9 px-4 shrink-0">
-              {busy === '抠图中' ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+              {busy === '抠图中' ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {matte ? '重新抠图' : '自动抠图'}
             </Button>
           </div>
           {mattingError && (
-            <div className="flex items-center justify-between gap-3 rounded-[10px] border border-danger/35 bg-danger/5 px-3 py-2.5">
-              <p className="text-[12px] text-danger leading-relaxed min-w-0 flex-1">{mattingError}</p>
+            <div className="flex items-center justify-between gap-3 rounded-sm border border-danger/35 bg-danger/5 px-3 py-2.5">
+              <p className="text-xs text-danger leading-relaxed min-w-0 flex-1">{mattingError}</p>
               <Button
                 variant="outline"
                 size="sm"
@@ -573,23 +600,23 @@ export function IdPhotoPage() {
                 onClick={() => void doMatting()}
                 className="shrink-0"
               >
-                <RefreshCw size={14} /> 重试抠图
+                <RefreshCw size={16} /> 重试抠图
               </Button>
             </div>
           )}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             {matte ? (
-              <p className="text-[11px] text-on-surface-2">
+              <p className="text-xs text-on-surface-2">
                 已抠图（{matte.engine === 'modnet' ? '精细模型' : '降级分割'}）
                 {mattingNote && <span className="text-amber-600 dark:text-amber-400"> · {mattingNote}</span>}
               </p>
             ) : (
-              <p className="text-[11px] text-on-surface-2">
+              <p className="text-xs text-on-surface-2">
                 {faceState === 'running' ? '正在定位人脸，完成后即可抠图' : '抠图后支持任意换底色、透明底及局部去白边'}
               </p>
             )}
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-on-surface-2">轻度人像提亮</span>
+              <span className="text-xs text-on-surface-2">轻度人像提亮</span>
               <JellySwitch
                 checked={brighten}
                 label="轻度人像提亮"
@@ -628,57 +655,64 @@ export function IdPhotoPage() {
             label={busy || '正在生成导出'}
           />
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-surface-2 text-on-surface-2 shrink-0">
-              <Printer size={15} />
+            <span className="grid place-items-center w-8 h-8 rounded-sm bg-surface-2 text-on-surface-2 shrink-0">
+              <Printer size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[13.5px] font-medium">⑤ 生成与导出</p>
-              <p className="text-[11px] text-on-surface-2">
+              <p className="text-caption font-medium">⑤ 生成与导出</p>
+              <p className="text-xs text-on-surface-2">
                 {spec.name} · {result ? `${result.width}×${result.height}px` : `${spec.width}×${spec.height}px`}
                 {result ? ` · 约 ${result.kb}KB` : ''}
               </p>
             </div>
             <Button variant="primary" onClick={() => void doGenerate()} disabled={actionLocked} className="h-9 px-4 shrink-0">
-              {busy === '生成中' ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              {busy === '生成中' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
               {effectiveFormat === 'png' ? '生成透明 PNG' : '生成证件照'}
             </Button>
           </div>
 
           {result && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]" role="status" aria-label="报名规格合规体检">
-              <span className={cn(
-                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium',
-                !result.shrunkSize
-                  ? 'border-ok/35 bg-ok/10 text-ok'
-                  : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-              )}>
-                {!result.shrunkSize ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
-                尺寸 {result.width}×{result.height}px
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-ok/35 bg-ok/10 text-ok font-medium">
-                <CheckCircle2 size={12} />
-                {effectiveFormat === 'png' ? 'PNG 无损透明' : `${spec.dpi} DPI`}
-              </span>
-              {effectiveFormat === 'jpeg' && (
-                <span className={cn(
-                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium',
-                  !result.belowMinKb && result.kb <= spec.maxKb
-                    ? 'border-ok/35 bg-ok/10 text-ok'
-                    : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-                )}>
-                  {!result.belowMinKb && result.kb <= spec.maxKb ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
-                  体积 {result.kb}KB（要求 {spec.minKb}~{spec.maxKb}KB）
-                </span>
+            <ToolResultCard
+              title={photoFilename(spec, effectiveFormat)}
+              outputBytes={result.blob.size}
+              meta={`${result.width}×${result.height}px · ${effectiveFormat === 'png' ? 'PNG 无损透明' : `${spec.dpi} DPI`}`}
+              summary={(
+                <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="报名规格合规体检">
+                  <span className={cn(
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium',
+                    !result.shrunkSize
+                      ? 'border-ok/35 bg-ok/10 text-ok'
+                      : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                  )}>
+                    {!result.shrunkSize ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                    尺寸 {result.width}×{result.height}px
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-ok/35 bg-ok/10 text-ok font-medium">
+                    <CheckCircle2 size={16} />
+                    {effectiveFormat === 'png' ? 'PNG 无损透明' : `${spec.dpi} DPI`}
+                  </span>
+                  {effectiveFormat === 'jpeg' && (
+                    <span className={cn(
+                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium',
+                      !result.belowMinKb && result.kb <= spec.maxKb
+                        ? 'border-ok/35 bg-ok/10 text-ok'
+                        : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                    )}>
+                      {!result.belowMinKb && result.kb <= spec.maxKb ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                      体积 {result.kb}KB（要求 {spec.minKb}~{spec.maxKb}KB）
+                    </span>
+                  )}
+                </div>
               )}
-            </div>
+            />
           )}
 
           {result && (result.belowMinKb || result.shrunkSize) && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-[10px] border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300 leading-relaxed"
+              className="flex items-start gap-2 rounded-sm border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 leading-relaxed"
             >
-              <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+              <AlertTriangle size={16} className="shrink-0 mt-0.5" />
               <div className="flex flex-col gap-0.5">
                 {result.shrunkSize && (
                   <span>
@@ -701,9 +735,9 @@ export function IdPhotoPage() {
                 role="img"
                 aria-label="证件照成片预览"
                 style={bg === 'transparent' ? CHECKERBOARD_STYLE : undefined}
-                className="max-w-[200px] w-full h-auto rounded-[12px] border border-outline"
+                className="max-w-[200px] w-full h-auto rounded-md border border-outline"
               />
-              <span className="text-[11px] text-on-surface-2">单张成片预览</span>
+              <span className="text-xs text-on-surface-2">单张成片预览</span>
             </div>
 
             <div className="flex flex-col items-center gap-2">
@@ -711,7 +745,7 @@ export function IdPhotoPage() {
                 ref={sheetCanvasRef}
                 role="img"
                 aria-label="排版打印预览"
-                className="max-w-[280px] max-h-[220px] w-auto h-auto rounded-[10px] border border-outline bg-white shadow-xs"
+                className="max-w-[280px] max-h-[220px] w-auto h-auto rounded-sm border border-outline bg-white shadow-xs"
               />
               <div className="flex items-center gap-2 flex-wrap justify-center">
                 <Segmented<SheetPresetId>
@@ -726,7 +760,7 @@ export function IdPhotoPage() {
                   aria-pressed={fillSheet}
                   onClick={() => setFillSheet((v) => !v)}
                   className={cn(
-                    'h-7 px-2.5 rounded-[8px] border text-[11.5px] cursor-pointer transition-colors',
+                    'h-7 px-2.5 rounded-sm border text-xs cursor-pointer transition-colors',
                     fillSheet ? 'border-primary bg-primary-soft text-primary' : 'border-outline text-on-surface-2',
                   )}
                 >
@@ -738,16 +772,16 @@ export function IdPhotoPage() {
 
           <div className="flex items-center gap-2 flex-wrap">
             <Button onClick={() => void exportPhoto()} disabled={!result} className="h-9 px-4">
-              <Download size={15} /> 保存{effectiveFormat === 'png' ? ' PNG' : '证件照'}
+              <Download size={16} /> 保存{effectiveFormat === 'png' ? ' PNG' : '证件照'}
             </Button>
             <Button onClick={() => void exportSheet(false)} disabled={actionLocked} className="h-9 px-4">
-              <Printer size={15} /> 导出{sheetPreset.label}排版（{placedSheetCount} 张）
+              <Printer size={16} /> 导出{sheetPreset.label}排版（{placedSheetCount} 张）
             </Button>
             <Button onClick={() => void exportSheet(true)} disabled={actionLocked} className="h-9 px-4">
-              <FileImage size={15} /> 导出{sheetPreset.label} PDF
+              <FileImage size={16} /> 导出{sheetPreset.label} PDF
             </Button>
           </div>
-          <p className="text-[11px] text-on-surface-2 leading-relaxed">
+          <p className="text-xs text-on-surface-2 leading-relaxed">
             {sheetPreset.label}相纸 {sheetPreset.spec.width}×{sheetPreset.spec.height} @{sheetPreset.spec.dpi}dpi，带裁切线与浅灰边框；
             {effectiveFormat === 'png'
               ? 'PNG 保留透明背景（或无损画质），排版印制时自动铺白纸。'
@@ -756,7 +790,7 @@ export function IdPhotoPage() {
         </section>
       )}
 
-      <p className="text-[11px] text-on-surface-2 leading-relaxed px-1">
+      <p className="text-xs text-on-surface-2 leading-relaxed px-1">
         本地处理说明：抠图/人脸模型首次使用时下载到本机缓存（Cache Storage），之后离线可用；
         照片本身不离开设备，不做任何上传。人脸定位失败时可手动拖动滑杆对位，不影响出图。
       </p>

@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { boxH, boxW, clusterStrokes, detectTrailingEquals, estimateCharHeight } from './geometry'
 import { findGraphSource } from './graphLink'
-import { MathEngine } from './mathEngine'
+import { acquireSharedMathEngine, releaseSharedMathEngine, type MathEngine } from './mathEngine'
 import { isMfrModelCached } from './pix2textMfr'
+import { rasterizeStrokes } from './preprocess'
 import { RecognitionQueue } from './recognitionQueue'
 import { DEFAULT_SOURCE, type ModelSourceConfig } from './recognizer'
+import {
+  isRemoteFormulaReady,
+  loadRemoteFormulaConfig,
+  recognizeFormulaRemotely,
+  saveRemoteFormulaConfig,
+  type RemoteFormulaConfig,
+} from './remoteFormula'
 import { getSource, setSource } from './store'
 import type { EditKind } from './noteSession'
 import { IDLE_MS, type ModelState, type RecognizeJob } from './canvasDraw'
 import type { AngleMode, BlockResult, MathNotePage, NoteGraph, Stroke } from './types'
 import type { PageEntry } from './variables'
+import { canEvaluateRecognition, recoverTrailingEquals } from './mathText'
 
 export function useMathRecognition({
   pageId,
@@ -42,6 +51,9 @@ export function useMathRecognition({
   const modelPhaseRef = useRef<ModelState['phase']>('idle')
   modelPhaseRef.current = model.phase
   const [source, setSourceState] = useState<ModelSourceConfig>(DEFAULT_SOURCE)
+  const [remoteConfig, setRemoteConfigState] = useState<RemoteFormulaConfig>(() => loadRemoteFormulaConfig())
+  const remoteConfigRef = useRef<RemoteFormulaConfig>(remoteConfig)
+  remoteConfigRef.current = remoteConfig
   const [recognizing, setRecognizing] = useState(0)
   const [pageVariables, setPageVariables] = useState<Record<string, number>>({})
   const pageVariablesRef = useRef<Record<string, number>>({})
@@ -81,14 +93,19 @@ export function useMathRecognition({
   )
 
   useEffect(() => {
-    const engine = new MathEngine()
+    const engine = acquireSharedMathEngine()
     engineRef.current = engine
     let alive = true
     void Promise.all([getSource(), isMfrModelCached()]).then(([cfg, cached]) => {
       if (!alive) return
       setSourceState(cfg)
       engine.setSource(cfg)
-      if (cached) {
+      // 共享引擎仍保持热会话时瞬间就绪，切走再回无需重载 120MB 模型
+      if (engine.backend) {
+        setModel({ phase: 'ready', backend: engine.backend })
+      } else if (remoteConfigRef.current.mode === 'cloud' && isRemoteFormulaReady(remoteConfigRef.current)) {
+        setModel({ phase: 'ready', backend: remoteConfigRef.current.provider })
+      } else if (cached) {
         void loadModel()
       } else {
         setModel({ phase: 'prompt' })
@@ -96,7 +113,7 @@ export function useMathRecognition({
     })
     return () => {
       alive = false
-      engine.dispose()
+      releaseSharedMathEngine()
       engineRef.current = null
     }
   }, [loadModel])
@@ -108,7 +125,7 @@ export function useMathRecognition({
     if (!page || !engine) return
     const entries = clusterStrokes(strokesRef.current).flatMap((block) => {
       const row = resultsRef.current.get(block.key)
-      if (!row || (row.edited == null && row.result.message?.includes('方程组未识别完整'))) return []
+      if (!row || !canEvaluateRecognition(row)) return []
       return [{ key: block.key, latex: row.edited ?? row.recognized }]
     })
     const signature = JSON.stringify([page.id, angleMode, entries])
@@ -151,12 +168,48 @@ export function useMathRecognition({
       async (job) => {
         const engine = engineRef.current
         if (!engine) throw new DOMException('已取消', 'AbortError')
-        const r = await engine.recognize(job.key, job.strokes, job.charHeight, onModelProgress, {
+        const computeOpts = {
           angleMode: angleModeRef.current,
           variables: pageVariablesRef.current,
-        })
+        }
+        const remoteCfg = remoteConfigRef.current
+        const remoteReady = isRemoteFormulaReady(remoteCfg)
+        const hasTrailEq = Boolean(detectTrailingEquals(job.strokes, job.charHeight))
+        const tryRemote = async () => {
+          const img = rasterizeStrokes(job.strokes, job.charHeight, { maxAspectRatio: 2.2 })
+          const out = await recognizeFormulaRemotely(img, remoteCfg)
+          const latex = recoverTrailingEquals(out.latex, hasTrailEq)
+          const result = await engine.compute(job.key, latex, computeOpts)
+          return { key: job.key, latex, confidence: out.confidence, ms: out.ms, result }
+        }
+
+        let r: Awaited<ReturnType<MathEngine['recognize']>>
+        if (remoteReady && remoteCfg.mode === 'cloud') {
+          try {
+            r = await tryRemote()
+          } catch {
+            // 云端网络异常时无缝回退本地离线模型
+            r = await engine.recognize(job.key, job.strokes, job.charHeight, onModelProgress, computeOpts)
+          }
+        } else {
+          r = await engine.recognize(job.key, job.strokes, job.charHeight, onModelProgress, computeOpts)
+          const shouldEnhance =
+            remoteReady &&
+            remoteCfg.mode === 'hybrid' &&
+            (r.confidence < 0.72 || r.result.kind === 'error' || !r.latex.trim())
+          if (shouldEnhance) {
+            try {
+              const enhanced = await tryRemote()
+              if (enhanced.latex.trim() && (r.result.kind === 'error' || enhanced.result.kind !== 'error')) {
+                r = enhanced
+              }
+            } catch {
+              /* 混合增强失败时保留本地离线识别结果 */
+            }
+          }
+        }
         // 模型若是在这次识别里顺带加载完的，状态条也要收起来
-        setModel((m) => (m.phase === 'ready' ? m : { phase: 'ready', backend: engine.backend ?? 'wasm' }))
+        setModel((m) => (m.phase === 'ready' ? m : { phase: 'ready', backend: engine.backend ?? remoteCfg.provider }))
         if (pageRef.current?.id !== job.pageId) return
         // 识别期间笔画变了（key 不在了）就丢弃，最新版本已在队列里
         const still = clusterStrokes(strokesRef.current).some((b) => b.key === job.key)
@@ -271,6 +324,15 @@ export function useMathRecognition({
     await setSource(cfg)
   }, [])
 
+  const applyRemoteConfig = useCallback((cfg: RemoteFormulaConfig) => {
+    setRemoteConfigState(cfg)
+    remoteConfigRef.current = cfg
+    saveRemoteFormulaConfig(cfg)
+    if (cfg.mode === 'cloud' && isRemoteFormulaReady(cfg) && modelPhaseRef.current === 'prompt') {
+      setModel({ phase: 'ready', backend: cfg.provider })
+    }
+  }, [])
+
   const resetEvaluation = useCallback(() => {
     lastEvaluation.current = ''
     setPageVariables({})
@@ -300,6 +362,8 @@ export function useMathRecognition({
     model,
     source,
     setSourceState,
+    remoteConfig,
+    applyRemoteConfig,
     recognizing,
     pageVariables,
     evaluateEntriesNow,

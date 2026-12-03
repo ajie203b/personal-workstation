@@ -119,23 +119,23 @@ export function LibraryDocPickerDialog({
     >
       <div className="flex flex-col gap-3">
         <div className="relative">
-          <Search size={14} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
+          <Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索文档标题…"
             aria-label="搜索文档库"
-            className="w-full h-9 rounded-[10px] border border-outline bg-surface-2 pl-9 pr-3 text-[13px] outline-none focus:border-primary/60"
+            className="w-full h-9 rounded-sm border border-outline bg-surface-2 pl-9 pr-3 text-caption outline-none focus:border-primary/60"
           />
         </div>
 
         {candidates.length === 0 ? (
-          <p className="py-8 text-center text-[13px] text-on-surface-2">
+          <p className="py-8 text-center text-caption text-on-surface-2">
             {query ? '没有匹配的文档' : '文档库里暂无可用格式的文档'}
           </p>
         ) : (
-          <ul className="max-h-[52dvh] overflow-y-auto overscroll-contain divide-y divide-outline/50 rounded-[12px] border border-outline bg-surface-2/40">
+          <ul className="max-h-[52dvh] overflow-y-auto overscroll-contain divide-y divide-outline/50 rounded-md border border-outline bg-surface-2/40">
             {candidates.map((doc) => {
               const checked = selectedIds.includes(doc.id)
               return (
@@ -154,15 +154,15 @@ export function LibraryDocPickerDialog({
                   >
                     <span
                       className={cn(
-                        'grid place-items-center w-8 h-8 rounded-[9px] shrink-0',
+                        'grid place-items-center w-8 h-8 rounded-sm shrink-0',
                         checked ? 'bg-primary text-on-primary' : 'bg-surface text-primary border border-outline/70',
                       )}
                     >
-                      {checked ? <Check size={14} /> : <FileText size={14} />}
+                      {checked ? <Check size={14} /> : <FileText size={16} />}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-medium truncate text-on-surface">{doc.title}</p>
-                      <p className="text-[11px] text-on-surface-2 tabular-nums">
+                      <p className="text-caption font-medium truncate text-on-surface">{doc.title}</p>
+                      <p className="text-xs text-on-surface-2 tabular-nums">
                         {DOC_KIND_LABEL[doc.kind]} · {fmtSize(doc.size)}
                         {doc.pages ? ` · ${doc.pages} 页` : ''}
                       </p>
@@ -186,7 +186,7 @@ export function LibraryDocPickerDialog({
                 void commit(picked)
               }}
             >
-              {loading && <Loader2 size={14} className="animate-spin" />}
+              {loading && <Loader2 size={16} className="animate-spin" />}
               导入所选（{selectedIds.length}）
             </Button>
           )}

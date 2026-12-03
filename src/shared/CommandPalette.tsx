@@ -14,6 +14,7 @@ import { guardNavigation } from '@/lib/unsavedGuard'
 import { isNative, isTauri } from '@/lib/native'
 import { modKeyLabel } from '@/lib/shortcut'
 import { TOOL_CATALOG } from '@/modules/tools/toolCatalog'
+import { privateTools } from '@private-tools'
 
 interface PaletteItem {
   id: string
@@ -34,6 +35,15 @@ interface FulltextHit {
   seg?: number
   unit: string
 }
+
+const TOOL_ACTIONS = [
+  { path: '/tools/pdf', to: '/tools/pdf?tool=compress', label: '压缩 PDF', keywords: 'pdf 压缩 pdf compress 减小体积' },
+  { path: '/tools/pdf', to: '/tools/pdf?tool=merge', label: '合并 PDF', keywords: 'pdf 合并 pdf merge' },
+  { path: '/tools/pdf', to: '/tools/pdf?tool=split', label: '拆分 PDF', keywords: 'pdf 拆分 pdf split 提取页面' },
+  { path: '/tools/qrcode', to: '/tools/qrcode?tab=scan', label: '扫码', keywords: 'scan qr 二维码 相机' },
+  { path: '/tools/ocr', to: '/tools/ocr', label: '识别截图', keywords: 'ocr screenshot 图片转文字' },
+  ...privateTools.commandActions,
+]
 
 /** ⌘K 命令面板（方案 2.4/4.x）：跨模块统一检索直达 + 快捷动作 */
 export function CommandPalette() {
@@ -118,19 +128,19 @@ export function CommandPalette() {
         navigate(`/tasks?tier=${tier}`)
       })
     const actions: PaletteItem[] = [
-      { id: 'a-new-task', group: '动作', label: '新建任务', hint: 'N', icon: <Plus size={15} />, run: () => go('/tasks', () => setTimeout(() => window.dispatchEvent(new CustomEvent('ws:focus-quickadd')), 150)) },
-      { id: 'a-new-doc', group: '动作', label: '写文档', hint: 'MD 编辑器', icon: <FileText size={15} />, run: () => go('/docs/new') },
-      { id: 'a-today', group: '动作', label: '今日', icon: <CalendarCheck size={15} />, run: () => go('/today') },
-      { id: 'a-tasks', group: '动作', label: '任务清单', icon: <ListTodo size={15} />, run: () => go('/tasks') },
-      { id: 'a-docs', group: '动作', label: '文档工作站', icon: <FileText size={15} />, run: () => go('/docs') },
-      { id: 'a-tools', group: '动作', label: '工具箱', keywords: 'tools utilities 小工具', icon: <Wrench size={15} />, run: () => go('/tools') },
+      { id: 'a-new-task', group: '动作', label: '新建任务', hint: 'N', icon: <Plus size={16} />, run: () => go('/tasks', () => setTimeout(() => window.dispatchEvent(new CustomEvent('ws:focus-quickadd')), 150)) },
+      { id: 'a-new-doc', group: '动作', label: '写文档', hint: 'MD 编辑器', icon: <FileText size={16} />, run: () => go('/docs/new') },
+      { id: 'a-today', group: '动作', label: '今日', icon: <CalendarCheck size={16} />, run: () => go('/today') },
+      { id: 'a-tasks', group: '动作', label: '任务清单', icon: <ListTodo size={16} />, run: () => go('/tasks') },
+      { id: 'a-docs', group: '动作', label: '文档工作站', icon: <FileText size={16} />, run: () => go('/docs') },
+      { id: 'a-tools', group: '动作', label: '工具箱', keywords: 'tools utilities 小工具', icon: <Wrench size={16} />, run: () => go('/tools') },
       { id: 'a-stats', group: '动作', label: '统计', keywords: 'stats heatmap focus 热力图 专注 统计', icon: <BarChart3 size={15} />, run: () => go('/stats') },
-      { id: 'a-quota', group: '动作', label: '模型额度', keywords: 'ai quota api subscription 会员 余额 续费', icon: <WalletCards size={15} />, run: () => go('/stats?tab=quota') },
-      { id: 'a-settings', group: '动作', label: '设置', icon: <Settings2 size={15} />, run: () => go('/settings') },
+      { id: 'a-quota', group: '动作', label: '模型额度', keywords: 'ai quota api subscription 会员 余额 续费', icon: <WalletCards size={16} />, run: () => go('/stats?tab=quota') },
+      { id: 'a-settings', group: '动作', label: '设置', icon: <Settings2 size={16} />, run: () => go('/settings') },
       {
         id: 'a-theme', group: '动作',
         label: theme === 'dark' ? '切换到浅色主题' : '切换到深色主题',
-        icon: theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />,
+        icon: theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />,
         run: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
       },
     ]
@@ -144,23 +154,31 @@ export function CommandPalette() {
       icon: <t.icon size={18} />,
       run: () => go(t.to),
     }))
+    const toolActions: PaletteItem[] = TOOL_ACTIONS.map(action => {
+      const tool = TOOL_CATALOG.find(entry => entry.to === action.path)
+      const Icon = tool?.icon
+      return {
+        id: `tool-action-${action.label}`, group: '工具', label: action.label, hint: tool?.title,
+        keywords: action.keywords, icon: Icon ? <Icon size={18} /> : <Wrench size={20} />, run: () => go(action.to),
+      }
+    })
     const taskItems: PaletteItem[] = (tasks ?? []).map((t) => ({
       id: `t-${t.id}`, group: '任务', label: t.title, hint: t.tier === 'today' ? '今日' : t.tier === 'upcoming' ? '近期' : t.tier === 'anytime' ? '随时' : '将来',
-      icon: <ListTodo size={15} />, run: () => openTask(t.id, t.tier),
+      icon: <ListTodo size={16} />, run: () => openTask(t.id, t.tier),
     }))
     const docItems: PaletteItem[] = (docs ?? []).map((d) => ({
       id: `d-${d.id}`, group: '文档', label: d.title, hint: d.kind.toUpperCase(),
-      icon: <FileText size={15} />, run: () => go(`/docs/${d.id}`),
+      icon: <FileText size={16} />, run: () => go(`/docs/${d.id}`),
     }))
     const fulltextItems: PaletteItem[] = (kw.length >= 2 ? fulltextHits : []).map((h) => ({
       id: `ft-${h.docId}`,
       group: '全文' as const,
       label: h.title,
       hint: `${h.count} 处命中${h.seg ? ` · 第${h.seg}${h.unit}` : ''}`,
-      icon: <Search size={15} />,
+      icon: <Search size={16} />,
       run: () => guardNavigation(() => navigate(docHitPath({ id: h.docId, kind: h.kind }, h.seg, kw))),
     }))
-    return [...actions, ...toolItems, ...taskItems, ...docItems, ...fulltextItems]
+    return [...actions, ...(kw ? [...toolActions, ...toolItems] : toolItems), ...taskItems, ...docItems, ...fulltextItems]
   }, [tasks, docs, fulltextHits, kw, theme, navigate, setTheme])
 
   // 拼音搜索：惰性加载 pinyin-pro
@@ -267,13 +285,13 @@ export function CommandPalette() {
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2.5 px-4 h-13 py-3 border-b border-outline">
-          <Search size={17} className="text-on-surface-2 shrink-0" />
+          <Search size={16} className="text-on-surface-2 shrink-0" />
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索任务、文档、全文，或输入动作…"
-            className="flex-1 min-w-0 bg-transparent outline-none text-[15px] placeholder:text-on-surface-2/70"
+            className="flex-1 min-w-0 bg-transparent outline-none text-base placeholder:text-on-surface-2/70"
           />
           {query && (
             <button
@@ -282,7 +300,7 @@ export function CommandPalette() {
               onClick={() => { setQuery(''); inputRef.current?.focus() }}
               className="grid place-items-center size-7 rounded-full text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer shrink-0"
             >
-              <X size={14} />
+              <X size={16} />
             </button>
           )}
           <kbd className="kbd hidden sm:inline-block">Esc</kbd>
@@ -290,7 +308,7 @@ export function CommandPalette() {
             type="button"
             aria-label="关闭"
             onClick={() => setOpen(false)}
-            className="sm:hidden text-[13px] font-medium text-on-surface-2 px-1 py-1 cursor-pointer shrink-0"
+            className="sm:hidden text-caption font-medium text-on-surface-2 px-1 py-1 cursor-pointer shrink-0"
           >
             关闭
           </button>
@@ -300,7 +318,7 @@ export function CommandPalette() {
             <div className="flex flex-col gap-1 px-1 py-1" aria-hidden>
               {Array.from({ length: 3 }).map((_, i) => (
                 <div key={i} className="flex items-center gap-2.5 px-3 h-10">
-                  <Skeleton className="w-4 h-4 rounded-[5px] shrink-0" />
+                  <Skeleton className="w-4 h-4 rounded-xs shrink-0" />
                   <Skeleton className="h-3.5 flex-1" />
                   <Skeleton className="h-3 w-10 shrink-0" />
                 </div>
@@ -308,11 +326,11 @@ export function CommandPalette() {
             </div>
           )}
           {!searching && filtered.length === 0 && (
-            <p className="text-center text-[13px] text-on-surface-2 py-8">没有匹配的结果</p>
+            <p className="text-center text-caption text-on-surface-2 py-8">没有匹配的结果</p>
           )}
           {!searching && groups.map((g) => (
             <div key={g.name} className="mb-1">
-              <p className="text-[11px] text-on-surface-2 px-3 pt-2 pb-1 tracking-wide">{g.name}</p>
+              <p className="text-xs text-on-surface-2 px-3 pt-2 pb-1 tracking-wide">{g.name}</p>
               {g.items.map((item) => {
                 flatIdx++
                 const idx = flatIdx
@@ -327,20 +345,20 @@ export function CommandPalette() {
                       animationDelay: `${Math.min(idx * 18, 180)}ms`,
                     }}
                     className={cn(
-                      'w-full flex items-center gap-2.5 px-3 h-10 rounded-[10px] text-left cursor-pointer transition-colors',
+                      'w-full flex items-center gap-2.5 px-3 h-10 rounded-sm text-left cursor-pointer transition-colors',
                       idx === cursor ? 'bg-primary-soft text-primary' : 'text-on-surface hover:bg-surface-3',
                     )}
                   >
                     <span className={cn('shrink-0', idx === cursor ? 'text-primary' : 'text-on-surface-2')}>{item.icon}</span>
-                    <span className="text-[13px] truncate flex-1">{item.label}</span>
-                    {item.hint && <span className="text-[11px] text-on-surface-2 shrink-0">{item.hint}</span>}
+                    <span className="text-caption truncate flex-1">{item.label}</span>
+                    {item.hint && <span className="text-xs text-on-surface-2 shrink-0">{item.hint}</span>}
                   </button>
                 )
               })}
             </div>
           ))}
         </div>
-        <div className="hidden sm:flex items-center gap-3 px-4 py-2 border-t border-outline text-[11px] text-on-surface-2">
+        <div className="hidden sm:flex items-center gap-3 px-4 py-2 border-t border-outline text-xs text-on-surface-2">
           <span><kbd className="kbd">↑↓</kbd> 选择</span>
           <span><kbd className="kbd">↵</kbd> 打开</span>
           <span className="ml-auto"><kbd className="kbd">{modKeyLabel('K')}</kbd> 呼出/关闭</span>

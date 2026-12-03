@@ -79,23 +79,23 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="flex items-center gap-2">
           <Cpu size={15} className="text-primary shrink-0" />
-          <h2 className="text-[14px] font-semibold">本地 AI 模型中心</h2>
+          <h2 className="text-sm font-semibold">本地 AI 模型中心</h2>
         </div>
         <button
           type="button"
           onClick={() => void refresh()}
-          className="inline-flex items-center gap-1 text-[12px] text-on-surface-2 hover:text-primary cursor-pointer"
+          className="inline-flex items-center gap-1 text-xs text-on-surface-2 hover:text-primary cursor-pointer"
         >
           <RefreshCw size={12.5} /> 刷新
         </button>
       </div>
-      <p className="text-[12.5px] text-on-surface-2 mb-3 leading-relaxed">
+      <p className="text-caption text-on-surface-2 mb-3 leading-relaxed">
         文字识别、证件照抠图与手写公式识别全部在本地运行，模型文件缓存在本机且不随备份同步；可分项清理释放空间。
       </p>
 
       <div className="flex flex-col gap-2">
         {!suites ? (
-          <p className="text-[12.5px] text-on-surface-2 py-2">正在检查离线模型缓存…</p>
+          <p className="text-caption text-on-surface-2 py-2">正在检查离线模型缓存…</p>
         ) : (
           suites.map((suite) => {
             const badgeText =
@@ -107,14 +107,14 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
             return (
               <div
                 key={suite.id}
-                className="flex items-center justify-between gap-3 rounded-[12px] border border-outline/70 bg-surface-2/60 px-3 py-2.5"
+                className="flex items-center justify-between gap-3 rounded-md border border-outline/70 bg-surface-2/60 px-3 py-2.5"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[13px] font-medium truncate">{suite.name}</span>
+                    <span className="text-caption font-medium truncate">{suite.name}</span>
                     <span
                       className={cn(
-                        'text-[10.5px] px-1.5 py-0.5 rounded-full tabular-nums',
+                        'text-xs px-1.5 py-0.5 rounded-full tabular-nums',
                         suite.state === 'ready'
                           ? 'bg-ok/12 text-ok'
                           : suite.state === 'partial'
@@ -125,7 +125,7 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
                       {badgeText}
                     </span>
                   </div>
-                  <p className="text-[11.5px] text-on-surface-2 mt-0.5 leading-relaxed">{suite.desc}</p>
+                  <p className="text-xs text-on-surface-2 mt-0.5 leading-relaxed">{suite.desc}</p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -133,9 +133,9 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
                     aria-label={`打开 ${suite.name}`}
                     title="前往该工具"
                     onClick={() => navigate(suite.route)}
-                    className="grid place-items-center w-8 h-8 rounded-[8px] text-on-surface-2 hover:bg-surface-3 hover:text-primary cursor-pointer"
+                    className="grid place-items-center w-8 h-8 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-primary cursor-pointer"
                   >
-                    <ExternalLink size={14} />
+                    <ExternalLink size={16} />
                   </button>
                   {suite.cachedCount > 0 && (
                     <button
@@ -144,9 +144,9 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
                       title="清理该模型缓存"
                       disabled={busySuite !== null}
                       onClick={() => void doClearSuite(suite)}
-                      className="grid place-items-center w-8 h-8 rounded-[8px] text-on-surface-2 hover:bg-danger/10 hover:text-danger cursor-pointer disabled:opacity-50"
+                      className="grid place-items-center w-8 h-8 rounded-sm text-on-surface-2 hover:bg-danger/10 hover:text-danger cursor-pointer disabled:opacity-50"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={16} />
                     </button>
                   )}
                 </div>
@@ -158,11 +158,11 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
 
       <div className="mt-3 pt-3 border-t border-outline/60 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium">
-            <ShieldCheck size={14} className="text-primary shrink-0" />
+          <div className="flex items-center gap-1.5 text-caption font-medium">
+            <ShieldCheck size={16} className="text-primary shrink-0" />
             <span>强制 WASM 安全模式</span>
           </div>
-          <p className="text-[11.5px] text-on-surface-2 mt-0.5 leading-relaxed">
+          <p className="text-xs text-on-surface-2 mt-0.5 leading-relaxed">
             如在老旧显卡或部分安卓 WebView 上遇到 OCR / 抠图 / 手写公式闪退，可开启此项跳过 WebGPU。
           </p>
         </div>
@@ -170,7 +170,7 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
       </div>
 
       <div className="mt-3 pt-3 border-t border-outline/60 flex items-center justify-between gap-3 flex-wrap">
-        <span className="text-[12px] text-on-surface-2 tabular-nums">
+        <span className="text-xs text-on-surface-2 tabular-nums">
           {suites == null
             ? '计算中…'
             : totalBytes > 0
@@ -184,7 +184,7 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
           disabled={totalBytes === 0}
           onClick={() => void doClearAll()}
         >
-          <Trash2 size={14} /> 清理全部模型
+          <Trash2 size={16} /> 清理全部模型
         </Button>
       </div>
     </section>

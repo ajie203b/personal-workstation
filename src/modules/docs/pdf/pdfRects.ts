@@ -1,3 +1,5 @@
+import { rangeWithin } from '../reader/textAnchors'
+
 export interface NormRect {
   x: number
   y: number
@@ -71,10 +73,12 @@ export function readPageSelection(
   container: HTMLElement | null,
 ): PdfSelectionInfo | null {
   const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || !container) return null
-  const text = sel.toString().trim()
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !container?.contains(wrapper)) return null
+  const textLayer = wrapper.querySelector<HTMLElement>('.textLayer')
+  const range = textLayer && rangeWithin(sel.getRangeAt(0), textLayer)
+  if (!range) return null
+  const text = range.toString().trim()
   if (!text) return null
-  const range = sel.getRangeAt(0)
   const wRect = wrapper.getBoundingClientRect()
   const rects = collectPageRects(range, wRect)
   if (!rects.length) return null

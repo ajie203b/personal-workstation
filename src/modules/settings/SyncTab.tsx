@@ -158,7 +158,7 @@ function WebdavCard() {
       ? '正在测试 WebDAV 连接…'
       : ''
 
-  const inputCls = 'w-full h-10 px-3 rounded-[10px] bg-surface border border-outline text-[13px] outline-none focus:border-primary/60'
+  const inputCls = 'w-full h-10 px-3 rounded-sm bg-surface border border-outline text-caption outline-none focus:border-primary/60'
 
   return (
     <section className="card relative overflow-hidden p-4 flex flex-col gap-3">
@@ -168,22 +168,22 @@ function WebdavCard() {
         label={syncStatusText || 'WebDAV 同步进度'}
       />
       <div>
-        <h2 className="text-[14px] font-semibold mb-0.5">坚果云同步</h2>
-        <p className="text-[12.5px] text-on-surface-2 leading-relaxed">
+        <h2 className="text-sm font-semibold mb-0.5">坚果云同步</h2>
+        <p className="text-caption text-on-surface-2 leading-relaxed">
           手机和电脑填同一个坚果云账号，就共用同一份任务、文档和批注。应用密码在坚果云网页版
           「账户信息 → 安全选项 → 第三方应用管理」里生成，不是登录密码。
         </p>
       </div>
 
       {!isNative() && !isTauri() && (
-        <p className="rounded-lg bg-primary-soft px-3 py-2 text-[12.5px] leading-relaxed text-on-surface">
+        <p className="rounded-lg bg-primary-soft px-3 py-2 text-caption leading-relaxed text-on-surface">
           网页版受浏览器跨域限制，连不上坚果云。电脑上请安装 Windows 桌面版（GitHub Releases 里的 Kairos 安装包），手机用安卓 App。
         </p>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <label className="block">
-          <span className="block text-[12px] font-medium text-on-surface-2 mb-1">坚果云账号</span>
+          <span className="block text-xs font-medium text-on-surface-2 mb-1">坚果云账号</span>
           <input
             value={cfg.username}
             onChange={(e) => setCfg({ ...cfg, username: e.target.value })}
@@ -194,7 +194,7 @@ function WebdavCard() {
           />
         </label>
         <label className="block">
-          <span className="block text-[12px] font-medium text-on-surface-2 mb-1">应用密码</span>
+          <span className="block text-xs font-medium text-on-surface-2 mb-1">应用密码</span>
           <div className="relative">
             <input
               value={cfg.password}
@@ -208,9 +208,9 @@ function WebdavCard() {
               type="button"
               aria-label={showPassword ? '隐藏应用密码' : '显示应用密码'}
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 grid place-items-center w-7 h-7 rounded-[7px] text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 grid place-items-center w-7 h-7 rounded-xs text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"
             >
-              {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
         </label>
@@ -218,7 +218,7 @@ function WebdavCard() {
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[12px] font-medium text-on-surface-2">文档附件同步策略</span>
+          <span className="text-xs font-medium text-on-surface-2">文档附件同步策略</span>
           <Segmented<BlobPolicy>
             size="sm"
             ariaLabel="文档附件同步策略"
@@ -231,17 +231,17 @@ function WebdavCard() {
             ]}
           />
         </div>
-        <p className="text-[11.5px] text-on-surface-2 leading-relaxed">
+        <p className="text-xs text-on-surface-2 leading-relaxed">
           默认全量同步兼容现有多端数据；文档库偏大或触发坚果云限流时，可切换「≤20MB」或「仅元数据」，超限文档在阅读时按需拉取。
         </p>
       </div>
 
       <div className="flex flex-col gap-1.5">
         <label className="block">
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-on-surface-2 mb-1">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-on-surface-2 mb-1">
             <Lock size={12.5} /> 端到端加密口令（E2EE，可选）
             {cfg.e2eePassphrase?.trim() && (
-              <span className="rounded-full bg-ok/15 text-ok px-1.5 py-0.5 text-[10.5px] font-semibold leading-none">
+              <span className="rounded-full bg-ok/15 text-ok px-1.5 py-0.5 text-xs font-semibold leading-none">
                 已启用
               </span>
             )}
@@ -260,25 +260,25 @@ function WebdavCard() {
               type="button"
               aria-label={showE2ee ? '隐藏加密口令' : '显示加密口令'}
               onClick={() => setShowE2ee((v) => !v)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 grid place-items-center w-7 h-7 rounded-[7px] text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 grid place-items-center w-7 h-7 rounded-xs text-on-surface-2 hover:text-on-surface hover:bg-surface-3 cursor-pointer"
             >
-              {showE2ee ? <EyeOff size={14} /> : <Eye size={14} />}
+              {showE2ee ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
         </label>
-        <p className="text-[11.5px] text-on-surface-2 leading-relaxed">
+        <p className="text-xs text-on-surface-2 leading-relaxed">
           开启后，任务、笔记与文档附件在离开本机前完成 AES-256-GCM 加密，云端无法查看明文；所有同步设备须填写相同口令，口令遗忘无法找回。
         </p>
       </div>
 
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <label className="flex items-center gap-2 text-[12.5px] text-on-surface-2">
+        <label className="flex items-center gap-2 text-caption text-on-surface-2">
           <JellySwitch checked={cfg.auto} onChange={() => patch({ auto: !cfg.auto })} label="自动同步" />
           打开应用时自动同步（间隔 ≥ 10 分钟，限流自动退避）
         </label>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" state={testing ? 'loading' : 'idle'} disabled={busy} onClick={() => void handleTest()}>
-            <PlugZap size={14} /> 测试连接
+            <PlugZap size={16} /> 测试连接
           </Button>
           <Button variant="primary" size="sm" state={busy ? 'loading' : 'idle'} disabled={testing} onClick={() => void sync()}>
             立即同步
@@ -287,27 +287,27 @@ function WebdavCard() {
       </div>
 
       {syncStatusText && (
-        <p role="status" className="text-[12px] text-primary tabular-nums leading-relaxed">
+        <p role="status" className="text-xs text-primary tabular-nums leading-relaxed">
           {syncStatusText}
         </p>
       )}
       {note && (
-        <p className={cn('text-[12px] leading-relaxed', note.ok ? 'text-primary' : 'text-danger')}>{note.text}</p>
+        <p className={cn('text-xs leading-relaxed', note.ok ? 'text-primary' : 'text-danger')}>{note.text}</p>
       )}
       {!note && lastError && (
-        <p className="text-[12px] leading-relaxed text-danger">
+        <p className="text-xs leading-relaxed text-danger">
           上次同步失败（{fmtDateTime(lastError.at)}）：{lastError.message}
         </p>
       )}
-      <p className="text-[11.5px] text-on-surface-2">{last ? `上次同步：${fmtDateTime(last)}` : '还没有同步过'}</p>
+      <p className="text-xs text-on-surface-2">{last ? `上次同步：${fmtDateTime(last)}` : '还没有同步过'}</p>
 
       <details className="group" open={custom || undefined}>
-        <summary className="cursor-pointer select-none text-[12px] text-on-surface-2 list-none flex items-center gap-1">
+        <summary className="cursor-pointer select-none text-xs text-on-surface-2 list-none flex items-center gap-1">
           <ChevronRight size={13} className="transition-transform group-open:rotate-90" />
           高级：使用其他 WebDAV
         </summary>
         <label className="block mt-2">
-          <span className="block text-[12px] font-medium text-on-surface-2 mb-1">目录地址（留空即坚果云）</span>
+          <span className="block text-xs font-medium text-on-surface-2 mb-1">目录地址（留空即坚果云）</span>
           <input
             value={customUrlDraft}
             onChange={(e) => setCustomUrlDraft(e.target.value)}
@@ -321,7 +321,7 @@ function WebdavCard() {
           />
         </label>
         {insecureHttp && (
-          <p className="mt-1.5 text-[11.5px] text-p1 leading-relaxed">
+          <p className="mt-1.5 text-xs text-p1 leading-relaxed">
             注意：非局域网 HTTP 地址会以明文传输账号密码，建议改用 HTTPS。
           </p>
         )}

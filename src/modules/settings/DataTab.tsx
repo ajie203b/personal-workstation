@@ -145,20 +145,20 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
           active={exportZipState === 'loading' || exportJsonState === 'loading' || importState === 'loading'}
           label="正在导出或恢复备份"
         />
-        <h2 className="text-[14px] font-semibold mb-1">备份与恢复</h2>
-        <p className="text-[13px] text-on-surface-2 mb-3.5 leading-relaxed">
+        <h2 className="text-sm font-semibold mb-1">备份与恢复</h2>
+        <p className="text-caption text-on-surface-2 mb-3.5 leading-relaxed">
           所有数据保存在本机。推荐导出 <code>.kairos.zip</code> 压缩包（原始二进制文档体积更小、更快），也兼容导入旧版 JSON 备份。
           {usage && ` 当前占用约 ${usage}。`}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" size="sm" state={exportZipState} onClick={() => void doExportZip()}>
-            <FileArchive size={15} /> 导出压缩备份 (.zip)
+            <FileArchive size={16} /> 导出压缩备份 (.zip)
           </Button>
           <Button variant="outline" size="sm" state={exportJsonState} onClick={() => void doExportJson()}>
             <Download size={15} /> 兼容 JSON
           </Button>
           <Button variant="outline" size="sm" state={importState} onClick={() => fileRef.current?.click()}>
-            <Upload size={15} /> 导入备份
+            <Upload size={16} /> 导入备份
           </Button>
           <input
             ref={fileRef}
@@ -174,7 +174,7 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
         </div>
         <div
           className={cn(
-            'mt-3 rounded-[10px] px-3 py-2 text-[12px] leading-relaxed',
+            'mt-3 rounded-sm px-3 py-2 text-xs leading-relaxed',
             backupStale ? 'bg-p1/10 text-p1' : 'bg-ok/10 text-ok',
           )}
         >
@@ -185,7 +185,7 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
         </div>
         {snapshotCount > 0 && (
           <Button variant="outline" size="sm" className="mt-3" onClick={() => setConfirmSnapshots(true)}>
-            <Trash2 size={14} /> 清理旧快照（{snapshotCount}）
+            <Trash2 size={16} /> 清理旧快照（{snapshotCount}）
           </Button>
         )}
 
@@ -206,16 +206,16 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
                   ['批注', pendingRestore.preview.counts.annotations],
                   ['手写笔记', pendingRestore.preview.counts.mathNotes],
                 ].map(([label, n]) => (
-                  <div key={String(label)} className="rounded-[10px] bg-surface-2 border border-outline/70 px-2.5 py-2">
-                    <p className="text-[15px] font-semibold tabular-nums">{n}</p>
-                    <p className="text-[11px] text-on-surface-2">{label}</p>
+                  <div key={String(label)} className="rounded-sm bg-surface-2 border border-outline/70 px-2.5 py-2">
+                    <p className="text-base font-semibold tabular-nums">{n}</p>
+                    <p className="text-xs text-on-surface-2">{label}</p>
                   </div>
                 ))}
               </div>
 
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[12.5px] font-medium">恢复方式</span>
+                  <span className="text-caption font-medium">恢复方式</span>
                   <Segmented<ImportMode>
                     size="sm"
                     ariaLabel="备份恢复方式"
@@ -227,7 +227,7 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
                     ]}
                   />
                 </div>
-                <p className="text-[11.5px] text-on-surface-2 leading-relaxed">
+                <p className="text-xs text-on-surface-2 leading-relaxed">
                   {restoreMode === 'merge'
                     ? '合并导入：同 ID 覆盖，保留本机其他数据（且自动解除对应墓碑防同步误删）。'
                     : '覆盖所选：清空所选分区的当前数据后再整份还原；本机 WebDAV 口令等设置始终保留。'}
@@ -235,7 +235,7 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12.5px] font-medium">选择性恢复分区</span>
+                <span className="text-caption font-medium">选择性恢复分区</span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {SCOPE_OPTIONS.map((opt) => {
                     const checked = restoreScopes.includes(opt.id)
@@ -243,7 +243,7 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
                       <label
                         key={opt.id}
                         className={cn(
-                          'flex items-center gap-2 rounded-[10px] border px-2.5 py-2 text-[12.5px] cursor-pointer transition-colors',
+                          'flex items-center gap-2 rounded-sm border px-2.5 py-2 text-caption cursor-pointer transition-colors',
                           checked ? 'border-primary/50 bg-primary-soft/50 text-on-surface' : 'border-outline bg-surface-2 text-on-surface-2',
                         )}
                       >
@@ -261,7 +261,7 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
               </div>
 
               {pendingRestore.preview.warnings.length > 0 && (
-                <p className="rounded-[10px] bg-p1/10 px-3 py-2 text-[11.5px] text-p1 leading-relaxed">
+                <p className="rounded-sm bg-p1/10 px-3 py-2 text-xs text-p1 leading-relaxed">
                   提示：{pendingRestore.preview.warnings[0]}
                 </p>
               )}
@@ -306,14 +306,14 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
       <StorageDiagnosticsCard onChanged={refreshUsage} />
 
       <section className="card p-4">
-        <h2 className="text-[14px] font-semibold mb-1">数据安全</h2>
-        <ul className="text-[12.5px] text-on-surface-2 leading-relaxed flex flex-col gap-1.5">
+        <h2 className="text-sm font-semibold mb-1">数据安全</h2>
+        <ul className="text-caption text-on-surface-2 leading-relaxed flex flex-col gap-1.5">
           <li>· 任务、文档、批注都只保存在本机，不会上传到任何服务器。</li>
           <li>· 每周导出一次压缩备份，文件会落在{saveHintWhere}，重装或换机后可按需合并或覆盖恢复。</li>
           <li>· 想在手机和电脑之间自动共用一份数据，可以开启坚果云同步，云端会保留副本。</li>
         </ul>
         <Button variant="outline" size="sm" className="mt-3" onClick={onGoSync}>
-          <RefreshCw size={15} /> 去开启同步
+          <RefreshCw size={16} /> 去开启同步
         </Button>
       </section>
     </div>

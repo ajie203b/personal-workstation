@@ -3,9 +3,11 @@ import * as RadixMenu from '@radix-ui/react-dropdown-menu'
 import { ArrowRight, ChevronDown, Download, FolderOpen, Library, Loader2, Upload } from 'lucide-react'
 import { Button } from '@/shared/ui/Button'
 import { LibraryDocPickerDialog } from '@/shared/ui/LibraryDocPickerDialog'
+import { ToolResultCard } from '@/shared/ui/ToolResultCard'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { cn } from '@/lib/cn'
 import { isSaveCancelled } from '@/lib/saveFile'
+import { toUserError } from '@/lib/userError'
 import { useUi } from '@/stores/ui'
 import { HANDOFF_TARGETS, usePdfHandoffContext, type PdfToolTab } from './handoff'
 import { exportToDownloads, exportToLibrary, isBigFile, type ToolOutput } from './output'
@@ -14,7 +16,7 @@ import { usePdfImport } from './usePdfImport'
 
 /** 面板内各 `Field` 单行文本输入框统一样式 */
 export const FIELD_INPUT =
-  'w-44 sm:w-52 max-w-full h-9 rounded-[10px] border border-outline bg-surface-2 px-3 text-[13px] text-on-surface outline-none focus:border-primary/60'
+  'w-44 sm:w-52 max-w-full h-9 rounded-sm border border-outline bg-surface-2 px-3 text-caption text-on-surface outline-none focus:border-primary/60'
 
 const EXT_FALLBACK_MIME: Record<string, string> = {
   pdf: 'application/pdf',
@@ -64,8 +66,8 @@ export function Panel({
     <section className="card relative overflow-hidden p-4 flex flex-col gap-3">
       <TopProgressLine active={Boolean(busy)} progress={progress} label={progressLabel ?? `${title}进度`} />
       <div>
-        <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
-        {desc && <p className="text-[11.5px] text-on-surface-2 leading-relaxed mt-0.5">{desc}</p>}
+        <h2 className="text-base font-semibold leading-6">{title}</h2>
+        {desc && <p className="text-xs text-on-surface-2 leading-relaxed mt-0.5">{desc}</p>}
       </div>
       {children}
     </section>
@@ -76,7 +78,7 @@ export function Panel({
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3 min-h-9">
-      <span className="text-[12.5px] text-on-surface-2 shrink-0">{label}</span>
+      <span className="text-caption text-on-surface-2 shrink-0">{label}</span>
       <div className="min-w-0 flex justify-end">{children}</div>
     </div>
   )
@@ -143,7 +145,7 @@ export function FilePicker({
         handleFiles(Array.from(e.dataTransfer.files ?? []), true)
       }}
       className={cn(
-        'flex flex-col items-center justify-center gap-1 border border-dashed rounded-[12px] py-5 px-3 text-center cursor-pointer transition-colors',
+        'flex flex-col items-center justify-center gap-1 border border-dashed rounded-md py-5 px-3 text-center cursor-pointer transition-colors',
         dragging
           ? 'border-primary bg-primary-soft/45 ring-2 ring-primary/25'
           : 'border-outline hover:border-primary/50 hover:bg-surface-2/60',
@@ -165,10 +167,10 @@ export function FilePicker({
       <span className="pointer-events-none grid place-items-center w-9 h-9 rounded-full bg-primary-soft text-primary">
         <Upload size={16} />
       </span>
-      <span className="pointer-events-none text-[13px] font-medium">
+      <span className="pointer-events-none text-caption font-medium">
         {pdfImport.busy ? '正在读取 PDF…' : dragging ? '松开即可导入文件' : label}
       </span>
-      {hint && <span className="pointer-events-none text-[11px] text-on-surface-2">{hint}</span>}
+      {hint && <span className="pointer-events-none text-xs text-on-surface-2">{hint}</span>}
     </label>
     {isPdfPicker && (
       <div className="flex items-center justify-end">
@@ -178,12 +180,12 @@ export function FilePicker({
           disabled={pdfImport.busy}
           onClick={() => setLibOpen(true)}
         >
-          <Library size={14} /> 从文档库选取 PDF
+          <Library size={16} /> 从文档库选取 PDF
         </Button>
       </div>
     )}
     {pdfImport.busy && <Button size="sm" onClick={pdfImport.cancel}>取消读取</Button>}
-    {pdfImport.error && <p role="alert" className="text-[12px] text-danger break-words">{pdfImport.error}</p>}
+    {pdfImport.error && <p role="alert" className="text-xs text-danger break-words">{pdfImport.error}</p>}
     {pdfImport.dialog}
     {isPdfPicker && (
       <LibraryDocPickerDialog
@@ -207,6 +209,7 @@ export function OutputBar({
   allowLibrary = true,
   allowHandoff = true,
   downloadLabel = '存到下载',
+  showProgress = true,
 }: {
   make: () => Promise<ToolOutput>
   action?: string
@@ -214,10 +217,12 @@ export function OutputBar({
   allowLibrary?: boolean
   allowHandoff?: boolean
   downloadLabel?: string
+  showProgress?: boolean
 }) {
   const toast = useUi((s) => s.toast)
   const handoffCtx = usePdfHandoffContext()
   const [busy, setBusy] = useState<'save' | 'lib' | 'handoff' | ''>('')
+  const [lastDone, setLastDone] = useState<{ filename: string; bytes: number; dest: 'save' | 'lib' } | null>(null)
   const locked = useRef(false)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -235,8 +240,11 @@ export function OutputBar({
       if (!mounted.current) return
       if (dest === 'save') await exportToDownloads(out, toast)
       else await exportToLibrary(out, toast)
+      if (mounted.current && showProgress) {
+        setLastDone({ filename: safeOutputName(out.filename), bytes: out.blob.size, dest })
+      }
     } catch (e) {
-      if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : `${action}失败`)
+      if (!isSaveCancelled(e)) toast(toUserError(e, `${action}失败。请检查源文件后重试。`))
     } finally {
       locked.current = false
       if (mounted.current) setBusy('')
@@ -257,7 +265,7 @@ export function OutputBar({
       const file = new File([out.blob], safeOutputName(out.filename), { type: 'application/pdf' })
       handoffCtx.handoff(file, targetTab)
     } catch (e) {
-      toast(e instanceof Error ? e.message : `${action}失败`)
+      toast(toUserError(e, `${action}失败。请检查源文件后重试。`))
     } finally {
       locked.current = false
       if (mounted.current) setBusy('')
@@ -266,26 +274,30 @@ export function OutputBar({
 
   return (
     <div className="flex items-center gap-2 flex-wrap">
+      {showProgress && busy && <div role="status" className="relative w-full overflow-hidden rounded-lg bg-surface-2 px-3 py-2 text-xs">
+        <TopProgressLine active label={action + '进度'} />
+        正在{action}，请稍候…
+      </div>}
       <Button
         variant="primary"
         onClick={() => void run('save')}
         disabled={disabled || Boolean(busy)}
         className="h-9 px-4"
       >
-        {busy === 'save' ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+        {busy === 'save' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
         {downloadLabel}
       </Button>
       {allowLibrary && <Button onClick={() => void run('lib')} disabled={disabled || Boolean(busy)} className="h-9 px-4">
-        {busy === 'lib' ? <Loader2 size={15} className="animate-spin" /> : <FolderOpen size={15} />}
+        {busy === 'lib' ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
         进文档库
       </Button>}
       {allowHandoff && handoffCtx && targets.length > 0 && (
         <RadixMenu.Root>
           <RadixMenu.Trigger asChild>
             <Button variant="outline" disabled={disabled || Boolean(busy)} className="h-9 px-3.5">
-              {busy === 'handoff' ? <Loader2 size={15} className="animate-spin" /> : <ArrowRight size={15} />}
+              {busy === 'handoff' ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
               继续处理
-              <ChevronDown size={13} className="opacity-70" />
+              <ChevronDown size={16} className="opacity-70" />
             </Button>
           </RadixMenu.Trigger>
           <RadixMenu.Portal>
@@ -300,15 +312,24 @@ export function OutputBar({
                 <RadixMenu.Item
                   key={t.value}
                   onSelect={() => void runHandoff(t.value)}
-                  className="flex items-center gap-2 px-3 h-10 rounded-[10px] text-[13px] cursor-pointer outline-none select-none transition-colors data-[highlighted]:bg-surface-3"
+                  className="flex items-center gap-2 px-3 h-10 rounded-sm text-caption cursor-pointer outline-none select-none transition-colors data-[highlighted]:bg-surface-3"
                 >
-                  <ArrowRight size={13} className="text-primary shrink-0" />
+                  <ArrowRight size={16} className="text-primary shrink-0" />
                   <span>{t.label}</span>
                 </RadixMenu.Item>
               ))}
             </RadixMenu.Content>
           </RadixMenu.Portal>
         </RadixMenu.Root>
+      )}
+      {showProgress && lastDone && !busy && (
+        <ToolResultCard
+          tone="neutral"
+          className="w-full mt-1"
+          title={lastDone.filename}
+          outputBytes={lastDone.bytes}
+          summary={lastDone.dest === 'save' ? `${action}完成并已触发保存到下载目录。` : `${action}完成并已存入文档库。`}
+        />
       )}
     </div>
   )

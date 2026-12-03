@@ -54,16 +54,7 @@ describe('ToolsPage 排行榜置顶硬性规则', () => {
     expect(leaderboard!.compareDocumentPosition(directory!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(leaderboard!.hasAttribute('data-sortable')).toBe(false)
 
-    // 切换分类筛选（如「效率」）只筛选小工具，置顶排行榜始终留在顶部
-    const utilityTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-      .find((b) => b.textContent?.includes('效率'))
-    expect(utilityTab).toBeDefined()
-    await act(async () => { utilityTab!.click() })
-
-    const leaderboardAfter = host.querySelector<HTMLElement>('[data-pinned-leaderboard="true"]')
-    const directoryAfter = host.querySelector<HTMLElement>('[data-tool-directory="true"]')
-    expect(leaderboardAfter).not.toBeNull()
-    expect(directoryAfter!.contains(leaderboardAfter!)).toBe(false)
-    expect(leaderboardAfter!.compareDocumentPosition(directoryAfter!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(directory!.querySelectorAll('a')).toHaveLength(TOOL_CATALOG.length)
+    expect(directory!.querySelector('[role="tablist"], [data-sortable]')).toBeNull()
   })
 })

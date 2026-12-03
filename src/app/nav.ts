@@ -1,4 +1,5 @@
 import { IconDocs, IconStats, IconTasks, IconToday, IconTools, type AppIcon } from '@/shared/icons'
+import { privateTools } from '@private-tools'
 
 export interface NavItem {
   path: string
@@ -23,10 +24,8 @@ export const PAGE_TITLE: Record<string, string> = {
   '/docs': '文档工作站',
   '/docs/new': '写文档',
   '/tools': '工具',
-  '/tools/fanqie': '小说下载',
-  '/tools/archive': '安娜的档案',
+  ...privateTools.pageTitles,
   '/tools/njust-report': 'NJUST 报告排版',
-  '/tools/media': '无水印下载',
   '/tools/qrcode': '二维码',
   '/tools/ip': 'IP 纯净度检测',
   '/tools/pdf': 'PDF 工具箱',

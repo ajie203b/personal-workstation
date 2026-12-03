@@ -16,8 +16,8 @@ export interface ModelSpec {
   version: string
   /** 镜像列表，按顺序回退 */
   urls: string[]
-  /** 下载进度回调（0~1；无法计量时给 -1） */
-  onProgress?: (ratio: number) => void
+  /** 下载进度回调（0~1；无法计量时给 -1；可选透传已下载字节与总字节） */
+  onProgress?: (ratio: number, loaded?: number, total?: number) => void
   /**
    * 期望的 SHA-256（小写十六进制）。给了就：
    * - 下载后、写缓存前校验，不符不写缓存、换下一个镜像（防镜像 / 代理以 HTTP 200 返回错误页）
@@ -157,7 +157,7 @@ export async function getModel(spec: ModelSpec): Promise<ArrayBuffer> {
           if (value) {
             chunks.push(value)
             received += value.length
-            spec.onProgress(total ? received / total : -1)
+            spec.onProgress(total ? received / total : -1, received, total)
           }
         }
         const buf = new Uint8Array(received)

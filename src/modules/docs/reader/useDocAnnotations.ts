@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Annotation, Doc } from '@/db/db'
-import { db } from '@/db/db'
 import { addAnnotation, deleteAnnotation, updateAnnotation } from '@/db/docs'
 import { exportAnnotationsToDoc } from '../exportAnnotations'
 import { annotationAnchor } from './locator'
@@ -75,14 +74,13 @@ export function useDocAnnotations({ doc, resolveDoc, selection, clearSelection, 
     const title = taskTitle.trim()
     if (!title) return
     const { ann, doc: d } = taskSeed
-    const { addTask } = await import('@/db/tasks')
-    const t = await addTask({
-      title,
+    const { createTaskFromText } = await import('@/lib/createTaskFromText')
+    await createTaskFromText(title, {
       tier: 'anytime',
       tags: ['批注'],
       notes: taskNotes.trim() || undefined,
+      docRef: { docId: d.id, anchor: `${annotationAnchor(d, ann)}#${ann.id}`, label: d.title },
     })
-    await db.tasks.update(t.id, { docRef: { docId: d.id, anchor: `${annotationAnchor(d, ann)}#${ann.id}`, label: d.title } })
     toast('任务已创建')
     setTaskSeed(null)
     setTaskTitle('')

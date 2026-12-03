@@ -40,7 +40,7 @@ export function LogbookView() {
   return (
     <div className="flex flex-col gap-5 enter">
       <div className="flex items-center justify-between px-1">
-        <p className="text-[13px] text-on-surface-2">共 {done.length} 条已完成 · 归档即安心</p>
+        <p className="text-caption text-on-surface-2">共 {done.length} 条已完成 · 归档即安心</p>
         <HoldToConfirm
           holdMs={1200}
           label="清空日志"
@@ -53,7 +53,7 @@ export function LogbookView() {
 
       {groups.map(([day, tasks]) => (
         <section key={day}>
-          <h2 className="text-[13px] font-semibold text-on-surface-2 px-1 mb-2">{dayLabel(day)}</h2>
+          <h2 className="text-caption font-semibold text-on-surface-2 px-1 mb-2">{dayLabel(day)}</h2>
           <div className="flex flex-col gap-2">
             {tasks.map((t) => (
               <div key={t.id} className="card px-4 py-2.5 flex items-center gap-3">
@@ -61,8 +61,8 @@ export function LogbookView() {
                   <Check size={13} strokeWidth={3} />
                 </span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-[14px] line-through text-on-surface-2 truncate">{t.title}</p>
-                  <p className="text-[11px] text-on-surface-2/70 mt-0.5">
+                  <p className="text-sm line-through text-on-surface-2 truncate">{t.title}</p>
+                  <p className="text-xs text-on-surface-2/70 mt-0.5">
                     {fmtTime(t.doneAt ?? t.updatedAt)} 完成
                   </p>
                 </div>
@@ -72,7 +72,7 @@ export function LogbookView() {
                   onClick={() => { void toggleDone(t); toast('已恢复任务') }}
                   aria-label="恢复任务"
                 >
-                  <RotateCcw size={14} /> 恢复
+                  <RotateCcw size={16} /> 恢复
                 </Button>
               </div>
             ))}

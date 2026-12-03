@@ -50,7 +50,7 @@ export function BottomNav({ todayCount }: { todayCount: number }) {
                     <item.icon size={19} strokeWidth={isActive ? 2.1 : 1.8} aria-hidden />
                     {item.path === '/tasks' && <NavBadge value={todayCount} />}
                   </span>
-                  <span className={cn('text-[11px] leading-none tracking-[0.01em]', isActive ? 'font-semibold' : 'font-medium')}>
+                  <span className={cn('text-xs leading-none tracking-[0.01em]', isActive ? 'font-semibold' : 'font-medium')}>
                     {item.path === '/docs' ? '文档' : item.path === '/tasks' ? '任务' : item.label}
                   </span>
                 </>
@@ -96,7 +96,7 @@ function NavBadge({ value }: { value: number }) {
       role="status"
       aria-label={`今日待办 ${shown} 件`}
       className={cn(
-        'nav-badge absolute -top-0.5 -right-2 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-primary text-on-primary text-[11px] font-semibold tabular-nums leading-none overflow-hidden ring-[1.5px] ring-surface',
+        'nav-badge absolute -top-0.5 -right-2 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-primary text-on-primary text-xs font-semibold tabular-nums leading-none overflow-hidden ring-[1.5px] ring-surface',
         leaving && 'nav-badge-out',
       )}
     >

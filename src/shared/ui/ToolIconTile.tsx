@@ -14,7 +14,7 @@ export function ToolIconTile({ icon: Icon, size = 'md', className }: Props) {
       aria-hidden
       className={cn(
         'tool-icon-tile grid shrink-0 place-items-center overflow-hidden',
-        size === 'lg' ? 'size-10 rounded-[10px]' : 'size-9 rounded-[9px]',
+        size === 'lg' ? 'size-10 rounded-sm' : 'size-9 rounded-sm',
         className,
       )}
     >

@@ -45,7 +45,7 @@ export function Sheet({
           }}
           className={cn(
             'sheet-panel fixed z-50 bg-surface border-outline flex flex-col',
-            'max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-[26px] max-md:border-t max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]',
+            'max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-lg max-md:border-t max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]',
             compact ? 'max-md:max-h-[85dvh]' : 'max-md:h-[85dvh]',
             'md:top-0 md:right-0 md:bottom-0 md:w-[min(440px,92vw)] md:border-l',
             'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]',
@@ -58,12 +58,12 @@ export function Sheet({
             onPointerDown={(event) => {
               if (window.matchMedia('(min-width: 768px)').matches) handle.onPointerDown(event)
             }}>
-            <RadixDialog.Title className="text-[16px] font-semibold">{title}</RadixDialog.Title>
+            <RadixDialog.Title className="text-base font-semibold">{title}</RadixDialog.Title>
             <RadixDialog.Close
               aria-label="关闭"
-              className="grid place-items-center size-11 rounded-[10px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
+              className="grid place-items-center size-11 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
             >
-              <X size={18} />
+              <X size={20} />
             </RadixDialog.Close>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
@@ -127,16 +127,16 @@ export function Dialog({
         >
           {mobileSheet && <div aria-hidden className="sheet-grabber md:hidden -mx-5 -mt-5 mb-1" {...handle}><span /></div>}
           <div className="flex items-start justify-between gap-3">
-            <RadixDialog.Title ref={titleRef} tabIndex={-1} className="min-w-0 text-[17px] font-semibold outline-none">{title}</RadixDialog.Title>
+            <RadixDialog.Title ref={titleRef} tabIndex={-1} className="min-w-0 text-lg font-semibold outline-none">{title}</RadixDialog.Title>
             <RadixDialog.Close
               aria-label="关闭"
-              className="grid place-items-center size-11 -mt-1 -mr-1 shrink-0 rounded-[10px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
+              className="grid place-items-center size-11 -mt-1 -mr-1 shrink-0 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
             >
-              <X size={18} aria-hidden />
+              <X size={20} aria-hidden />
             </RadixDialog.Close>
           </div>
           {description && (
-            <RadixDialog.Description id={descriptionId} className="mt-1.5 text-[13px] text-on-surface-2 leading-relaxed">
+            <RadixDialog.Description id={descriptionId} className="mt-1.5 text-caption text-on-surface-2 leading-relaxed">
               {description}
             </RadixDialog.Description>
           )}

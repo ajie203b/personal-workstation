@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import type { Root, RootContent, PhrasingContent } from 'mdast'
 import type { Block, Inline, ListItem, ParsedSource, SourceStats } from './types'
+import { markWordEquations, restoreEquationInlines } from './wordEquations'
 
 /**
  * 输入解析：txt / Markdown / docx → 中间文档模型。
@@ -79,8 +80,9 @@ function blockText(block: Block): string {
   return block.items.map((item) => inlinesPlain(item.inlines)).join(' ')
 }
 
-function captionLike(text: string): boolean {
-  return /^[表图]\s*[0-9一二三四五六七八九十]/.test(text.trim())
+function captionLike(text: string, kind?: 'table' | 'image'): boolean {
+  const match = /^([表图])\s*[0-9一二三四五六七八九十]/.exec(text.trim())
+  return Boolean(match && (!kind || match[1] === (kind === 'table' ? '表' : '图')))
 }
 
 /** 把表格/图片前一段“表1-1 … / 图1-1 …”移作题注，避免正文里多出一段 */
@@ -91,13 +93,21 @@ function attachCaptions(blocks: Block[]): Block[] {
     const next = blocks[i + 1]
     if (block.type === 'paragraph' && next && (next.type === 'table' || next.type === 'image')) {
       const text = blockText(block).trim()
-      if (captionLike(text)) {
+      if (captionLike(text, next.type)) {
         if (next.type === 'table' && !next.caption) next.caption = text
         if (next.type === 'image' && !next.caption) next.caption = text
         continue
       }
     }
-    if (block.type === 'image' && !block.caption && captionLike(block.alt)) block.caption = block.alt.trim()
+    if ((block.type === 'table' || block.type === 'image') && next?.type === 'paragraph') {
+      const text = blockText(next).trim()
+      const after = blocks[i + 2]
+      if (captionLike(text, block.type) && (!after || after.type !== block.type)) {
+        if (!block.caption) block.caption = text
+        i++
+      }
+    }
+    if (block.type === 'image' && !block.caption && captionLike(block.alt, 'image')) block.caption = block.alt.trim()
     out.push(block)
   }
   return out
@@ -471,11 +481,12 @@ export async function parseDocxSource(buffer: ArrayBuffer): Promise<ParsedSource
   if (!isZip(buffer)) throw new Error('文件不是有效的 .docx（可能是改过扩展名的旧 Word 文档）')
 
   const warnings: string[] = []
+  let wordMath: Awaited<ReturnType<typeof markWordEquations>> | undefined
   try {
     const JSZip = (await import('jszip')).default
     const zip = await JSZip.loadAsync(buffer)
     const xml = await zip.file('word/document.xml')?.async('string')
-    if (xml && /<m:oMath|<m:oMathPara/.test(xml)) warnings.push('docx 里的 Word 公式没有导入，请改用 LaTeX（$...$）或在生成后手动补公式')
+    if (xml) wordMath = await markWordEquations(zip, xml)
     if (xml && /<w:drawing>/.test(xml) && /\.(emf|wmf)/i.test(xml)) warnings.push('docx 里有 EMF/WMF 矢量图，浏览器无法转成图片；请在 Word 中另存为 PNG 后补充上传')
   } catch {
     throw new Error('无法解压 .docx，文件可能已损坏')
@@ -483,7 +494,7 @@ export async function parseDocxSource(buffer: ArrayBuffer): Promise<ParsedSource
 
   const mammoth = (await import('mammoth')) as any
   const result = await mammoth.convertToHtml(
-    { arrayBuffer: buffer },
+    { arrayBuffer: wordMath?.buffer ?? buffer },
     {
       convertImage: mammoth.images.imgElement(async (image: any) => ({
         src: `data:${image.contentType};base64,${await image.read('base64')}`,
@@ -496,6 +507,7 @@ export async function parseDocxSource(buffer: ArrayBuffer): Promise<ParsedSource
 
   const doc = new DOMParser().parseFromString(result.value, 'text/html')
   const { blocks, title } = parseHtmlBody(doc.body, warnings)
+  if (wordMath) restoreEquationInlines(blocks, wordMath.marker, wordMath.equations)
   const withCaptions = attachCaptions(blocks)
   return { blocks: withCaptions, title, warnings: [...new Set(warnings)], stats: calcStats(withCaptions) }
 }

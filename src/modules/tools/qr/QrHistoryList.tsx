@@ -16,11 +16,11 @@ export function QrHistoryList({
   return (
     <section className="card p-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-[13.5px] font-semibold">历史</h2>
-        <span className="text-[11.5px] text-on-surface-2 tabular-nums">最近 {history.length} 条</span>
+        <h2 className="text-caption font-semibold">历史</h2>
+        <span className="text-xs text-on-surface-2 tabular-nums">最近 {history.length} 条</span>
       </div>
       {history.length === 0 ? (
-        <p className="text-[12px] text-on-surface-2 mt-2 leading-relaxed">
+        <p className="text-xs text-on-surface-2 mt-2 leading-relaxed">
           生成和扫码都会记在这里（只存本机），点条目可以回填复用。
         </p>
       ) : (
@@ -30,21 +30,21 @@ export function QrHistoryList({
               <button
                 type="button"
                 onClick={() => onSelect(row)}
-                className="min-w-0 flex-1 text-left rounded-[8px] px-1.5 py-1 hover:bg-surface-2 transition-colors cursor-pointer"
+                className="min-w-0 flex-1 text-left rounded-sm px-1.5 py-1 hover:bg-surface-2 transition-colors cursor-pointer"
                 title="回填内容"
               >
                 <div className="flex items-center gap-1.5">
                   <span
                     className={cn(
-                      'text-[10.5px] px-1.5 py-0.5 rounded-full font-medium shrink-0',
+                      'text-xs px-1.5 py-0.5 rounded-full font-medium shrink-0',
                       row.action === 'generate' ? 'bg-primary-soft text-primary' : 'bg-surface-3 text-on-surface-2',
                     )}
                   >
                     {row.action === 'generate' ? `生成·${QR_KIND_LABEL[row.kind ?? 'text']}` : '扫码'}
                   </span>
-                  <p className="text-[12.5px] leading-5 truncate min-w-0">{row.content}</p>
+                  <p className="text-caption leading-5 truncate min-w-0">{row.content}</p>
                 </div>
-                <p className="text-[11px] text-on-surface-2 tabular-nums mt-0.5">
+                <p className="text-xs text-on-surface-2 tabular-nums mt-0.5">
                   {new Date(row.createdAt).toLocaleString('zh-CN', {
                     month: 'numeric',
                     day: 'numeric',
@@ -61,7 +61,7 @@ export function QrHistoryList({
                 title="删除"
                 className="shrink-0"
               >
-                <Trash2 size={15} />
+                <Trash2 size={16} />
               </Button>
             </li>
           ))}

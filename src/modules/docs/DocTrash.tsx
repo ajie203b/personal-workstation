@@ -29,7 +29,7 @@ export function DocTrash() {
       <FileTypeIcon kind={doc.kind} size={30} />
       <div className="flex-1 min-w-0"><p className="font-medium truncate">{doc.title}</p><p className="text-xs text-on-surface-2 mt-1">删除于 {new Date(doc.deletedAt!).toLocaleString('zh-CN')}</p></div>
       <div className="flex gap-2"><Button size="sm" disabled={busy} onClick={() => void run(() => restoreDoc(doc.id), '文档已恢复')}><RotateCcw size={14} />恢复</Button>
-      <Button size="sm" variant="destructive" disabled={busy} onClick={() => setConfirm(doc)}><Trash2 size={14} />彻底删除</Button></div>
+      <Button size="sm" variant="destructive" disabled={busy} onClick={() => setConfirm(doc)}><Trash2 size={16} />彻底删除</Button></div>
     </article>)}
     <Dialog open={confirm !== null} onOpenChange={v => { if (!v && !busy) setConfirm(null) }} title={confirm === 'all' ? '清空回收站？' : '彻底删除文档？'} description={confirm === 'all' ? '回收站内所有文档、批注及阅读进度都会永久删除，无法恢复。' : `「${confirm && confirm.title || ''}」及其批注、阅读进度将永久删除，无法恢复。`}>
       <div className="flex justify-end gap-2"><Button disabled={busy} onClick={() => setConfirm(null)}>取消</Button><Button variant="destructive" disabled={busy} onClick={() => void run(() => confirm === 'all' ? emptyDocTrash() : confirm ? purgeDoc(confirm.id) : Promise.resolve(), '已彻底删除')}>确认删除</Button></div>

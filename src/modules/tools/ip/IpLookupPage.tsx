@@ -75,7 +75,7 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
               <Globe2 size={16} aria-hidden /> 查询结果
             </h2>
             <div className="mt-1 flex items-center gap-1.5">
-              <span className="min-w-0 font-mono text-2xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-[29px]">
+              <span className="min-w-0 font-mono text-2xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-3xl">
                 {hidden ? 'IP 已隐藏' : ip}
               </span>
               {!hidden && (
@@ -117,7 +117,7 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
         <section aria-labelledby="ip-risk-heading" className={cn(card, 'p-4 sm:col-start-2 sm:row-start-1 sm:p-5')}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="ip-risk-heading" className="flex items-center gap-2 text-sm font-semibold">
-              <ShieldCheck size={17} className="text-primary" aria-hidden /> 风险信号
+              <ShieldCheck size={16} className="text-primary" aria-hidden /> 风险信号
             </h2>
             {hits > 0 && <IpStatus tone={signals.some(({ key, hit }) => key !== 'hosting' && hit) ? 'bad' : 'warn'}>{hits} 项命中</IpStatus>}
           </div>
@@ -143,7 +143,7 @@ function LookupResult({ report, hidden }: { report: IpReport; hidden: boolean })
         <div className="grid min-w-0 gap-3.5 sm:col-start-1 sm:row-start-1">
           <section aria-labelledby="ip-location-heading" className={cn(card, 'p-4 sm:p-5')}>
             <h2 id="ip-location-heading" className="flex items-center gap-2 text-sm font-semibold">
-              <MapPin size={17} className="text-primary" aria-hidden /> 网络位置与解析
+              <MapPin size={16} className="text-primary" aria-hidden /> 网络位置与解析
             </h2>
             <dl className="mt-2 divide-y divide-outline/65">
               {detailRows.map(([label, value]) => (
@@ -205,7 +205,6 @@ export function IpLookupPage() {
     requestRef.current = controller
     setPending(true)
     setError('')
-    setReport(null)
     try {
       const result = await lookupIp(value, controller.signal, (address) => {
         setInput((current) => current.trim() ? current : address)
@@ -263,7 +262,7 @@ export function IpLookupPage() {
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3">
           <label className="text-sm font-semibold" htmlFor="ip-address">IP 地址</label>
           <label className="flex min-h-10 cursor-pointer items-center gap-1.5 text-xs text-on-surface-2">
-            {hidden ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+            {hidden ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
             隐藏 IP
             <input type="checkbox" className="ml-1 size-4 accent-primary" checked={hidden} onChange={(event) => setHidden(event.target.checked)} />
           </label>
@@ -294,7 +293,7 @@ export function IpLookupPage() {
                   setInput('')
                   void runLookup('')
                 }}>
-                  <Globe2 size={15} aria-hidden /> 查当前出口
+                  <Globe2 size={16} aria-hidden /> 查当前出口
                 </Button>
               )}
           </div>

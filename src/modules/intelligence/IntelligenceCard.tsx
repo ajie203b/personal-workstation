@@ -267,7 +267,7 @@ export function IntelligenceCard() {
           <div className="flex items-baseline gap-2 min-w-0">
             <h2 id="ranking-heading" className="ranking-heading truncate">AI 模型智能排行榜</h2>
             {updatedLabel && (
-              <time dateTime={updatedAt} className="text-[11px] sm:text-[11.5px] text-on-surface-2 tabular-nums shrink-0">
+              <time dateTime={updatedAt} className="text-xs sm:text-xs text-on-surface-2 tabular-nums shrink-0">
                 {updatedLabel}
               </time>
             )}
@@ -276,14 +276,14 @@ export function IntelligenceCard() {
             <div
               role="group"
               aria-label="榜单视图切换"
-              className="inline-flex items-center rounded-[9px] bg-surface-2 p-0.5 border border-outline/60 mr-0.5"
+              className="inline-flex items-center rounded-sm bg-surface-2 p-0.5 border border-outline/60 mr-0.5"
             >
               <button
                 type="button"
                 aria-pressed={viewMode === 'chart'}
                 onClick={() => setViewMode('chart')}
                 className={cn(
-                  'h-7 px-2.5 rounded-[7px] text-[11.5px] font-medium transition-colors cursor-pointer',
+                  'h-7 px-2.5 rounded-xs text-xs font-medium transition-colors cursor-pointer',
                   viewMode === 'chart'
                     ? 'bg-surface text-on-surface shadow-xs'
                     : 'text-on-surface-2 hover:text-on-surface',
@@ -296,7 +296,7 @@ export function IntelligenceCard() {
                 aria-pressed={viewMode === 'list'}
                 onClick={() => setViewMode('list')}
                 className={cn(
-                  'h-7 px-2.5 rounded-[7px] text-[11.5px] font-medium transition-colors cursor-pointer',
+                  'h-7 px-2.5 rounded-xs text-xs font-medium transition-colors cursor-pointer',
                   viewMode === 'list'
                     ? 'bg-surface text-on-surface shadow-xs'
                     : 'text-on-surface-2 hover:text-on-surface',
@@ -313,7 +313,7 @@ export function IntelligenceCard() {
               onClick={() => void refresh()}
               className="ranking-action cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw size={14} aria-hidden className={cn(refreshing && 'animate-spin')} />
+              <RefreshCw size={16} aria-hidden className={cn(refreshing && 'animate-spin')} />
             </button>
             {viewMode === 'chart' && (
               <button
@@ -324,7 +324,7 @@ export function IntelligenceCard() {
                 onClick={openOriginal}
                 className="ranking-action cursor-pointer"
               >
-                <Maximize2 size={14} aria-hidden />
+                <Maximize2 size={16} aria-hidden />
               </button>
             )}
             <a
@@ -353,7 +353,7 @@ export function IntelligenceCard() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索模型或厂商…"
                   aria-label="搜索模型或厂商"
-                  className="w-full h-8 rounded-[9px] border border-outline/70 bg-surface-2 pl-8 pr-7 text-[12px] outline-none focus:border-primary/60"
+                  className="w-full h-8 rounded-sm border border-outline/70 bg-surface-2 pl-8 pr-7 text-xs outline-none focus:border-primary/60"
                 />
                 {searchQuery && (
                   <button
@@ -362,14 +362,14 @@ export function IntelligenceCard() {
                     onClick={() => setSearchQuery('')}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center rounded text-on-surface-2 hover:text-on-surface cursor-pointer"
                   >
-                    <X size={12} />
+                    <X size={16} />
                   </button>
                 )}
               </div>
               <div
                 role="group"
                 aria-label="思考模式筛选"
-                className="inline-flex items-center rounded-[9px] bg-surface-2 p-0.5 border border-outline/60 shrink-0"
+                className="inline-flex items-center rounded-sm bg-surface-2 p-0.5 border border-outline/60 shrink-0"
               >
                 <button
                   type="button"
@@ -377,7 +377,7 @@ export function IntelligenceCard() {
                   onClick={() => setThinkingMode('all')}
                   title="显示全部思考档位"
                   className={cn(
-                    'h-7 px-2.5 rounded-[7px] text-[11.5px] font-medium transition-colors cursor-pointer',
+                    'h-7 px-2.5 rounded-xs text-xs font-medium transition-colors cursor-pointer',
                     thinkingMode === 'all'
                       ? 'bg-surface text-on-surface shadow-xs'
                       : 'text-on-surface-2 hover:text-on-surface',
@@ -391,7 +391,7 @@ export function IntelligenceCard() {
                   onClick={() => setThinkingMode('highest')}
                   title="每个模型仅保留最高思考模式，与官方图表对应"
                   className={cn(
-                    'h-7 px-2.5 rounded-[7px] text-[11.5px] font-medium transition-colors cursor-pointer',
+                    'h-7 px-2.5 rounded-xs text-xs font-medium transition-colors cursor-pointer',
                     thinkingMode === 'highest'
                       ? 'bg-surface text-primary shadow-xs'
                       : 'text-on-surface-2 hover:text-on-surface',
@@ -401,7 +401,7 @@ export function IntelligenceCard() {
                 </button>
               </div>
               {baseModels.length > 0 && (
-                <span className="text-[11px] text-on-surface-2 tabular-nums sm:ml-auto">
+                <span className="text-xs text-on-surface-2 tabular-nums sm:ml-auto">
                   {filteredModels.length === baseModels.length
                     ? `共 ${baseModels.length} 项`
                     : `${filteredModels.length} / ${baseModels.length} 项`}
@@ -416,7 +416,7 @@ export function IntelligenceCard() {
                   aria-pressed={vendorFilter === v}
                   onClick={() => setVendorFilter(v)}
                   className={cn(
-                    'shrink-0 h-7 px-2.5 rounded-full text-[11.5px] transition-colors cursor-pointer border',
+                    'shrink-0 h-7 px-2.5 rounded-full text-xs transition-colors cursor-pointer border',
                     vendorFilter === v
                       ? 'border-primary/60 bg-primary-soft text-primary font-medium'
                       : 'border-outline/60 bg-surface-2/60 text-on-surface-2 hover:text-on-surface',
@@ -428,32 +428,32 @@ export function IntelligenceCard() {
             </div>
 
             {intelLoading && !intelData ? (
-              <p className="py-8 text-[12.5px] text-on-surface-2 text-center" role="status">
+              <p className="py-8 text-caption text-on-surface-2 text-center" role="status">
                 正在载入模型指数数据…
               </p>
             ) : !intelData ? (
-              <p className="py-8 text-[12.5px] text-on-surface-2 text-center" role="status">
+              <p className="py-8 text-caption text-on-surface-2 text-center" role="status">
                 暂无可用的结构化榜单数据，可点击右上角刷新或切回「图表」视图。
               </p>
             ) : filteredModels.length === 0 ? (
-              <p className="py-8 text-[12.5px] text-on-surface-2 text-center" role="status">
+              <p className="py-8 text-caption text-on-surface-2 text-center" role="status">
                 没有匹配的模型，试试清空搜索词或切换厂商筛选。
               </p>
             ) : (
               <ol
                 aria-label="AI 模型智能排行榜列表"
-                className="max-h-[clamp(240px,38dvh,380px)] overflow-y-auto overscroll-contain divide-y divide-outline/40 rounded-[10px] border border-outline/60 bg-surface-2/40"
+                className="max-h-[clamp(240px,38dvh,380px)] overflow-y-auto overscroll-contain divide-y divide-outline/40 rounded-sm border border-outline/60 bg-surface-2/40"
               >
                 {filteredModels.map((item) => {
                   const pct = Math.max(4, Math.min(100, Math.round((item.score / topScore) * 100)))
                   return (
                     <li
                       key={`${item.rank}-${item.name}`}
-                      className="flex items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-surface-2/80 transition-colors"
+                      className="flex items-center gap-2.5 px-3 py-2 text-caption hover:bg-surface-2/80 transition-colors"
                     >
                       <span
                         className={cn(
-                          'w-6 text-center text-[11px] font-semibold tabular-nums shrink-0 rounded-[6px] py-0.5',
+                          'w-6 text-center text-xs font-semibold tabular-nums shrink-0 rounded-xs py-0.5',
                           item.rank <= 3
                             ? 'bg-primary-soft text-primary'
                             : 'text-on-surface-2',
@@ -464,7 +464,7 @@ export function IntelligenceCard() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium truncate text-on-surface">{item.name}</span>
-                          <span className="shrink-0 text-[10.5px] px-1.5 py-0.5 rounded bg-surface-3/70 text-on-surface-2">
+                          <span className="shrink-0 text-xs px-1.5 py-0.5 rounded bg-surface-3/70 text-on-surface-2">
                             {item.vendor}
                           </span>
                         </div>
@@ -475,7 +475,7 @@ export function IntelligenceCard() {
                           />
                         </div>
                       </div>
-                      <span className="w-10 text-right font-semibold tabular-nums text-[12.5px] text-on-surface shrink-0">
+                      <span className="w-10 text-right font-semibold tabular-nums text-caption text-on-surface shrink-0">
                         {item.score.toFixed(1)}
                       </span>
                     </li>
@@ -485,7 +485,7 @@ export function IntelligenceCard() {
             )}
           </div>
         ) : imageFailed ? (
-          <p className="py-8 text-[13px] text-on-surface-2 text-center" role="status">
+          <p className="py-8 text-caption text-on-surface-2 text-center" role="status">
             榜单图片暂时无法加载，请点击右上角切换「列表」视图或查看 Artificial Analysis 官网榜单。
           </p>
         ) : (
@@ -496,7 +496,7 @@ export function IntelligenceCard() {
               aria-label="模型排名图表，可左右滑动或用方向键滚动"
               tabIndex={0}
               onScroll={syncScrollEdge}
-              className="overflow-x-auto overscroll-x-contain rounded-[8px] cursor-grab active:cursor-grabbing select-none"
+              className="overflow-x-auto overscroll-x-contain rounded-sm cursor-grab active:cursor-grabbing select-none"
               onPointerDown={(event) => {
                 if (event.pointerType !== 'mouse' || event.button !== 0) return
                 dragRef.current = { x: event.clientX, left: event.currentTarget.scrollLeft }
@@ -526,7 +526,7 @@ export function IntelligenceCard() {
                   if (remoteChart) setRemoteChart(null)
                   else setImageFailed(true)
                 }}
-                className="h-[clamp(220px,34dvh,300px)] md:h-[clamp(280px,44dvh,380px)] w-auto max-w-none rounded-[6px] select-none pointer-events-none"
+                className="h-[clamp(220px,34dvh,300px)] md:h-[clamp(280px,44dvh,380px)] w-auto max-w-none rounded-xs select-none pointer-events-none"
               />
             </div>
             {scrollEdge.left && (
@@ -546,7 +546,7 @@ export function IntelligenceCard() {
       </div>
 
       <Dialog open={zoomed} onOpenChange={setZoomed} title="模型排名图表原图" widthClass="w-[94vw]">
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-caption">
           <button
             type="button"
             onClick={() => setFitWidth((value) => !value)}

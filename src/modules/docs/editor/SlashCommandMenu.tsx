@@ -136,7 +136,7 @@ export function SlashCommandMenu({
       role="listbox"
       aria-label="斜杠命令"
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 w-56 max-h-60 overflow-y-auto rounded-[12px] border border-outline bg-surface p-1 shadow-[var(--shadow-pop)]"
+      className="fixed z-50 w-56 max-h-60 overflow-y-auto rounded-md border border-outline bg-surface p-1 shadow-[var(--shadow-pop)]"
     >
       {items.map((item, idx) => {
         const Icon = item.icon
@@ -153,13 +153,13 @@ export function SlashCommandMenu({
             }}
             onMouseEnter={() => setActiveIdx(idx)}
             className={cn(
-              'w-full flex items-center gap-2.5 h-8 px-2.5 rounded-[8px] text-[12.5px] text-left cursor-pointer transition-colors',
+              'w-full flex items-center gap-2.5 h-8 px-2.5 rounded-sm text-caption text-left cursor-pointer transition-colors',
               active ? 'bg-primary-soft text-primary' : 'text-on-surface hover:bg-surface-3',
             )}
           >
             <Icon size={14} className="shrink-0" />
             <span className="flex-1 truncate">{item.label}</span>
-            <span className="text-[10.5px] font-mono text-on-surface-2/80">{item.hint}</span>
+            <span className="text-xs font-mono text-on-surface-2/80">{item.hint}</span>
           </button>
         )
       })}

@@ -29,18 +29,25 @@ const MARGINS = [0, 12, 24, 36]
 
 function ImageThumb({ file, rot }: { file: File; rot: number }) {
   const [url, setUrl] = useState('')
+  const [loaded, setLoaded] = useState(false)
   useEffect(() => {
+    setLoaded(false)
     const objUrl = URL.createObjectURL(file)
     setUrl(objUrl)
     return () => URL.revokeObjectURL(objUrl)
   }, [file])
   return (
-    <span className="grid place-items-center w-10 h-10 rounded-[8px] border border-outline bg-white overflow-hidden shrink-0">
+    <span className="relative grid place-items-center w-10 h-10 rounded-sm border border-outline bg-surface overflow-hidden shrink-0">
+      {!loaded && <span className="skeleton absolute inset-0" aria-hidden />}
       {url && (
         <img
           src={url}
           alt=""
-          className="max-w-full max-h-full object-contain transition-transform duration-150 pointer-events-none select-none"
+          onLoad={() => setLoaded(true)}
+          className={cn(
+            'max-w-full max-h-full object-contain transition-[transform,opacity] duration-[var(--dur-2)] pointer-events-none select-none',
+            loaded ? 'opacity-100' : 'opacity-0',
+          )}
           style={{ transform: rot ? `rotate(${rot}deg)` : undefined }}
           draggable={false}
         />
@@ -91,11 +98,11 @@ export function ImagesToPdfPanel() {
         <DragSort ids={items.map(i => i.id)} strategy={verticalListSortingStrategy} onMove={(active, over) => setItems(list => arrayMove(list, list.findIndex(i => i.id === active), list.findIndex(i => i.id === over)))}>
         <ul className="flex flex-col gap-1.5">
           {items.map((it, index) => (
-            <DragSortItem as="li" id={it.id} key={it.id} className="flex items-center gap-2 rounded-[10px] border border-outline bg-surface-2 px-2 py-1.5">
+            <DragSortItem as="li" id={it.id} key={it.id} handleLabel={'拖动排序 ' + it.file.name} className="flex items-center gap-2 rounded-sm border border-outline bg-surface-2 px-2 py-1.5">
               <ImageThumb file={it.file} rot={it.rot} />
               <div className="min-w-0 flex-1">
-                <p className="text-[12.5px] leading-5 truncate">{it.file.name}</p>
-                <p className="text-[11px] text-on-surface-2 tabular-nums">
+                <p className="text-caption leading-5 truncate">{it.file.name}</p>
+                <p className="text-xs text-on-surface-2 tabular-nums">
                   第 {index + 1} 页 · {formatBytes(it.file.size)}{it.rot ? ` · ${it.rot}°` : ''}
                 </p>
               </div>
@@ -108,7 +115,7 @@ export function ImagesToPdfPanel() {
                 onKeyDown={(e) => e.stopPropagation()}
                 onClick={() => setItems((list) => list.map((item) => (item.id === it.id ? { ...item, rot: (item.rot + 90) % 360 } : item)))}
               >
-                <RotateCw size={14} />
+                <RotateCw size={16} />
               </Button>
               <Button
                 variant="ghost"
@@ -119,7 +126,7 @@ export function ImagesToPdfPanel() {
                 onKeyDown={(e) => e.stopPropagation()}
                 onClick={() => setItems((list) => list.filter((i) => i.id !== it.id))}
               >
-                <X size={15} />
+                <X size={16} />
               </Button>
             </DragSortItem>
           ))}
@@ -147,7 +154,7 @@ export function ImagesToPdfPanel() {
           triggerClassName="w-28"
         />
       </Field>
-      {hint && <p className={cn('text-[11px] text-on-surface-2 leading-relaxed')}>{hint}</p>}
+      {hint && <p className={cn('text-xs text-on-surface-2 leading-relaxed')}>{hint}</p>}
 
       <Field label="文件名">
         <input

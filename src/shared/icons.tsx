@@ -96,7 +96,7 @@ export const IconSun = make(<path fill="currentColor" d="M11 3V2q0-.425.288-.712
 
 export const IconDone = make(<path fill="currentColor" d="M12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2q1.2 0 2.338.275t2.187.8q.375.2.488.6t-.138.75t-.663.45t-.812-.1q-.8-.375-1.663-.575T12 4Q8.675 4 6.337 6.338T4 12t2.338 5.663T12 20t5.663-2.337T20 12q0-.2-.012-.387t-.038-.388q-.05-.425.163-.812t.637-.513q.4-.125.75.075t.4.6q.05.35.075.7T22 12q0 2.075-.788 3.9t-2.137 3.175t-3.175 2.138T12 22m-1.4-8.2l9.3-9.325q.275-.275.688-.288t.712.288q.275.275.275.7t-.275.7L11.3 15.9q-.3.3-.7.3t-.7-.3l-2.85-2.85q-.275-.275-.275-.7t.275-.7t.7-.275t.7.275z" />)
 
-function assetIcon(path: string, inset = 0): AppIcon {
+export function assetIcon(path: string, inset = 0): AppIcon {
   return function ToolAssetIcon({ size = 24, strokeWidth: _sw, ...rest }: AppIconProps) {
     void _sw
     const clipId = useId()
@@ -123,71 +123,115 @@ function assetIcon(path: string, inset = 0): AppIcon {
   }
 }
 
-export const IconToolNovel = makeStroke(
+function makeQuadTool(body: ReactNode, tool: string): AppIcon {
+  return function ToolQuadIcon({ size = 24, strokeWidth = 1.85, ...rest }: AppIconProps) {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        data-tool-icon={tool}
+        {...rest}
+      >
+        {body}
+      </svg>
+    )
+  }
+}
+
+export const IconToolNovel = makeQuadTool(
   <>
-    <path d="M12 6.5C9.6 4.2 6.4 3.8 3 4.8v14c3.4-1 6.6-.6 9 1.7 2.4-2.3 5.6-2.7 9-1.7v-14c-3.4-1-6.6-.6-9 1.7Z" fill="currentColor" fillOpacity=".14" />
-    <path d="M12 6.5v14M6 8.8c1.2-.1 2.2.1 3.2.6M6 12.8c1.2-.1 2.2.1 3.2.6m8.8-4.6c-1.2-.1-2.2.1-3.2.6m3.2 3.4c-1.2-.1-2.2.1-3.2.6" />
+    <path d="M12 6.5C9.6 4.4 6.5 4 3.5 5v13.5c3-1 6.1-.6 8.5 1.5" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".14" />
+    <path d="M12 6.5c2.4-2.1 5.5-2.5 8.5-1.5v13.5c-3-1-6.1-.6-8.5 1.5" stroke="var(--g-green)" fill="var(--g-green)" fillOpacity=".14" />
+    <path d="M12 6.5V20" stroke="var(--g-yellow)" />
+    <path d="M6.5 9.2h2.8M14.7 9.2h2.8" stroke="var(--g-red)" />
   </>, 'novel',
 )
-export const IconToolArchive = assetIcon('brands/annas-archive', 1.2)
-export const IconToolDownload = makeStroke(
+
+export const IconToolDownload = makeQuadTool(
   <>
-    <rect x="3" y="4" width="18" height="12" rx="3" fill="currentColor" fillOpacity=".14" />
-    <path d="M12 9v12m-4-4 4 4 4-4" />
+    <rect x="3.5" y="4" width="17" height="11.5" rx="3" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".12" />
+    <path d="M9.5 7.5v4.5l4-2.25Z" fill="var(--g-red)" stroke="none" />
+    <path d="M12 13v7.5" stroke="var(--g-yellow)" />
+    <path d="m8.5 17 3.5 3.5 3.5-3.5" stroke="var(--g-green)" />
   </>, 'media',
 )
-export const IconToolQr = makeStroke(
+
+export const IconToolQr = makeQuadTool(
   <>
-    <g fill="currentColor" fillOpacity=".14">
-      <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.4" />
-      <rect x="14" y="3.5" width="6.5" height="6.5" rx="1.4" />
-      <rect x="3.5" y="14" width="6.5" height="6.5" rx="1.4" />
-    </g>
-    <path d="M14 14h3v3h3.5M14 19v1.5h3m3.5 0h.01" />
+    <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.6" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".16" />
+    <rect x="14" y="3.5" width="6.5" height="6.5" rx="1.6" stroke="var(--g-red)" fill="var(--g-red)" fillOpacity=".16" />
+    <rect x="3.5" y="14" width="6.5" height="6.5" rx="1.6" stroke="var(--g-green)" fill="var(--g-green)" fillOpacity=".16" />
+    <path d="M14 14h3v3h3.5M14 20h2.5" stroke="var(--g-yellow)" />
+    <circle cx="19.5" cy="19.5" r="1.1" fill="var(--g-blue)" stroke="none" />
   </>, 'qr',
 )
-export const IconToolPdf = makeStroke(
+
+export const IconToolPdf = makeQuadTool(
   <>
-    <path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="currentColor" fillOpacity=".14" />
-    <path d="M14 3v5h5M8.5 12h7m-7 4h4" />
+    <path d="M6.5 3.5h7l5 5V19a1.8 1.8 0 0 1-1.8 1.8H6.5A1.8 1.8 0 0 1 4.7 19V5.3a1.8 1.8 0 0 1 1.8-1.8Z" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".12" />
+    <path d="M13.5 3.5v5h5" stroke="var(--g-red)" fill="var(--g-red)" fillOpacity=".18" />
+    <path d="M8.5 12.5h7" stroke="var(--g-yellow)" />
+    <path d="M8.5 16.2h4.5" stroke="var(--g-green)" />
   </>, 'pdf',
 )
-export const IconToolArticle = makeStroke(
+
+export const IconToolArticle = makeQuadTool(
   <>
-    <rect x="3.5" y="4" width="17" height="16" rx="2.5" fill="currentColor" fillOpacity=".14" />
-    <path d="M7 8h6m-6 4h10m-10 4h7" />
-    <path d="M16 4v5l1.5-1L19 9V4" fill="currentColor" stroke="none" />
+    <rect x="3.5" y="4" width="17" height="16" rx="2.6" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".12" />
+    <path d="M15.2 4v5.5l1.6-1.2 1.6 1.2V4" fill="var(--g-red)" stroke="none" />
+    <path d="M7 9h5.5" stroke="var(--g-yellow)" />
+    <path d="M7 13h10M7 16.5h7" stroke="var(--g-green)" />
   </>, 'article',
 )
-export const IconToolIp = makeStroke(
+
+export const IconToolIp = makeQuadTool(
   <>
-    <path d="M12 3 5 6v5c0 4.4 2.7 7.8 7 10 4.3-2.2 7-5.6 7-10V6z" fill="currentColor" fillOpacity=".14" />
-    <path d="M7.8 12h2.3l1.2-2.6 1.5 4.8 1.2-2.2h2.2" />
+    <path d="M12 3 5 6v5.2c0 4.3 2.7 7.6 7 9.8" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".12" />
+    <path d="M12 3 19 6v5.2c0 4.3-2.7 7.6-7 9.8" stroke="var(--g-green)" fill="var(--g-green)" fillOpacity=".12" />
+    <path d="M7.5 12h2.3l1.3-2.8 1.6 5 1.3-2.2h2.5" stroke="var(--g-red)" />
+    <circle cx="12" cy="6.2" r="1" fill="var(--g-yellow)" stroke="none" />
   </>, 'ip',
 )
-export const IconToolIdPhoto = makeStroke(
+
+export const IconToolIdPhoto = makeQuadTool(
   <>
-    <rect x="3" y="5" width="18" height="14" rx="2.5" fill="currentColor" fillOpacity=".14" />
-    <circle cx="9" cy="10" r="2" />
-    <path d="M5.8 16a3.3 3.3 0 0 1 6.4 0M15 10h3m-3 4h2" />
+    <rect x="3.5" y="5" width="17" height="14" rx="2.6" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".12" />
+    <circle cx="9.2" cy="10.2" r="2.1" stroke="var(--g-yellow)" fill="var(--g-yellow)" fillOpacity=".2" />
+    <path d="M6.2 16a3.1 3.1 0 0 1 6 0" stroke="var(--g-green)" />
+    <path d="M14.8 10h3M14.8 13.8h2.2" stroke="var(--g-red)" />
   </>, 'idphoto',
 )
-export const IconToolOcr = makeStroke(
+
+export const IconToolOcr = makeQuadTool(
   <>
-    <path d="M4 9V6a2 2 0 0 1 2-2h3m6 0h3a2 2 0 0 1 2 2v3m0 6v3a2 2 0 0 1-2 2h-3m-6 0H6a2 2 0 0 1-2-2v-3" />
-    <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" fillOpacity=".14" stroke="none" />
-    <path d="M8.5 9h7M12 9v7" />
+    <path d="M4 9V6.2A2.2 2.2 0 0 1 6.2 4H9" stroke="var(--g-blue)" />
+    <path d="M15 4h2.8A2.2 2.2 0 0 1 20 6.2V9" stroke="var(--g-red)" />
+    <path d="M20 15v2.8a2.2 2.2 0 0 1-2.2 2.2H15" stroke="var(--g-yellow)" />
+    <path d="M9 20H6.2A2.2 2.2 0 0 1 4 17.8V15" stroke="var(--g-green)" />
+    <path d="M8.5 9.2h7M12 9.2v6.3" stroke="var(--g-blue)" />
   </>, 'ocr',
 )
-export const IconToolMath = makeStroke(
+
+export const IconToolMath = makeQuadTool(
   <>
-    <path d="M4 19h16V6c-8 0-7 12-16 13Z" fill="currentColor" fillOpacity=".14" stroke="none" />
-    <path d="M4 4v15h17M6.5 15c6 0 5-9 13-9" />
+    <path d="M4.5 4.5v15h15" stroke="var(--g-blue)" />
+    <path d="M6.8 16c5.4 0 4.6-8.8 12.2-8.8" stroke="var(--g-green)" />
+    <circle cx="12.5" cy="11.6" r="1.5" fill="var(--g-red)" stroke="none" />
+    <path d="M15 15h4M17 13v4" stroke="var(--g-yellow)" />
   </>, 'math',
 )
-export const IconToolReport = makeStroke(
+
+export const IconToolReport = makeQuadTool(
   <>
-    <rect x="5" y="3" width="14" height="18" rx="2" fill="currentColor" fillOpacity=".14" />
-    <path d="M8.5 7h7m-7 4h2m3 0h2m-7 3h2m3 0h2m-7 3h7" />
+    <rect x="5" y="3.5" width="14" height="17" rx="2.2" stroke="var(--g-blue)" fill="var(--g-blue)" fillOpacity=".12" />
+    <path d="M8.5 7.5h7" stroke="var(--g-red)" />
+    <path d="M8.5 11.5h7M8.5 14.5h7" stroke="var(--g-green)" />
+    <path d="M8.5 17.5h4.5" stroke="var(--g-yellow)" />
   </>, 'report',
 )

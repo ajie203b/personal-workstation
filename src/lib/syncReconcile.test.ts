@@ -4,6 +4,7 @@ import { planReconcile } from './syncReconcile'
 interface Row {
   id: string
   updatedAt: number
+  syncClock?: { wall: number; counter: number; device: string; rowTime: number }
 }
 
 const row = (id: string, updatedAt: number): Row => ({ id, updatedAt })
@@ -33,6 +34,14 @@ describe('planReconcile', () => {
     expect(plan.put).toEqual([row('a', 900)])
     expect(plan.del).toEqual([])
     expect(plan.pending).toBe(1)
+  })
+
+  it('保留同步期间的本机修改时，逻辑时钟超过已收到的远端版本', () => {
+    const base = row('a', 100)
+    const current = { ...row('a', 100), syncClock: { wall: 100, counter: 1, device: 'local', rowTime: 100 } }
+    const remote = { ...row('a', 200), syncClock: { wall: 200, counter: 3, device: 'remote', rowTime: 200 } }
+    const plan = planReconcile({ merged: [remote], base: [base], current: [current], key: r => r.id, ts: r => r.updatedAt })
+    expect(plan.put).toEqual([{ ...current, syncClock: { wall: 200, counter: 4, device: 'local', rowTime: 100 } }])
   })
 
   it('远端确实删了（墓碑）才删本地', () => {

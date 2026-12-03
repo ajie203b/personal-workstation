@@ -227,13 +227,13 @@ export function WatermarkPanel() {
       desc="支持第 1 页实时预览效果、应用页码范围、字号颜色与旋转角度。"
     >
       {file ? (
-        <div className="flex items-center gap-2 rounded-[12px] border border-outline bg-surface-2 px-3 py-2">
-          <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-primary-soft text-primary shrink-0">
+        <div className="flex items-center gap-2 rounded-md border border-outline bg-surface-2 px-3 py-2">
+          <span className="grid place-items-center w-8 h-8 rounded-sm bg-primary-soft text-primary shrink-0">
             <FileText size={15} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] leading-5 truncate">{file.name}</p>
-            {totalPages > 0 && <p className="text-[11px] text-on-surface-2">共 {totalPages} 页</p>}
+            <p className="text-caption leading-5 truncate">{file.name}</p>
+            {totalPages > 0 && <p className="text-xs text-on-surface-2">共 {totalPages} 页</p>}
           </div>
           <Button variant="ghost" size="icon" onClick={clearFile} aria-label="移除">
             <X size={16} />
@@ -245,11 +245,11 @@ export function WatermarkPanel() {
 
       {file && (
         <div className="max-w-sm mx-auto w-full flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11.5px] text-on-surface-2 px-0.5">
+          <div className="flex items-center justify-between text-xs text-on-surface-2 px-0.5">
             <span>第 1 页实时预览</span>
             {!page1Included && <span className="text-amber-600 dark:text-amber-400">当前范围未包含第 1 页</span>}
           </div>
-          <div className="relative rounded-[12px] overflow-hidden border border-outline bg-white shadow-xs">
+          <div className="relative rounded-md overflow-hidden border border-outline bg-white shadow-xs">
             {preview ? (
               <img src={preview} alt="第 1 页实时预览" className="w-full block select-none" draggable={false} />
             ) : (
@@ -357,7 +357,7 @@ export function WatermarkPanel() {
             </div>
           </Field>
           <div>
-            <p className="text-[12px] font-medium text-on-surface-2 mb-1 flex items-center justify-between">
+            <p className="text-xs font-medium text-on-surface-2 mb-1 flex items-center justify-between">
               <span>字号</span>
               <span className="text-on-surface tabular-nums">{fontSize} pt</span>
             </p>
@@ -374,7 +374,7 @@ export function WatermarkPanel() {
             />
           </div>
           <div>
-            <p className="text-[12px] font-medium text-on-surface-2 mb-1 flex items-center justify-between">
+            <p className="text-xs font-medium text-on-surface-2 mb-1 flex items-center justify-between">
               <span>透明度</span>
               <span className="text-on-surface tabular-nums">{Math.round(opacity * 100)}%</span>
             </p>
@@ -391,7 +391,7 @@ export function WatermarkPanel() {
             />
           </div>
           <div>
-            <p className="text-[12px] font-medium text-on-surface-2 mb-1 flex items-center justify-between">
+            <p className="text-xs font-medium text-on-surface-2 mb-1 flex items-center justify-between">
               <span>角度</span>
               <span className="text-on-surface tabular-nums">{angle}°</span>
             </p>

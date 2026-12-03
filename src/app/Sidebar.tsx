@@ -49,17 +49,17 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
           data-tip={`全局搜索（${modK}）`}
           onClick={() => setPaletteOpen(true)}
           className={cn(
-            'chrome-button tip press flex items-center gap-1.5 h-11 rounded-[14px] cursor-pointer select-none transition-colors',
+            'chrome-button tip press flex items-center gap-1.5 h-11 rounded-md cursor-pointer select-none transition-colors',
             collapsed ? 'w-11 justify-center mx-auto' : 'w-11 justify-center mx-auto lg:mx-0 lg:w-full lg:justify-start lg:px-1',
           )}
         >
           <BrandMark />
           {!collapsed && (
             <>
-              <span className="sidebar-label hidden lg:block text-[18px] font-bold tracking-[-0.03em] text-on-surface whitespace-nowrap">
+              <span className="sidebar-label hidden lg:block text-lg font-bold tracking-[-0.03em] text-on-surface whitespace-nowrap">
                 Kairos
               </span>
-              <kbd className="sidebar-label hidden lg:inline-block ml-auto rounded-[6px] bg-surface/90 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-on-surface-2/85 border border-outline/75">
+              <kbd className="sidebar-label hidden lg:inline-block ml-auto rounded-xs bg-surface/90 px-1.5 py-0.5 font-mono text-xs leading-none text-on-surface-2/85 border border-outline/75">
                 {modK}
               </kbd>
             </>
@@ -77,7 +77,7 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
             title={item.label}
             className={({ isActive }) =>
               cn(
-                'sidebar-link relative flex items-center h-11 rounded-[14px] shrink-0',
+                'sidebar-link relative flex items-center h-11 rounded-md shrink-0',
                 collapsed ? 'justify-center px-0' : 'justify-center px-0 lg:justify-start lg:gap-3 lg:px-3',
                 isActive
                   ? 'text-primary font-semibold'
@@ -93,7 +93,7 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
                     <span
                       aria-hidden={!collapsed ? undefined : false}
                       className={cn(
-                        'absolute -top-1 -right-2 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-primary text-on-primary text-[10px] font-semibold tabular-nums leading-none ring-2 ring-surface',
+                        'absolute -top-1 -right-2 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-primary text-on-primary text-xs font-semibold tabular-nums leading-none ring-2 ring-surface',
                         !collapsed && 'lg:hidden',
                       )}
                     >
@@ -109,7 +109,7 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
                 {!collapsed && item.path === '/tasks' && todayCount > 0 && (
                   <span
                     className={cn(
-                      'sidebar-label hidden lg:grid place-items-center ml-auto min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold tabular-nums',
+                      'sidebar-label hidden lg:grid place-items-center ml-auto min-w-5 h-5 px-1.5 rounded-full text-xs font-semibold tabular-nums',
                       isActive ? 'bg-primary text-on-primary' : 'bg-surface-3 text-on-surface-2',
                     )}
                   >
@@ -131,7 +131,7 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
           title={pathname.startsWith('/settings') ? '返回' : '设置'}
           onClick={() => guardNavigation(() => navigate(pathname.startsWith('/settings') ? '/today' : '/settings'))}
           className={cn(
-            'chrome-button press grid place-items-center size-10 rounded-[12px] shrink-0 cursor-pointer',
+            'chrome-button press grid place-items-center size-10 rounded-md shrink-0 cursor-pointer',
             pathname.startsWith('/settings') ? 'bg-primary-soft text-primary' : 'text-on-surface-2 hover:bg-surface-3/70 hover:text-on-surface',
           )}
         >
@@ -144,9 +144,9 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
           title={collapsed ? '展开侧栏' : '折叠侧栏'}
           aria-expanded={!collapsed}
           onClick={() => reading ? setReaderExpanded(collapsed) : setCollapsed(!collapsed)}
-          className="chrome-button press hidden lg:grid place-items-center size-10 rounded-[12px] text-on-surface-2 shrink-0 lg:ml-auto cursor-pointer"
+          className="chrome-button press hidden lg:grid place-items-center size-10 rounded-md text-on-surface-2 shrink-0 lg:ml-auto cursor-pointer"
         >
-          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={18} />}
         </button>
       </div>
     </aside>

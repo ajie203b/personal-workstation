@@ -141,7 +141,7 @@ export function MathEditorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="修改 / 手动输入算式" description="改好后点「重新计算」或按 Ctrl/Cmd + Enter，答案会更新到画布上" widthClass="w-[min(560px,94vw)]">
       <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1.5 text-[13px] text-on-surface-2">
+        <label className="flex flex-col gap-1.5 text-caption text-on-surface-2">
           算式内容（支持 LaTeX 与普通数学写法）
           <textarea
             ref={inputRef}
@@ -163,7 +163,7 @@ export function MathEditorDialog({
             }}
             aria-label="识别结果"
             placeholder="例如：12+34=、x^2-5x+6=0、5km->m、\\sin(30)="
-            className="w-full rounded-[12px] border border-outline bg-surface-2 px-3 py-2 text-[16px] text-on-surface outline-none focus:border-primary/60"
+            className="w-full rounded-md border border-outline bg-surface-2 px-3 py-2 text-base text-on-surface outline-none focus:border-primary/60"
           />
         </label>
 
@@ -176,7 +176,7 @@ export function MathEditorDialog({
                 aria-label={`插入${symbol}`}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => insert(symbol)}
-                className="h-9 min-w-10 px-3 rounded-[10px] bg-surface-2 text-on-surface hover:bg-surface-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer"
+                className="h-9 min-w-10 px-3 rounded-sm bg-surface-2 text-on-surface hover:bg-surface-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer"
               >
                 {symbol}
               </button>
@@ -191,7 +191,7 @@ export function MathEditorDialog({
                 title={chip.prefix + (chip.suffix ?? '')}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => insert(chip.prefix, chip.suffix)}
-                className="h-8 px-2.5 rounded-[10px] border border-outline bg-surface-2 text-xs font-medium text-on-surface hover:bg-surface-3 hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer"
+                className="h-8 px-2.5 rounded-sm border border-outline bg-surface-2 text-xs font-medium text-on-surface hover:bg-surface-3 hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer"
               >
                 {chip.label}
               </button>
@@ -234,10 +234,10 @@ export function MathEditorDialog({
           </div>
         )}
 
-        <p className="text-[12px] text-on-surface-2">点击或选中易混淆的字符可查看候选；方程组每行输入一个等式；Ctrl/Cmd + Enter 快速计算。</p>
+        <p className="text-xs text-on-surface-2">点击或选中易混淆的字符可查看候选；方程组每行输入一个等式；Ctrl/Cmd + Enter 快速计算。</p>
 
         {value.trim() && (
-          <div className="rounded-[10px] bg-surface-2 px-3 py-2 text-on-surface overflow-x-auto flex items-center justify-between gap-2" aria-label="公式预览">
+          <div className="rounded-sm bg-surface-2 px-3 py-2 text-on-surface overflow-x-auto flex items-center justify-between gap-2" aria-label="公式预览">
             <div className="min-w-0 overflow-x-auto">
               <MathView latex={normalizeLatex(value)} />
             </div>
@@ -246,16 +246,16 @@ export function MathEditorDialog({
               aria-label="复制算式 LaTeX"
               title="复制算式"
               onClick={() => copyText(normalizeLatex(value), 'formula')}
-              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2 py-1 text-[11px] text-on-surface-2 hover:text-on-surface cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2 py-1 text-xs text-on-surface-2 hover:text-on-surface cursor-pointer"
             >
-              {copied === 'formula' ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+              {copied === 'formula' ? <Check size={16} className="text-ok" /> : <Copy size={16} />}
               <span>{copied === 'formula' ? '已复制' : '复制算式'}</span>
             </button>
           </div>
         )}
 
         {livePreview && (livePreview.kind !== 'none' || livePreview.assigned) && (
-          <div className="rounded-[10px] border border-outline/70 bg-surface-2/70 px-3 py-2 text-[12.5px] flex items-center justify-between gap-2" aria-label="实时计算预览">
+          <div className="rounded-sm border border-outline/70 bg-surface-2/70 px-3 py-2 text-caption flex items-center justify-between gap-2" aria-label="实时计算预览">
             <div className="min-w-0 flex items-center gap-1.5 flex-wrap text-on-surface-2">
               <span className="shrink-0">实时结果：</span>
               {livePreview.kind === 'error' ? (
@@ -263,9 +263,9 @@ export function MathEditorDialog({
               ) : livePreview.assigned ? (
                 <span className="text-ok font-medium">变量 {livePreview.assigned.name} = {livePreview.assigned.value}</span>
               ) : (
-                <span className="flex items-center gap-1.5 flex-wrap text-[#B45309] dark:text-[#FBBF24] font-medium">
+                <span className="flex items-center gap-1.5 flex-wrap text-answer font-medium">
                   <MathView latex={livePreview.latex} />
-                  {livePreview.alt && <span className="text-on-surface-2 text-[11.5px]">≈ {livePreview.alt}</span>}
+                  {livePreview.alt && <span className="text-on-surface-2 text-xs">≈ {livePreview.alt}</span>}
                 </span>
               )}
             </div>
@@ -275,9 +275,9 @@ export function MathEditorDialog({
                 aria-label="复制计算结果"
                 title="复制计算结果"
                 onClick={() => copyText(livePreview.text || livePreview.latex, 'result')}
-                className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2 py-1 text-[11px] text-on-surface-2 hover:text-on-surface cursor-pointer"
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2 py-1 text-xs text-on-surface-2 hover:text-on-surface cursor-pointer"
               >
-                {copied === 'result' ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+                {copied === 'result' ? <Check size={16} className="text-ok" /> : <Copy size={16} />}
                 <span>{copied === 'result' ? '已复制' : '复制结果'}</span>
               </button>
             )}
@@ -285,7 +285,7 @@ export function MathEditorDialog({
         )}
 
         {block && (
-          <div className="rounded-[12px] bg-surface-2 px-3 py-2 text-[12px] text-on-surface-2 flex flex-col gap-1">
+          <div className="rounded-md bg-surface-2 px-3 py-2 text-xs text-on-surface-2 flex flex-col gap-1">
             <span>
               识别原文：<code className="font-mono break-all">{block.recognized || '（手动输入）'}</code>
             </span>
@@ -306,7 +306,7 @@ export function MathEditorDialog({
         <div className="flex items-center gap-2 justify-end flex-wrap">
           {block?.edited != null && block.recognized && (
             <Button variant="ghost" className="h-9 px-3 mr-auto" onClick={onReset} disabled={busy}>
-              <RotateCcw size={14} /> 恢复识别结果
+              <RotateCcw size={16} /> 恢复识别结果
             </Button>
           )}
           {onPlot && (
@@ -318,7 +318,7 @@ export function MathEditorDialog({
             取消
           </Button>
           <Button variant="primary" className="h-9 px-4" onClick={submit} disabled={busy || !value.trim()}>
-            {busy ? <Loader2 size={14} className="animate-spin" /> : null} 重新计算
+            {busy ? <Loader2 size={16} className="animate-spin" /> : null} 重新计算
           </Button>
         </div>
       </div>

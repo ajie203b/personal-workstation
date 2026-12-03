@@ -137,7 +137,7 @@ export function PageFindOverlay({
         return rects.map((r, ri) => (
           <span
             key={`${mi}-${ri}`}
-            className="absolute rounded-[2px]"
+            className="absolute rounded-xs"
             style={{
               left: `${r.x * 100}%`,
               top: `${r.y * 100}%`,

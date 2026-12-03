@@ -71,14 +71,14 @@ export function EditorFindReplaceBar({
           aria-label={showReplace ? '收起替换栏' : '展开替换栏'}
           title={showReplace ? '收起替换' : '展开替换 (Ctrl+H)'}
           className={cn(
-            'grid place-items-center w-7 h-7 rounded-[7px] text-on-surface-2 hover:bg-surface-3 cursor-pointer transition-colors',
+            'grid place-items-center w-7 h-7 rounded-xs text-on-surface-2 hover:bg-surface-3 cursor-pointer transition-colors',
             showReplace && 'bg-primary-soft text-primary',
           )}
         >
-          <Replace size={14} />
+          <Replace size={16} />
         </button>
         <div className="relative flex-1 min-w-[160px] max-w-xs">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
+          <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
           <input
             ref={inputRef}
             type="search"
@@ -96,7 +96,7 @@ export function EditorFindReplaceBar({
             }}
             placeholder="查找文本…"
             aria-label="查找文本"
-            className="w-full h-8 pl-8 pr-2.5 rounded-[8px] bg-surface border border-outline text-[12.5px] outline-none focus:border-primary/60"
+            className="w-full h-8 pl-8 pr-2.5 rounded-sm bg-surface border border-outline text-caption outline-none focus:border-primary/60"
           />
         </div>
         <button
@@ -106,38 +106,38 @@ export function EditorFindReplaceBar({
           title="区分大小写"
           aria-pressed={caseSensitive}
           className={cn(
-            'grid place-items-center w-7 h-7 rounded-[7px] border border-outline cursor-pointer transition-colors',
+            'grid place-items-center w-7 h-7 rounded-xs border border-outline cursor-pointer transition-colors',
             caseSensitive ? 'bg-primary-soft border-primary/40 text-primary' : 'bg-surface text-on-surface-2 hover:text-on-surface',
           )}
         >
           <CaseSensitive size={14} />
         </button>
-        <span className="text-[11.5px] text-on-surface-2 tabular-nums px-1 min-w-[44px] text-center">{countLabel}</span>
+        <span className="text-xs text-on-surface-2 tabular-nums px-1 min-w-[44px] text-center">{countLabel}</span>
         <button
           type="button"
           aria-label="上一处"
           disabled={total === 0}
           onClick={onPrev}
-          className="grid place-items-center w-7 h-7 rounded-[7px] text-on-surface-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
+          className="grid place-items-center w-7 h-7 rounded-xs text-on-surface-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
         >
-          <ChevronUp size={15} />
+          <ChevronUp size={16} />
         </button>
         <button
           type="button"
           aria-label="下一处"
           disabled={total === 0}
           onClick={onNext}
-          className="grid place-items-center w-7 h-7 rounded-[7px] text-on-surface-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
+          className="grid place-items-center w-7 h-7 rounded-xs text-on-surface-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
         >
-          <ChevronDown size={15} />
+          <ChevronDown size={16} />
         </button>
         <button
           type="button"
           aria-label="关闭查找替换"
           onClick={onClose}
-          className="ml-auto grid place-items-center w-7 h-7 rounded-[7px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
+          className="ml-auto grid place-items-center w-7 h-7 rounded-xs text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
         >
-          <X size={15} />
+          <X size={16} />
         </button>
       </div>
 
@@ -158,13 +158,13 @@ export function EditorFindReplaceBar({
             }}
             placeholder="替换为…"
             aria-label="替换为"
-            className="flex-1 min-w-[160px] max-w-xs h-8 px-2.5 rounded-[8px] bg-surface border border-outline text-[12.5px] outline-none focus:border-primary/60"
+            className="flex-1 min-w-[160px] max-w-xs h-8 px-2.5 rounded-sm bg-surface border border-outline text-caption outline-none focus:border-primary/60"
           />
           <button
             type="button"
             disabled={total === 0}
             onClick={onReplaceCurrent}
-            className="h-8 px-2.5 rounded-[8px] border border-outline bg-surface text-[12px] text-on-surface hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
+            className="h-8 px-2.5 rounded-sm border border-outline bg-surface text-xs text-on-surface hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
           >
             替换
           </button>
@@ -172,7 +172,7 @@ export function EditorFindReplaceBar({
             type="button"
             disabled={total === 0}
             onClick={onReplaceAll}
-            className="h-8 px-2.5 rounded-[8px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 disabled:opacity-40 cursor-pointer"
+            className="h-8 px-2.5 rounded-sm bg-primary text-on-primary text-xs font-medium hover:opacity-95 disabled:opacity-40 cursor-pointer"
           >
             全部替换
           </button>

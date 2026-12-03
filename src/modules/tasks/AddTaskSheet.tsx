@@ -3,9 +3,9 @@ import { CalendarDays, ChevronDown, Clock3, Flag, Hash, ListChecks, Repeat, Spar
 import { inferTier, parseQuickAdd, parseSummary } from '@/lib/nlp'
 import { repeatLabel } from '@/lib/repeat'
 import { addTask } from '@/db/tasks'
-import { fmtDue, fmtTime, toDateStr } from '@/lib/date'
+import { fmtDue, fmtStartAt, fmtTime, toDateStr } from '@/lib/date'
 import { uid } from '@/lib/id'
-import { PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type RepeatKind, type Tier } from '@/db/db'
+import { PRIORITY_LABEL, PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type RepeatKind, type Tier } from '@/db/db'
 import { Dialog } from '@/shared/ui/Sheet'
 import { Segmented } from '@/shared/ui/Segmented'
 import { Button, useAsyncButton } from '@/shared/ui/Button'
@@ -72,6 +72,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
   // 文本里带细化的周期（每周一三五 / 每月15号）时一并带上；用户手动改过频率就不带
   const keepsDetectedDays = mode === 'repeat' && effectiveRepeat === detectedRepeat
   const chips = value.trim() ? parseSummary(parsed) : []
+  const clock = parsed.repeatTimes?.join(' / ') ?? parsed.dueTime
   const hasContent = value.trim().length > 0
   const detectedTimes = parsed.repeatTimes?.length ? parsed.repeatTimes : parsed.dueTime ? [parsed.dueTime] : []
   const effectiveTimes = habitTimes ?? detectedTimes
@@ -146,15 +147,15 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
       <div className="flex flex-col gap-3">
         {/* 预设模板快捷芯片 */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mb-1">
-          <span className="inline-flex items-center gap-1 text-[11px] text-on-surface-2 shrink-0">
-            <Sparkles size={11} /> 模板
+          <span className="inline-flex items-center gap-1 text-xs text-on-surface-2 shrink-0">
+            <Sparkles size={16} /> 模板
           </span>
           {TASK_TEMPLATES.map((tpl) => (
             <button
               key={tpl.id}
               type="button"
               onClick={() => applyTemplate(tpl)}
-              className="shrink-0 h-7 px-2.5 rounded-full border border-outline bg-surface-2 text-[11.5px] text-on-surface-2 hover:text-primary hover:border-primary/40 hover:bg-primary-soft/50 transition-colors cursor-pointer"
+              className="shrink-0 h-7 px-2.5 rounded-full border border-outline bg-surface-2 text-xs text-on-surface-2 hover:text-primary hover:border-primary/40 hover:bg-primary-soft/50 transition-colors cursor-pointer"
             >
               {tpl.name}
             </button>
@@ -175,13 +176,13 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
             }}
             rows={3}
             placeholder={'描述任务…（明天14:00 交报告 P1 #工作）\n写「每天」等字样会自动识别为打卡任务'}
-            className="w-full bg-transparent outline-none resize-none text-[15px] leading-relaxed placeholder:text-on-surface-2/70"
+            className="w-full bg-transparent outline-none resize-none text-base leading-relaxed placeholder:text-on-surface-2/70"
           />
         </div>
 
         {/* 优先级与清单可视化快选（移动端无需背 NLP 语法） */}
-        <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-          <div className="inline-flex items-center gap-1" role="group" aria-label="快捷优先级">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="快捷优先级">
             {([0, 1, 2, 3] as const).map((p) => {
               const active = effectivePriority === p
               return (
@@ -191,12 +192,12 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
                   onClick={() => setPriorityOverride((prev) => (prev === p ? null : p))}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 px-2 rounded-[8px] border text-[11.5px] font-medium transition-colors cursor-pointer',
+                    'h-7 px-2 rounded-sm border text-xs font-medium transition-colors cursor-pointer',
                     active ? 'border-transparent text-white' : 'border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface',
                   )}
                   style={active ? { background: PRIORITY_VAR[p] } : undefined}
                 >
-                  P{p}
+                  {PRIORITY_LABEL[p]}
                 </button>
               )
             })}
@@ -212,7 +213,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
                   onClick={() => setTierOverride((prev) => (prev === t ? null : t))}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 px-2 rounded-[8px] border text-[11.5px] font-medium transition-colors cursor-pointer',
+                    'h-7 px-2 rounded-sm border text-xs font-medium transition-colors cursor-pointer',
                     active ? 'border-primary/50 bg-primary-soft text-primary' : 'border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface',
                   )}
                 >
@@ -224,20 +225,20 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
         </div>
 
         {templateSubtasks.length > 0 && (
-          <div className="rounded-[12px] border border-outline bg-surface-2/70 px-3 py-2 flex flex-col gap-1">
-            <div className="flex items-center justify-between text-[11.5px] text-on-surface-2">
+          <div className="rounded-md border border-outline bg-surface-2/70 px-3 py-2 flex flex-col gap-1">
+            <div className="flex items-center justify-between text-xs text-on-surface-2">
               <span className="inline-flex items-center gap-1 font-medium text-on-surface">
-                <ListChecks size={13} className="text-primary" /> 附带 {templateSubtasks.length} 条子任务
+                <ListChecks size={16} className="text-primary" /> 附带 {templateSubtasks.length} 条子任务
               </span>
               <button
                 type="button"
                 onClick={() => setTemplateSubtasks([])}
                 className="inline-flex items-center gap-0.5 text-on-surface-2 hover:text-danger cursor-pointer"
               >
-                <X size={12} /> 移除
+                <X size={16} /> 移除
               </button>
             </div>
-            <ul className="text-[12px] text-on-surface-2 space-y-0.5 pl-4 list-disc">
+            <ul className="text-xs text-on-surface-2 space-y-0.5 pl-4 list-disc">
               {templateSubtasks.map((s, idx) => <li key={idx}>{s}</li>)}
             </ul>
           </div>
@@ -245,14 +246,15 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
 
         {/* 识别预览：日期/时间/次数/时长/重复/优先级/标签，猜出来的会带（猜） */}
         {chips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 -mt-1">
-            <span className="text-[11px] text-on-surface-2 mr-0.5">识别到</span>
-            {parsed.due && <Chip icon={CalendarDays} text={fmtDue(parsed.due, parsed.dueTime).text} />}
-            {!parsed.due && parsed.dueTime && <Chip icon={Clock3} text={parsed.dueTime} />}
+          <div className="flex flex-wrap items-center gap-1.5 -mt-1" aria-live="polite">
+            <span className="text-xs text-on-surface-2 mr-0.5">识别到</span>
+            {parsed.due && <Chip icon={CalendarDays} text={fmtDue(parsed.due, clock).text} />}
+            {!parsed.due && clock && <Chip icon={Clock3} text={clock} />}
+            {parsed.startAt != null && <Chip icon={Clock3} text={`开始 ${fmtStartAt(parsed.startAt)}`} />}
             {parsed.repeat && <Chip icon={Repeat} text={repeatLabel(parsed.repeat, { days: parsed.repeatDays, monthDay: parsed.repeatMonthDay })} />}
             {parsed.repeatCount != null && parsed.repeatCount > 1 && <Chip icon={Target} text={`${parsed.repeatCount} 次`} />}
             {parsed.estimateMinutes != null && <Chip icon={Timer} text={`约 ${parsed.estimateMinutes} 分钟`} />}
-            {parsed.priority != null && <Chip icon={Flag} text={`P${parsed.priority}`} color={PRIORITY_VAR[parsed.priority]} />}
+            {parsed.priority != null && <Chip icon={Flag} text={PRIORITY_LABEL[parsed.priority]} color={PRIORITY_VAR[parsed.priority]} />}
             {parsed.tags.map((t) => <Chip key={t} icon={Hash} text={t} />)}
           </div>
         )}
@@ -261,19 +263,19 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
         <div className="card px-4 py-3.5 flex flex-col gap-2.5">
           <button type="button" aria-label="时间设置" aria-expanded={timeOpen} aria-controls="add-task-time-fields"
             onClick={() => setTimeExpansion({ key: scheduleKey, open: !timeOpen })}
-            className="flex items-center gap-2 text-[13px] text-left cursor-pointer">
-            <Clock3 size={14} className="text-on-surface-2" />
+            className="flex items-center gap-2 text-caption text-left cursor-pointer">
+            <Clock3 size={16} className="text-on-surface-2" />
             <span>时间</span>
-            <span className="flex-1 text-[11px] text-on-surface-2">{scheduleKey ? '已自动识别，可展开核对或修改' : effectiveStart || effectiveDue ? '已设置' : '未设置 · 需要时展开'}</span>
-            <ChevronDown size={14} className={cn('shrink-0 transition-transform', timeOpen && 'rotate-180')} />
+            <span className="flex-1 text-xs text-on-surface-2">{scheduleKey ? '已自动识别，可展开核对或修改' : effectiveStart || effectiveDue ? '已设置' : '未设置 · 需要时展开'}</span>
+            <ChevronDown size={16} className={cn('shrink-0 transition-transform', timeOpen && 'rotate-180')} />
           </button>
           {timeOpen && <div id="add-task-time-fields" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <span className="block text-[12px] font-medium text-on-surface-2 mb-1">开始时间</span>
+              <span className="block text-xs font-medium text-on-surface-2 mb-1">开始时间</span>
               <DateTimeField ariaLabel="开始时间" value={effectiveStart} onChange={setStartInput} />
             </div>
             <div>
-              <span className="block text-[12px] font-medium text-on-surface-2 mb-1">截止时间</span>
+              <span className="block text-xs font-medium text-on-surface-2 mb-1">截止时间</span>
               <DateTimeField ariaLabel="截止时间" value={effectiveDue} onChange={setDueInput} />
             </div>
           </div>}
@@ -281,10 +283,10 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
 
         {/* 流程分支：自动检测 + 手动选择兜底 */}
         <div className="card px-4 py-3.5 flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-[13px]">
+          <div className="flex items-center gap-2 text-caption">
             {detectedRepeat ? (
               <>
-                <Repeat size={14} className="text-primary" />
+                <Repeat size={16} className="text-primary" />
                 <span>检测到 <b className="text-primary">重复任务</b>（{repeatLabel(detectedRepeat, { days: parsed.repeatDays, monthDay: parsed.repeatMonthDay })}），完成后自动生成下一次</span>
               </>
             ) : (
@@ -318,11 +320,11 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
           {mode === 'repeat' && (
             <div className="grid grid-cols-[1fr_96px] items-start gap-2.5">
               <div>
-                <span className="block text-[12px] font-medium text-on-surface-2 mb-1">打卡时间点（可多个）</span>
+                <span className="block text-xs font-medium text-on-surface-2 mb-1">打卡时间点（可多个）</span>
                 <HabitTimesField value={effectiveTimes} onChange={setHabitTimes} />
               </div>
               <label className="block">
-                <span className="block text-[12px] font-medium text-on-surface-2 mb-1">次数</span>
+                <span className="block text-xs font-medium text-on-surface-2 mb-1">次数</span>
                 <input
                   type="number"
                   min={1}
@@ -331,13 +333,13 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
                   value={habitCount}
                   onChange={(e) => setHabitCount(e.target.value)}
                   placeholder={parsed.repeatCount ? String(parsed.repeatCount) : '1'}
-                  className="w-full h-10 px-2.5 rounded-[10px] bg-surface-2 border border-outline text-[13px] outline-none focus:border-primary/60 tabular-nums"
+                  className="w-full h-10 px-2.5 rounded-sm bg-surface-2 border border-outline text-caption outline-none focus:border-primary/60 tabular-nums"
                 />
-                <span className="block text-[10.5px] text-on-surface-2 mt-1 leading-tight">一个周期打几次</span>
+                <span className="block text-xs text-on-surface-2 mt-1 leading-tight">一个周期打几次</span>
               </label>
             </div>
           )}
-          <p className="text-[11px] text-on-surface-2 leading-relaxed">
+          <p className="text-xs text-on-surface-2 leading-relaxed">
             {mode === 'repeat'
               ? '打卡任务：每点一次勾记一次，打满「次数」才归档并生成下一周期；时间点可填多个（如早 8 点、晚 9 点）。'
               : '单次任务：完成后进入日志归档。'}
@@ -358,7 +360,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
 function Chip({ icon: Icon, text, color }: { icon: typeof CalendarDays; text: string; color?: string }) {
   return (
     <span
-      className={cn('inline-flex items-center gap-1 h-6 px-2 rounded-full text-[12px]', !color && 'bg-surface-3 text-on-surface-2')}
+      className={cn('inline-flex items-center gap-1 h-6 px-2 rounded-full text-xs', !color && 'bg-surface-3 text-on-surface-2')}
       style={color ? { background: `color-mix(in srgb, ${color} 14%, transparent)`, color } : undefined}
     >
       <Icon size={12} />

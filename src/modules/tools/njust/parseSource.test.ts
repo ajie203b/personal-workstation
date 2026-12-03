@@ -84,4 +84,54 @@ describe('NJUST 报告输入解析', () => {
     expect(parsed.blocks.find((b) => b.type === 'list')).toMatchObject({ type: 'list', ordered: false })
     expect(parsed.stats.words).toBeGreaterThan(0)
   })
+
+  it('复杂原稿（多级预编号标题 + 多张带题注表格/图片 + 公式 + 代码块）正确归一且不留重复题注段落', () => {
+    const complexMd = [
+      '# 基于深度学习的目标检测综述',
+      '',
+      '## 一、研究背景与意义',
+      '目标检测在自动驾驶和工业质检中应用广泛，损失函数可写为 $L = L_{cls} + \\lambda L_{reg}$。',
+      '',
+      '### 1.1 传统方法回顾',
+      '早期算法采用手工特征与滑动窗口。',
+      '',
+      '表 1 两种算法对比',
+      '',
+      '| 算法 | mAP | 帧率 |',
+      '| --- | --- | --- |',
+      '| Faster R-CNN | 73.2% | 7 FPS |',
+      '| YOLOv8 | 81.5% | 95 FPS |',
+      '',
+      '## 二、实验分析',
+      '',
+      '$$\\text{IoU} = \\frac{|A \\cap B|}{|A \\cup B|}$$',
+      '',
+      '![图 2-1 检测精度收敛曲线](data:image/png;base64,iVBORw0KGgo=)',
+      '',
+      '```python',
+      'def iou(a, b):',
+      '    return a / b',
+      '```',
+      '',
+      '表2-2 消融实验结果',
+      '',
+      '| 模块 | 提升 |',
+      '| --- | --- |',
+      '| Attention | +1.8% |',
+    ].join('\n')
+
+    const parsed = parseMarkdownSource(complexMd)
+    expect(parsed.title).toBe('基于深度学习的目标检测综述')
+    expect(parsed.stats.tables).toBe(2)
+    expect(parsed.stats.images).toBe(1)
+    expect(parsed.stats.formulas).toBe(2)
+    // 原文中的两个表题都已吸收进 table.caption，不再残留在普通段落里
+    const paraTexts = parsed.blocks
+      .filter((b): b is Extract<Block, { type: 'paragraph' }> => b.type === 'paragraph')
+      .map((p) => p.inlines.map((i) => (i.type === 'text' ? i.text : '')).join(''))
+    expect(paraTexts.some((t) => t.includes('两种算法对比') || t.includes('消融实验结果'))).toBe(false)
+    const tables = parsed.blocks.filter((b): b is Extract<Block, { type: 'table' }> => b.type === 'table')
+    expect(tables[0]?.caption).toContain('两种算法对比')
+    expect(tables[1]?.caption).toContain('消融实验结果')
+  })
 })

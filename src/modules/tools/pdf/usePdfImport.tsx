@@ -97,18 +97,18 @@ export function usePdfImport(onPick: (files: File[]) => void, unlock: boolean) {
     setShowPassword(false)
   }
   const dialog = <Dialog open={!!prompt} onOpenChange={open => { if (!open) cancel() }} title="输入 PDF 密码">
-    <p className="text-[13px] text-on-surface-2 break-all">{prompt?.name}</p>
-    <p className="text-[12px] text-on-surface-2 mt-2">输入已知打开密码后继续处理。密码仅用于本次解密，处理后的副本不带密码。</p>
+    <p className="text-caption text-on-surface-2 break-all">{prompt?.name}</p>
+    <p className="text-xs text-on-surface-2 mt-2">输入已知打开密码后继续处理。密码仅用于本次解密，处理后的副本不带密码。</p>
     <div className="relative mt-3 flex items-center">
       <input type={showPassword ? 'text' : 'password'} aria-label="PDF 打开密码" autoComplete="off" value={password} onChange={e => setPassword(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submitPassword() }}
-        className="w-full h-10 pl-3 pr-10 rounded-[10px] bg-surface-2 border border-outline outline-none focus:border-primary" />
+        className="w-full h-10 pl-3 pr-10 rounded-sm bg-surface-2 border border-outline outline-none focus:border-primary" />
       <button type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'} onClick={() => setShowPassword(v => !v)}
-        className="absolute right-1 grid place-items-center w-8 h-8 rounded-[8px] text-on-surface-2 hover:text-on-surface cursor-pointer">
-        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+        className="absolute right-1 grid place-items-center w-8 h-8 rounded-sm text-on-surface-2 hover:text-on-surface cursor-pointer">
+        {showPassword ? <EyeOff size={16} /> : <Eye size={15} />}
       </button>
     </div>
-    {prompt?.error && <p role="alert" className="text-danger text-[12px] mt-2">{prompt.error}</p>}
+    {prompt?.error && <p role="alert" className="text-danger text-xs mt-2">{prompt.error}</p>}
     <div className="flex justify-end gap-2 mt-4"><Button onClick={cancel}>取消</Button><Button variant="primary" disabled={!password.length} onClick={submitPassword}>解锁并继续</Button></div>
   </Dialog>
   return { importFiles, busy, error, dialog, cancel }

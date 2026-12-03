@@ -70,7 +70,7 @@ export function DocsDialogs({
             <button
               type="button"
               onClick={() => onMoveDoc(folderDialog.doc, undefined)}
-              className="h-10 px-3 rounded-[10px] bg-surface-2 border border-outline text-left text-[13px] hover:border-primary/50 cursor-pointer shrink-0"
+              className="h-10 px-3 rounded-sm bg-surface-2 border border-outline text-left text-caption hover:border-primary/50 cursor-pointer shrink-0"
             >
               未分类
             </button>
@@ -81,16 +81,16 @@ export function DocsDialogs({
                 onClick={() => onMoveDoc(folderDialog.doc, f.id, f.name)}
                 style={depth > 0 ? { paddingLeft: `${12 + depth * 16}px` } : undefined}
                 className={cn(
-                  'h-10 px-3 rounded-[10px] text-left text-[13px] border transition-colors cursor-pointer flex items-center gap-2 shrink-0',
+                  'h-10 px-3 rounded-sm text-left text-caption border transition-colors cursor-pointer flex items-center gap-2 shrink-0',
                   folderDialog.doc.folderId === f.id ? 'border-primary bg-primary-soft text-primary' : 'bg-surface-2 border-outline hover:border-primary/50',
                 )}
               >
                 <FolderInput size={14} className="shrink-0" />
                 <span className="truncate flex-1">{f.name}</span>
-                <span className="text-[11px] opacity-60">{folderCounts[f.id] ?? 0}</span>
+                <span className="text-xs opacity-60">{folderCounts[f.id] ?? 0}</span>
               </button>
             ))}
-            {folders.length === 0 && <p className="text-[12px] text-on-surface-2 py-2">还没有文件夹，先新建一个。</p>}
+            {folders.length === 0 && <p className="text-xs text-on-surface-2 py-2">还没有文件夹，先新建一个。</p>}
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -99,11 +99,11 @@ export function DocsDialogs({
               value={folderName}
               onChange={(e) => onFolderNameChange(e.target.value)}
               placeholder="文件夹名称，如「毕业论文」"
-              className="w-full h-10 px-3 rounded-[10px] bg-surface-2 border border-outline text-[14px] outline-none focus:border-primary/60"
+              className="w-full h-10 px-3 rounded-sm bg-surface-2 border border-outline text-sm outline-none focus:border-primary/60"
               onKeyDown={(e) => { if (e.key === 'Enter' && folderName.trim()) onCreateFolder() }}
             />
             {folders.length > 0 && onFolderParentIdChange && (
-              <div className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+              <div className="flex flex-col gap-1 text-xs text-on-surface-2">
                 <span>上级目录（可选）</span>
                 <SelectMenu
                   ariaLabel="上级目录"
@@ -202,32 +202,32 @@ function DocMetaDialog({ doc, onClose, onSaved }: { doc: Doc; onClose: () => voi
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()} title="文献信息与标签" description="维护作者、年份、期刊/DOI 元信息及标签，支持标准引文生成。">
       <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+        <label className="flex flex-col gap-1 text-xs text-on-surface-2">
           <span>文档标题</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} className="h-9 px-3 rounded-[9px] bg-surface-2 border border-outline text-[13px] text-on-surface outline-none focus:border-primary/60" />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} className="h-9 px-3 rounded-sm bg-surface-2 border border-outline text-caption text-on-surface outline-none focus:border-primary/60" />
         </label>
-        <label className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+        <label className="flex flex-col gap-1 text-xs text-on-surface-2">
           <span>作者</span>
-          <textarea rows={3} value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="如 Zhang, L.; Li, M." className="px-3 py-2 rounded-[9px] bg-surface-2 border border-outline text-[13px] text-on-surface outline-none focus:border-primary/60" />
+          <textarea rows={3} value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="如 Zhang, L.; Li, M." className="px-3 py-2 rounded-sm bg-surface-2 border border-outline text-caption text-on-surface outline-none focus:border-primary/60" />
         </label>
         <div className="grid grid-cols-2 gap-2.5">
-          <label className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+          <label className="flex flex-col gap-1 text-xs text-on-surface-2">
             <span>年份</span>
-            <input value={year} onChange={(e) => setYear(e.target.value)} placeholder="2025" className="h-9 px-3 rounded-[9px] bg-surface-2 border border-outline text-[13px] text-on-surface outline-none focus:border-primary/60" />
+            <input value={year} onChange={(e) => setYear(e.target.value)} placeholder="2025" className="h-9 px-3 rounded-sm bg-surface-2 border border-outline text-caption text-on-surface outline-none focus:border-primary/60" />
           </label>
         </div>
         <div className="grid grid-cols-2 gap-2.5">
-          <label className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+          <label className="flex flex-col gap-1 text-xs text-on-surface-2">
             <span>期刊 / 会议 / 来源</span>
-            <input value={venue} onChange={(e) => setVenue(e.target.value)} placeholder="IEEE Trans. / 出版社" className="h-9 px-3 rounded-[9px] bg-surface-2 border border-outline text-[13px] text-on-surface outline-none focus:border-primary/60" />
+            <input value={venue} onChange={(e) => setVenue(e.target.value)} placeholder="IEEE Trans. / 出版社" className="h-9 px-3 rounded-sm bg-surface-2 border border-outline text-caption text-on-surface outline-none focus:border-primary/60" />
           </label>
-          <label className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+          <label className="flex flex-col gap-1 text-xs text-on-surface-2">
             <span>DOI / 编号</span>
-            <input value={doi} onChange={(e) => setDoi(e.target.value)} placeholder="10.1109/..." className="h-9 px-3 rounded-[9px] bg-surface-2 border border-outline text-[13px] text-on-surface outline-none focus:border-primary/60" />
+            <input value={doi} onChange={(e) => setDoi(e.target.value)} placeholder="10.1109/..." className="h-9 px-3 rounded-sm bg-surface-2 border border-outline text-caption text-on-surface outline-none focus:border-primary/60" />
           </label>
         </div>
 
-        <div className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+        <div className="flex flex-col gap-1 text-xs text-on-surface-2">
           <span>阅读状态</span>
           <div className="flex gap-1.5">
             {([['unread', '未读'], ['reading', '在读'], ['done', '已读完']] as const).map(([v, label]) => (
@@ -236,7 +236,7 @@ function DocMetaDialog({ doc, onClose, onSaved }: { doc: Doc; onClose: () => voi
                 type="button"
                 onClick={() => setReadStatus(v)}
                 className={cn(
-                  'h-8 px-3 rounded-[8px] border text-[12px] cursor-pointer transition-colors',
+                  'h-8 px-3 rounded-sm border text-xs cursor-pointer transition-colors',
                   readStatus === v ? 'bg-primary-soft border-primary/50 text-primary font-medium' : 'bg-surface-2 border-outline text-on-surface-2',
                 )}
               >
@@ -246,14 +246,14 @@ function DocMetaDialog({ doc, onClose, onSaved }: { doc: Doc; onClose: () => voi
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5 text-[12px] text-on-surface-2">
+        <div className="flex flex-col gap-1.5 text-xs text-on-surface-2">
           <span>标签</span>
           <div className="flex flex-wrap gap-1.5">
             {tags.map((t) => (
-              <span key={t} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 border border-outline text-[12px] text-on-surface">
+              <span key={t} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 border border-outline text-xs text-on-surface">
                 {t}
                 <button type="button" aria-label={`移除标签 ${t}`} onClick={() => setTags((prev) => prev.filter((x) => x !== t))} className="text-on-surface-2 hover:text-danger cursor-pointer">
-                  <X size={11} />
+                  <X size={16} />
                 </button>
               </span>
             ))}
@@ -264,14 +264,14 @@ function DocMetaDialog({ doc, onClose, onSaved }: { doc: Doc; onClose: () => voi
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); commitTag() } }}
               placeholder="输入标签后按回车（支持逗号分隔）"
-              className="flex-1 h-9 px-3 rounded-[9px] bg-surface-2 border border-outline text-[13px] text-on-surface outline-none focus:border-primary/60"
+              className="flex-1 h-9 px-3 rounded-sm bg-surface-2 border border-outline text-caption text-on-surface outline-none focus:border-primary/60"
             />
             <Button size="sm" onClick={commitTag} disabled={!tagInput.trim()}>添加</Button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline/60">
-          <Button size="sm" variant="outline" onClick={() => setCitationOpen(true)}><Quote size={14} /> 引用…</Button>
+          <Button size="sm" variant="outline" onClick={() => setCitationOpen(true)}><Quote size={16} /> 引用…</Button>
           <div className="flex items-center gap-2 ml-auto">
             <Button size="sm" onClick={onClose}>取消</Button>
             <Button size="sm" variant="primary" disabled={saving || !title.trim()} onClick={() => void submit()}>

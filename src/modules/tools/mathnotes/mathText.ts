@@ -1,3 +1,5 @@
+import type { BlockResult, ComputeResult } from './types'
+
 /** 只有笔迹确认写了等号、识别结果又是完整的算式时，才补上模型漏掉的等号。 */
 export function recoverTrailingEquals(latex: string, hasInkEquals: boolean): string {
   const trimmed = latex.trim()
@@ -19,4 +21,15 @@ export function manualExpression(latex: string, hasResultMark: boolean): string 
   if (/[=＝→]|->|\\le|\\ge|\\leq|\\geq|\\lt|\\gt|[<>≤≥]/.test(latex)) return latex
   if (hasResultMark) return `${latex}=`
   return recoverTrailingEquals(latex, true)
+}
+
+export function incompleteRecognition(issue: NonNullable<ComputeResult['recognitionIssue']>): ComputeResult {
+  const message = issue === 'system'
+    ? '方程组未识别完整，点击后按行修改各个等式'
+    : '竖式未识别完整，点击后补齐数字与运算符'
+  return { kind: 'error', latex: '', text: '', message, recognitionIssue: issue }
+}
+
+export function canEvaluateRecognition(row: BlockResult): boolean {
+  return row.edited != null || (!row.result.recognitionIssue && !row.result.message?.startsWith('方程组未识别完整'))
 }

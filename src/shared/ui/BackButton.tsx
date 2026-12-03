@@ -18,12 +18,12 @@ export function BackButton({ onClick, label = '返回', text, className }: Props
       aria-label={label}
       title={label}
       className={cn(
-        'inline-flex items-center gap-1 h-9 rounded-[10px] text-[13px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer shrink-0',
+        'inline-flex items-center gap-1 h-9 rounded-sm text-caption text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer shrink-0',
         text ? 'px-2.5' : 'w-9 justify-center',
         className,
       )}
     >
-      {text ? <ChevronLeft size={16} /> : <ArrowLeft size={18} />}
+      {text ? <ChevronLeft size={16} /> : <ArrowLeft size={20} />}
       {text && <span>{text}</span>}
     </button>
   )

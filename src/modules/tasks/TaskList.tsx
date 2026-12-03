@@ -149,7 +149,7 @@ export function TaskList({ tasks, tier = 'today', emptyTitle, emptyHint, scope, 
     return (
       <EmptyState dense={denseEmpty} icon={Inbox} title={emptyTitle} hint={emptyHint ?? '按 N 或 / 快速添加，例如「明天14:00 交报告 P1 #工作」'}>
         {!hideEmptyAction && <Button size="sm" variant="primary" onClick={() => openAddSheet({ tier, todayContext: tier === 'today' })}>
-          <Plus size={15} /> 加第一个任务
+          <Plus size={16} /> 加第一个任务
         </Button>}
       </EmptyState>
     )
@@ -159,7 +159,7 @@ export function TaskList({ tasks, tier = 'today', emptyTitle, emptyHint, scope, 
     <DragSort ids={orderedTasks.map(t => t.id)} strategy={rectSwappingStrategy}
       renderOverlay={id => {
         const task = orderedTasks.find(t => t.id === id)
-        return task ? <div aria-hidden="true" className="h-full overflow-hidden rounded-[14px] shadow-xl ring-1 ring-primary/15"><TaskItem task={task} overlay /></div> : null
+        return task ? <div aria-hidden="true" className="h-full overflow-hidden rounded-md shadow-xl ring-1 ring-primary/15"><TaskItem task={task} overlay /></div> : null
       }}
       onMove={(active, over) => {
         const ids = orderedTasks.map((t) => t.id)
@@ -192,9 +192,9 @@ export function TaskList({ tasks, tier = 'today', emptyTitle, emptyHint, scope, 
       className="task-list-group flex flex-col rounded-2xl bg-surface"
     >
       {orderedTasks.map((t) => (
-        <DragSortItem key={t.id} id={t.id} as="li" tabIndex={-1} label={`排序：${t.title}`}>
+        <DragSortItem key={t.id} id={t.id} flipId={`task-${t.id}`} as="li" tabIndex={-1} label={`排序：${t.title}`}>
           <SwipeRow onComplete={() => void ((t.repeat || (t.repeatCount ?? 1) > 1) ? checkInWithUndo(t) : toggleTaskWithUndo(t))} onDelete={(source, offsetX) => void removeTask(t, source, offsetX)} disabled={t.status === 'done' || isFutureTask(t)}>
-            <TaskItem task={t} tabIndex={tabStop === t.id ? 0 : -1} focused={focusId === t.id} flip />
+            <TaskItem task={t} tabIndex={tabStop === t.id ? 0 : -1} focused={focusId === t.id} />
           </SwipeRow>
         </DragSortItem>
       ))}
@@ -291,25 +291,25 @@ function SwipeRow({ children, onComplete, onDelete, disabled }: {
   }
 
   return (
-    <div className="swipe-row rounded-[16px]">
+    <div className="swipe-row rounded-md">
       {/* 底色：往右滑露出「完成」，往左滑露出「删除」 */}
       <span
         aria-hidden
-        className="swipe-underlay rounded-[16px] justify-start gap-1"
+        className="swipe-underlay rounded-md justify-start gap-1"
         style={{ background: 'color-mix(in srgb, var(--ok) 88%, #000)', opacity: dx > 0 ? Math.min(1, dx / 72) : 0 }}
       >
-        <Check size={15} /> 完成
+        <Check size={16} /> 完成
       </span>
       <span
         aria-hidden
-        className="swipe-underlay rounded-[16px] justify-end gap-1"
+        className="swipe-underlay rounded-md justify-end gap-1"
         style={{ background: 'color-mix(in srgb, var(--danger) 90%, #000)', opacity: dx < 0 ? Math.min(1, -dx / 72) : 0 }}
       >
-        <Trash2 size={15} /> 删除
+        <Trash2 size={16} /> 删除
       </span>
       <div
         ref={contentRef}
-        className="swipe-content rounded-[16px]"
+        className="swipe-content rounded-md"
         style={{
           transform: dx ? `translateX(${dx}px)` : undefined,
           transition: dragging ? 'none' : 'transform var(--dur-2) cubic-bezier(.34,1.32,.5,1)',

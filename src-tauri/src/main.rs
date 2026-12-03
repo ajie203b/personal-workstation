@@ -1,7 +1,11 @@
 // 发布版不弹黑色控制台窗口
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod local_markdown;
+#[cfg(kairos_private_tools)]
+#[path = "../../extensions/private-tools/tauri/archive.rs"]
 mod archive;
+#[cfg(kairos_private_tools)]
+#[path = "../../extensions/private-tools/tauri/reading_source.rs"]
 mod reading_source;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::HashSet;
@@ -148,40 +152,66 @@ async fn reveal_saved_file(
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(SavedPathsState::default())
-        .manage(local_markdown::LocalMarkdownState::default())
+        .manage(local_markdown::LocalMarkdownState::default());
+
+    #[cfg(kairos_private_tools)]
+    let builder = builder
         .manage(archive::ArchiveState::default())
-        .manage(archive::ArchiveHistory::default())
+        .manage(archive::ArchiveHistory::default());
+
+    let builder = builder
         // 资源管理器再开文件：各开独立文档窗口，不打断主窗口正在进行的工作
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             local_markdown::open_files(app, &args, std::path::Path::new(&cwd), true);
         }))
-        .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![
-            save_text_file,
-            save_binary_file,
-            reveal_saved_file,
-            local_markdown::local_markdown_pick,
-            local_markdown::local_markdown_list,
-            local_markdown::local_markdown_navigate,
-            local_markdown::local_markdown_linked_folders,
-            local_markdown::local_markdown_set_linked,
-            local_markdown::local_markdown_open_linked,
-            local_markdown::local_markdown_read,
-            local_markdown::local_markdown_write,
-            local_markdown::local_markdown_image,
-            local_markdown::local_document_open_with,
-            archive::archive_browser,
-            archive::archive_downloads,
-            archive::archive_download_read,
-            archive::archive_download_remove,
-            archive::archive_download_link,
-            archive::archive_set_target,
-            archive::archive_download_save_local,
-            archive::archive_open_downloads_dir,
-            reading_source::reading_source_request,
-        ])
+        .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(kairos_private_tools)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        save_text_file,
+        save_binary_file,
+        reveal_saved_file,
+        local_markdown::local_markdown_pick,
+        local_markdown::local_markdown_list,
+        local_markdown::local_markdown_navigate,
+        local_markdown::local_markdown_linked_folders,
+        local_markdown::local_markdown_set_linked,
+        local_markdown::local_markdown_open_linked,
+        local_markdown::local_markdown_read,
+        local_markdown::local_markdown_write,
+        local_markdown::local_markdown_image,
+        local_markdown::local_document_open_with,
+        archive::archive_browser,
+        archive::archive_downloads,
+        archive::archive_download_read,
+        archive::archive_download_remove,
+        archive::archive_download_link,
+        archive::archive_set_target,
+        archive::archive_download_save_local,
+        archive::archive_open_downloads_dir,
+        reading_source::reading_source_request,
+    ]);
+
+    #[cfg(not(kairos_private_tools))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        save_text_file,
+        save_binary_file,
+        reveal_saved_file,
+        local_markdown::local_markdown_pick,
+        local_markdown::local_markdown_list,
+        local_markdown::local_markdown_navigate,
+        local_markdown::local_markdown_linked_folders,
+        local_markdown::local_markdown_set_linked,
+        local_markdown::local_markdown_open_linked,
+        local_markdown::local_markdown_read,
+        local_markdown::local_markdown_write,
+        local_markdown::local_markdown_image,
+        local_markdown::local_document_open_with,
+    ]);
+
+    builder
         // 前端的 WebDAV 请求走这里：由 Rust 发出，不受浏览器跨域限制（坚果云不给 CORS）
         .plugin(tauri_plugin_http::init())
         // 外部链接、发布页跳转用系统默认浏览器打开
@@ -195,6 +225,7 @@ fn main() {
         })
         // 冷启动带文件时主窗口在 setup 之后才创建，会盖住文档窗口；等它加载完再把文档窗口置顶
         .on_page_load(|window, payload| {
+            #[cfg(kairos_private_tools)]
             if window.label() == "archive-browser" {
                 archive::record_page(window, payload.url());
                 return;

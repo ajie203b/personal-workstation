@@ -50,7 +50,7 @@ export function HoldToConfirm({
         {...bind}
         className={cn(
           'relative inline-flex items-center justify-center gap-2 h-9 px-4 rounded-full select-none cursor-pointer',
-          'transition-colors duration-150',
+          'transition-colors duration-[var(--dur-1)]',
           danger
             ? 'bg-danger/10 text-danger hover:bg-danger/15 active:bg-danger/20'
             : 'bg-surface-3/70 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface active:bg-surface-3',
@@ -68,7 +68,7 @@ export function HoldToConfirm({
             style={{ transition: progress === 0 ? 'stroke-dashoffset 120ms linear' : 'none' }}
           />
         </svg>
-        <span className="text-[13px] font-medium whitespace-nowrap">{label}</span>
+        <span className="text-caption font-medium whitespace-nowrap">{label}</span>
       </button>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen} title={dialogTitle} description={dialogDescription}>

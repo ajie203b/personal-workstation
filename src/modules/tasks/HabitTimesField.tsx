@@ -23,7 +23,7 @@ export function HabitTimesField({ value, onChange }: { value: string[]; onChange
           {value.map((t) => (
             <span
               key={t}
-              className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-surface-3 text-[12px] tabular-nums"
+              className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-surface-3 text-xs tabular-nums"
             >
               {t}
               <button
@@ -33,7 +33,7 @@ export function HabitTimesField({ value, onChange }: { value: string[]; onChange
                 title="移除这个时间点"
                 className="grid place-items-center w-5 h-5 rounded-full text-on-surface-2 hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"
               >
-                <X size={11} />
+                <X size={16} />
               </button>
             </span>
           ))}

@@ -36,8 +36,8 @@ export function TopBar({ title }: { title: string }) {
         <span className="inline-flex scale-[0.9]"><BrandMark /></span>
       </button>}
       {backTarget
-        ? <h1 className="min-w-0 max-w-[56vw] truncate text-center text-[15.5px] font-semibold tracking-[-0.015em]">{settingsSection ? SETTINGS_TITLES[settingsSection] : title}</h1>
-        : <span className="min-w-0 max-w-[56vw] truncate text-center text-[15.5px] font-semibold tracking-[-0.015em]">{title}</span>}
+        ? <h1 className="min-w-0 max-w-[56vw] truncate text-center text-base font-semibold tracking-[-0.015em]">{settingsSection ? SETTINGS_TITLES[settingsSection] : title}</h1>
+        : <span className="min-w-0 max-w-[56vw] truncate text-center text-base font-semibold tracking-[-0.015em]">{title}</span>}
       <div className="flex items-center justify-self-end gap-0.5">
         <button
           type="button"

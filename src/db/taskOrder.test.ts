@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db, type Task } from './db'
-import { reorderTasks, sortTasks } from './tasks'
+import { moveTier, reorderTasks, sortTasks } from './tasks'
 
 vi.mock('@/lib/notify', () => ({ syncTaskNotification: vi.fn() }))
 
@@ -9,6 +9,16 @@ const task = (id: string, patch: Partial<Task> = {}): Task => ({
   id, title: id, tier: 'today', status: 'todo', priority: 2, tags: [], createdAt: 1, updatedAt: 1, ...patch,
 })
 beforeEach(async () => { await db.tasks.clear() })
+
+it('从看板移动普通任务到随时时，清除原有排期', async () => {
+  await db.tasks.put(task('scheduled', { due: '2026-12-03', dueTime: '13:00', startAt: 1 }))
+  await moveTier('scheduled', 'anytime')
+  const moved = await db.tasks.get('scheduled')
+  expect(moved?.tier).toBe('anytime')
+  expect(moved?.due).toBeUndefined()
+  expect(moved?.dueTime).toBeUndefined()
+  expect(moved?.startAt).toBeUndefined()
+})
 
 describe('自定义任务顺序', () => {
   it('手动顺序优先于重要程度，未排序任务稳定追加', () => {

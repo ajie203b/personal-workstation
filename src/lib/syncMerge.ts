@@ -1,11 +1,12 @@
 import type { Annotation, Bookmark, Doc, FocusSession, Folder, ReadingPosition, SettingKV, Task, Tombstone } from '@/db/db'
 import { mergeQuotaRecords, QUOTA_KEY } from '@/modules/stats/aiQuota'
 import type { PackedMathNote } from '@/modules/tools/mathnotes/backupCodec'
+import { compareSyncRows } from './syncClock'
 
 /**
  * WebDAV 同步的合并逻辑（纯函数，便于单测）。
  * 规则：
- * - 同一 id 取更新时间更晚的一份；更新时间字段见各表
+ * - 同一 id 取混合逻辑时钟更晚的一份；旧记录沿用各表的更新时间
  * - 墓碑优先：任何 id 有墓碑就从结果里去掉（删除不会被另一台设备推回来）
  * - 设置项本地优先，远端独有的键补进来
  * - 纪元（清空数据）更大的一侧整份胜出，另一侧需要先清空再写入
@@ -46,7 +47,7 @@ const docTs = (d: Doc) => d.updatedAt ?? d.addedAt
 const annTs = (a: Annotation) => a.updatedAt ?? a.createdAt
 const markTs = (b: Bookmark) => b.updatedAt ?? b.createdAt
 
-function mergeByKey<T>(
+function mergeByKey<T extends object>(
   local: T[],
   remote: T[],
   key: (x: T) => string,
@@ -65,7 +66,7 @@ function mergeByKey<T>(
       continue
     }
     const cur = map.get(k)
-    if (!cur || ts(x) > ts(cur)) map.set(k, x)
+    if (!cur || compareSyncRows(x, cur, ts) > 0) map.set(k, x)
   }
   return [...map.values()]
 }

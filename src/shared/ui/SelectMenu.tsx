@@ -59,9 +59,9 @@ export function SelectMenu({
           aria-label={ariaLabel}
           className={cn(
             'inline-flex items-center gap-1.5 min-w-0 cursor-pointer select-none text-left',
-            'bg-surface-2 border border-outline rounded-[10px] text-on-surface',
-            'h-9 px-3 text-[13px] outline-none focus:border-primary/60',
-            'active:scale-[0.98] transition-[transform,border-color] duration-150',
+            'bg-surface-2 border border-outline rounded-sm text-on-surface',
+            'h-9 px-3 text-caption outline-none focus:border-primary/60',
+            'active:scale-[0.98] transition-[transform,border-color] duration-[var(--dur-1)]',
             triggerClassName,
           )}
         >
@@ -69,8 +69,8 @@ export function SelectMenu({
             {displayText || placeholder}
           </span>
           <ChevronDown
-            size={14}
-            className={cn('shrink-0 text-on-surface-2 transition-transform duration-150', open && 'rotate-180')}
+            size={16}
+            className={cn('shrink-0 text-on-surface-2 transition-transform duration-[var(--dur-1)]', open && 'rotate-180')}
           />
         </button>
       </RadixMenu.Trigger>
@@ -96,7 +96,7 @@ export function SelectMenu({
           >
             <div aria-hidden className="md:hidden mx-auto my-2 h-1 w-10 rounded-full bg-outline" />
             {title && (
-              <div className="md:hidden px-3 pt-2 pb-1 text-[12px] text-on-surface-2 tracking-wide">{title}</div>
+              <div className="md:hidden px-3 pt-2 pb-1 text-xs text-on-surface-2 tracking-wide">{title}</div>
             )}
             <RadixMenu.RadioGroup
               value={value}
@@ -113,8 +113,8 @@ export function SelectMenu({
                 <RadixMenu.RadioItem
                   value={o.value}
                   className={cn(
-                    'select-row group flex items-center gap-2.5 px-3 h-11 md:h-10 rounded-[10px] cursor-pointer outline-none select-none',
-                    'transition-colors duration-150 data-[highlighted]:bg-surface-3',
+                    'select-row group flex items-center gap-2.5 px-3 h-11 md:h-10 rounded-sm cursor-pointer outline-none select-none',
+                    'transition-colors duration-[var(--dur-1)] data-[highlighted]:bg-surface-3',
                   )}
                   style={{ ['--i' as string]: Math.min(i, 6), paddingInlineStart: o.depth ? 12 + Math.min(o.depth, 5) * 12 : undefined }}
                 >
@@ -122,18 +122,18 @@ export function SelectMenu({
                   <span
                     className={cn(
                       'grid place-items-center w-[17px] h-[17px] rounded-full border-[1.5px] shrink-0',
-                      'transition-colors duration-150 border-outline group-data-[state=checked]:border-primary',
+                      'transition-colors duration-[var(--dur-1)] border-outline group-data-[state=checked]:border-primary',
                     )}
                   >
                     <span
                       className={cn(
-                        'w-[8px] h-[8px] rounded-full bg-primary transition-transform duration-150',
+                        'w-[8px] h-[8px] rounded-full bg-primary transition-transform duration-[var(--dur-1)]',
                         'scale-0 group-data-[state=checked]:scale-100',
                       )}
                       style={{ transitionTimingFunction: 'var(--ease-spring)' }}
                     />
                   </span>
-                  <span className="flex-1 min-w-0 line-clamp-2 text-[13px] leading-snug">{o.label}</span>
+                  <span className="flex-1 min-w-0 line-clamp-2 text-caption leading-snug">{o.label}</span>
                 </RadixMenu.RadioItem>
                 </Fragment>
               ))}

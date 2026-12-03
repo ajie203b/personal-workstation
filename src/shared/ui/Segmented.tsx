@@ -83,7 +83,7 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
       } : undefined}
       className={cn(
         'relative inline-flex items-center gap-0.5 p-[3px] bg-surface-3/75 ring-1 ring-inset ring-outline/80',
-        size === 'sm' ? 'rounded-[12px]' : 'rounded-[14px]',
+        size === 'sm' ? 'rounded-md' : 'rounded-md',
         className,
       )}
     >
@@ -91,7 +91,7 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
         aria-hidden
         className={cn(
           'segmented-thumb absolute left-0 top-[3px] bottom-[3px] bg-surface ring-1 ring-inset ring-white/60 dark:ring-white/10 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.16)] pointer-events-none',
-          size === 'sm' ? 'rounded-[9px]' : 'rounded-[11px]',
+          size === 'sm' ? 'rounded-sm' : 'rounded-sm',
           thumb.ready && 'transition-[transform,width]',
         )}
         style={{
@@ -121,10 +121,10 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
             className={cn(
               'relative z-[1] inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap cursor-pointer select-none',
               'press',
-              size === 'md' ? 'h-8 px-3 rounded-[10px] text-[13px]' : 'h-7 px-2.5 rounded-[8.5px] text-[12px]',
+              size === 'md' ? 'h-8 px-3 rounded-sm text-caption' : 'h-7 px-2.5 rounded-sm text-xs',
               touchSized && (size === 'md'
-                ? 'max-md:h-9 max-md:min-w-9 max-md:px-3 max-md:text-[13px]'
-                : 'max-md:h-[32px] max-md:min-w-[34px] max-md:px-2.5 max-md:text-[12px]'),
+                ? 'max-md:h-9 max-md:min-w-9 max-md:px-3 max-md:text-caption'
+                : 'max-md:h-[32px] max-md:min-w-[34px] max-md:px-2.5 max-md:text-xs'),
               active ? 'text-on-surface font-semibold' : 'text-on-surface-2 hover:text-on-surface',
             )}
           >
@@ -134,7 +134,7 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
             {o.badge != null && (
               <span
                 className={cn(
-                  'text-[11px] leading-none px-1.5 py-0.5 rounded-full transition-colors duration-150',
+                  'text-xs leading-none px-1.5 py-0.5 rounded-full transition-colors duration-[var(--dur-1)]',
                   active ? 'bg-primary-soft text-primary' : 'bg-surface-3 text-on-surface-2',
                 )}
               >

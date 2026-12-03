@@ -1,3 +1,5 @@
+import { compareSyncRows, rebaseLocalSyncClock } from './syncClock'
+
 /**
  * 同步落库的三方对账（纯函数，便于单测）。
  *
@@ -36,9 +38,8 @@ export interface ReconcilePlan<T> {
   pending: number
 }
 
-export function planReconcile<T>({ merged, base, current, key, ts }: ReconcileInput<T>): ReconcilePlan<T> {
-  const baseTs = new Map<string, number>()
-  for (const row of base) baseTs.set(key(row), ts(row))
+export function planReconcile<T extends object>({ merged, base, current, key, ts }: ReconcileInput<T>): ReconcilePlan<T> {
+  const originals = new Map(base.map(row => [key(row), row]))
 
   const currentMap = new Map<string, T>()
   for (const row of current) currentMap.set(key(row), row)
@@ -51,15 +52,15 @@ export function planReconcile<T>({ merged, base, current, key, ts }: ReconcileIn
     const k = key(row)
     seen.add(k)
     const cur = currentMap.get(k)
-    const baseAt = baseTs.get(k)
+    const before = originals.get(k)
     // 同步期间本地删掉了这条记录（base 里有、current 里已不存在）→ 不得复活，等下一轮同步推送墓碑
-    if (!cur && baseAt !== undefined) {
+    if (!cur && before !== undefined) {
       pending++
       continue
     }
     // 同步期间本地改过（或本地新建）→ 本地版本更新，留本地
-    if (cur && (baseAt === undefined || ts(cur) > baseAt)) {
-      put.push(cur)
+    if (cur && (!before || compareSyncRows(cur, before, ts) > 0)) {
+      put.push(rebaseLocalSyncClock(cur, row, ts))
       pending++
       continue
     }
@@ -69,7 +70,7 @@ export function planReconcile<T>({ merged, base, current, key, ts }: ReconcileIn
   const del: string[] = []
   for (const k of currentMap.keys()) {
     if (seen.has(k)) continue
-    if (!baseTs.has(k)) {
+    if (!originals.has(k)) {
       // 同步期间新建的本地记录：远端当然没有，保留并等下一轮推送
       pending++
       continue

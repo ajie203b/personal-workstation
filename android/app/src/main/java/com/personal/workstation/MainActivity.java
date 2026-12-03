@@ -8,8 +8,20 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.Plugin;
 
 public class MainActivity extends BridgeActivity {
+    @SuppressWarnings("unchecked")
+    private void registerOptionalPlugin(String className) {
+        try {
+            Class<?> cls = Class.forName(className);
+            if (Plugin.class.isAssignableFrom(cls)) {
+                registerPlugin((Class<? extends Plugin>) cls);
+            }
+        } catch (ClassNotFoundException ignored) {
+            // 公开构建未包含可选私有扩展插件时静默跳过
+        }
+    }
     private static final int MAX_SHARE_CHARS = 16_384;
 
     private static String clampShareText(String value) {
@@ -44,8 +56,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FileExportPlugin.class);
         registerPlugin(WebdavPlugin.class);
         registerPlugin(AppUpdatePlugin.class);
-        registerPlugin(ArchiveBrowserPlugin.class);
-        registerPlugin(ReadingSourcePlugin.class);
+        registerOptionalPlugin("com.personal.workstation.ArchiveBrowserPlugin");
+        registerOptionalPlugin("com.personal.workstation.ReadingSourcePlugin");
         registerPlugin(HtmlPreviewPlugin.class);
         super.onCreate(savedInstanceState);
         // 整页缩放会把 UI 一起放大，且不同机型表现不一致；文档内的缩放由前端自己实现。

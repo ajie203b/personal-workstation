@@ -391,12 +391,16 @@ export function computeUnits(raw: string, opts?: UnitOptions): ComputeResult | n
   let split = text.split(/→|->|换算成/)
   if (split.length > 2) return err('单位换算格式不正确')
   let conversion = split.length === 2
-  // 支持 `5km=m` / `100°C=°F` / `5km=?m` 这种等号目标单位写法
+  // 支持 `5km=m` / `100°C=°F` / `5km=?m` 这种等号目标单位写法；
+  // 但只有等号左侧包含「数字 + 合法单位」时才按单位换算接管，避免把 `a+b=m` 或手写识别噪声误判为单位换算并报「请输入完整的单位数值」
   if (!conversion) {
     const eqTarget = text.match(/^(.+?)=\??([a-zA-Z°\u4e00-\u9fa5²³/]+)=?$/)
     if (eqTarget && eqTarget[2] && UNITS[eqTarget[2].toLowerCase()]) {
-      split = [eqTarget[1], eqTarget[2]]
-      conversion = true
+      const lhsProbe = new UnitParser(eqTarget[1], true).parseExpr()
+      if (lhsProbe && lhsProbe.unit && lhsProbe.unitCount > 0) {
+        split = [eqTarget[1], eqTarget[2]]
+        conversion = true
+      }
     }
   }
   if (!conversion && !text.endsWith('=')) return null

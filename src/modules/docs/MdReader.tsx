@@ -614,7 +614,7 @@ function CodeBlockPre({ children }: { children?: ReactNode }) {
       <div className="relative group my-3">
         <div className="absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity print:hidden">
           {lang && (
-            <span className="px-1.5 py-0.5 rounded bg-surface/85 border border-outline/70 text-[10px] font-mono text-on-surface-2 uppercase">
+            <span className="px-1.5 py-0.5 rounded bg-surface/85 border border-outline/70 text-xs font-mono text-on-surface-2 uppercase">
               {lang}
             </span>
           )}
@@ -622,9 +622,9 @@ function CodeBlockPre({ children }: { children?: ReactNode }) {
             type="button"
             aria-label="复制代码"
             onClick={copyCode}
-            className="inline-flex items-center gap-1 h-6 px-2 rounded bg-surface/90 border border-outline/80 text-[11px] font-medium text-on-surface-2 hover:text-on-surface hover:bg-surface-2 cursor-pointer"
+            className="inline-flex items-center gap-1 h-6 px-2 rounded bg-surface/90 border border-outline/80 text-xs font-medium text-on-surface-2 hover:text-on-surface hover:bg-surface-2 cursor-pointer"
           >
-            {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+            {copied ? <Check size={12} className="text-ok" /> : <Copy size={16} />}
             {copied ? '已复制' : '复制'}
           </button>
         </div>
@@ -683,7 +683,7 @@ export const MarkdownContent = memo(function MarkdownContent({ source, prepared,
                     e.preventDefault()
                     onWikiLink?.(target)
                   }}
-                  className="inline-flex items-baseline gap-0.5 px-1 -mx-0.5 rounded-[5px] text-primary bg-primary-soft/55 hover:bg-primary-soft border-b border-dashed border-primary/50 no-underline transition-colors cursor-pointer"
+                  className="inline-flex items-baseline gap-0.5 px-1 -mx-0.5 rounded-xs text-primary bg-primary-soft/55 hover:bg-primary-soft border-b border-dashed border-primary/50 no-underline transition-colors cursor-pointer"
                   {...rest}
                 >
                   {children}
@@ -702,7 +702,7 @@ export const MarkdownContent = memo(function MarkdownContent({ source, prepared,
               alt={alt ?? ''}
               loading="lazy"
               onClick={() => { if (src) setLightbox({ src, alt: alt ?? '', scale: 1 }) }}
-              className="rounded-[10px] border border-outline/50 cursor-zoom-in"
+              className="rounded-sm border border-outline/50 cursor-zoom-in"
               {...rest}
             />
           ),
@@ -728,7 +728,7 @@ export const MarkdownContent = memo(function MarkdownContent({ source, prepared,
             >
               <ZoomOut size={16} />
             </button>
-            <span className="text-[12px] text-white/90 tabular-nums min-w-[44px] text-center">
+            <span className="text-xs text-white/90 tabular-nums min-w-[44px] text-center">
               {Math.round(lightbox.scale * 100)}%
             </span>
             <button
@@ -748,15 +748,15 @@ export const MarkdownContent = memo(function MarkdownContent({ source, prepared,
               <X size={16} />
             </button>
           </div>
-          <div className="max-w-[92vw] max-h-[82vh] overflow-auto rounded-[12px]" onClick={(e) => e.stopPropagation()}>
+          <div className="max-w-[92vw] max-h-[82vh] overflow-auto rounded-md" onClick={(e) => e.stopPropagation()}>
             <img
               src={lightbox.src}
               alt={lightbox.alt}
               style={{ transform: `scale(${lightbox.scale})`, transformOrigin: 'center center' }}
-              className="max-w-full max-h-[80vh] object-contain transition-transform duration-150"
+              className="max-w-full max-h-[80vh] object-contain transition-transform duration-[var(--dur-1)]"
             />
           </div>
-          {lightbox.alt && <p className="mt-2 text-[12px] text-white/80 max-w-xl truncate">{lightbox.alt}</p>}
+          {lightbox.alt && <p className="mt-2 text-xs text-white/80 max-w-xl truncate">{lightbox.alt}</p>}
         </div>
       )}
     </>

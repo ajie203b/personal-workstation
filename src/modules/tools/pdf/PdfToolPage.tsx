@@ -137,22 +137,22 @@ export function PdfToolPage() {
       <BackButton text="工具" label="返回工具" onClick={() => navigate('/tools')} className="hidden md:inline-flex -mt-1 w-fit" />
 
       <header className="flex items-center md:items-start gap-3 md:gap-3.5">
-        <ToolIconTile icon={IconToolPdf} className="max-md:size-10 max-md:rounded-[11px]" />
+        <ToolIconTile icon={IconToolPdf} className="max-md:size-10 max-md:rounded-sm" />
         <div className="min-w-0">
-          <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">PDF 工具箱</h1>
-          <p className="text-[12px] md:text-[12.5px] text-on-surface-2 md:mt-0.5 leading-relaxed">
+          <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">PDF 工具箱</h1>
+          <p className="text-xs md:text-caption text-on-surface-2 md:mt-0.5 leading-relaxed">
             合并、页面整理、转换、签名、压缩与密码保护。全程本地处理，文件不出设备。
           </p>
         </div>
       </header>
 
-      <div className="relative rounded-[14px] md:rounded-[16px]">
+      <div className="relative rounded-md md:rounded-md">
         <div
           ref={tablistRef}
           role="tablist"
           aria-label="PDF 工具"
           onScroll={updateScrollFade}
-          className="flex gap-1 overflow-x-auto rounded-[14px] md:rounded-[16px] bg-surface-3/75 ring-1 ring-inset ring-outline/80 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex gap-1 overflow-x-auto rounded-md md:rounded-md bg-surface-3/75 ring-1 ring-inset ring-outline/80 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {TABS.map(item => <button key={item.value} type="button" role="tab" aria-selected={tab === item.value} tabIndex={tab === item.value ? 0 : -1}
             aria-controls="pdf-tool-panel" id={`pdf-tool-${item.value}`}
@@ -166,31 +166,31 @@ export function PdfToolPage() {
               document.getElementById(`pdf-tool-${next.value}`)?.focus()
             }}
             className={cn(
-              'flex flex-1 shrink-0 items-center justify-center gap-1.5 min-h-9 md:min-h-10 px-2.5 md:px-3 rounded-[10px] md:rounded-[12px] text-[12px] whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow]',
+              'flex flex-1 shrink-0 items-center justify-center gap-1.5 min-h-9 md:min-h-10 px-2.5 md:px-3 rounded-sm md:rounded-md text-xs whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow]',
               tab === item.value
                 ? 'bg-surface text-primary font-semibold shadow-[0_2px_8px_-3px_rgba(15,23,42,0.18),0_0_0_1px_var(--outline)]'
                 : 'text-on-surface-2 hover:text-on-surface hover:bg-surface/60',
             )}>
-            {item.icon && <item.icon size={14} aria-hidden />}<span>{item.label}</span>
+            {item.icon && <item.icon size={16} aria-hidden />}<span>{item.label}</span>
           </button>)}
         </div>
         {scrollFade.left && (
-          <span aria-hidden className="md:hidden pointer-events-none absolute left-0 inset-y-1 w-6 rounded-l-[14px] bg-gradient-to-r from-surface-3/90 to-transparent" />
+          <span aria-hidden className="md:hidden pointer-events-none absolute left-0 inset-y-1 w-6 rounded-l-md bg-gradient-to-r from-surface-3/90 to-transparent" />
         )}
         {scrollFade.right && (
-          <span aria-hidden className="md:hidden pointer-events-none absolute right-0 inset-y-1 w-6 rounded-r-[14px] bg-gradient-to-l from-surface-3/90 to-transparent" />
+          <span aria-hidden className="md:hidden pointer-events-none absolute right-0 inset-y-1 w-6 rounded-r-md bg-gradient-to-l from-surface-3/90 to-transparent" />
         )}
       </div>
 
       <PdfHandoffContext.Provider value={handoffValue}>
         <div role="tabpanel" id="pdf-tool-panel" aria-labelledby={`pdf-tool-${tab}`} className="flex flex-col gap-4">
-          <Suspense key={tab} fallback={<Skeleton className="h-36 w-full rounded-[14px]" />}>
+          <Suspense key={tab} fallback={<Skeleton className="h-36 w-full rounded-md" />}>
             <ActivePanel />
           </Suspense>
         </div>
       </PdfHandoffContext.Provider>
 
-      <p className="text-[11px] text-on-surface-2 leading-relaxed px-1">
+      <p className="text-xs text-on-surface-2 leading-relaxed px-1">
         超大 PDF（约 100MB 以上）处理会慢一些、占内存；「PDF 转图」建议先用 150 DPI 试效果。
         压缩、解密等处理会生成新副本，请保存结果并核对页面。
       </p>

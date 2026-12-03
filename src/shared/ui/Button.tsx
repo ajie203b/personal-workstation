@@ -33,9 +33,9 @@ const fillCls: Record<Variant, string> = {
   destructive: 'bg-danger shadow-sm',
 }
 const sizeCls: Record<Size, string> = {
-  sm: 'h-9 px-3.5 rounded-[12px] text-ui-caption gap-1.5 [--morph-size:36px]',
-  md: 'h-10 px-4 rounded-[13px] text-ui-label gap-2 [--morph-size:40px]',
-  icon: 'w-10 h-10 rounded-[12px] justify-center [--morph-size:40px]',
+  sm: 'h-9 px-3.5 rounded-md text-ui-caption gap-1.5 [--morph-size:36px]',
+  md: 'h-10 px-4 rounded-md text-ui-label gap-2 [--morph-size:40px]',
+  icon: 'w-10 h-10 rounded-md justify-center [--morph-size:40px]',
 }
 const stateCls: Record<ButtonState, string> = {
   idle: '',
@@ -87,7 +87,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-state={state}
       className={cn(
         'press group relative inline-flex items-center font-medium select-none',
-        'transition-[color,opacity,transform] duration-150 ease-standard',
+        'transition-[color,opacity,transform] duration-[var(--dur-1)] ease-standard',
         !busy && disabled && 'pointer-events-none',
         !busy && disabled && variant !== 'primary' && 'opacity-45',
         variantCls[variant],
@@ -115,13 +115,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {/* 标签与状态图标叠在同一格：宽度由标签撑住，切换时不触发重排 */}
       <span className="relative z-10 grid place-items-center w-full [&>span]:col-start-1 [&>span]:row-start-1">
         <span
-          className={cn('inline-flex items-center gap-1.5 transition-opacity duration-100', busy && 'opacity-0')}
+          className={cn('inline-flex items-center gap-1.5 transition-opacity duration-[var(--dur-1)]', busy && 'opacity-0')}
         >
           {children}
         </span>
         <span
           className={cn(
-            'inline-flex items-center justify-center transition-[opacity,transform] duration-150',
+            'inline-flex items-center justify-center transition-[opacity,transform] duration-[var(--dur-1)]',
             busy ? 'opacity-100 scale-100' : 'opacity-0 scale-75',
           )}
           aria-hidden={!busy}

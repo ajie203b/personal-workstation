@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { BookOpen, FileType2, FolderInput, MoreHorizontal, Quote, Star, Tag, Trash2, Wrench } from 'lucide-react'
+import { BookOpen, FileType2, FolderInput, MoreHorizontal, PenLine, Quote, Star, Tag, Trash2, Wrench } from 'lucide-react'
 import { DOC_KIND_LABEL, type Doc } from '@/db/db'
+import type { ImportProgress } from '@/db/docs'
+import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { FileTypeIcon } from '@/shared/FileTypeIcon'
 import { DropdownMenu, DropdownMenuTrigger, MenuContent, MenuItem as DropdownItem, MenuSeparator } from '@/shared/ui/Menu'
 import { fmtListDate } from '@/lib/date'
@@ -28,11 +29,12 @@ export interface DocCardProps {
   onMove: () => void
   onOpen: () => void
   onRead: () => void
+  onEdit?: () => void
   onTrash: () => void
 }
 
 export function DocCard({
-  doc: d, pct, hit, selectable, selected, onToggleSelect, onToggleStar, onEditMeta, onOpenCitation, onMove, onOpen, onRead, onTrash,
+  doc: d, pct, hit, selectable, selected, onToggleSelect, onToggleStar, onEditMeta, onOpenCitation, onMove, onOpen, onRead, onEdit, onTrash,
 }: DocCardProps) {
   const navigate = useNavigate()
   return (
@@ -46,7 +48,7 @@ export function DocCard({
       <button
         type="button"
         onClick={selectable ? onToggleSelect : onOpen}
-        aria-label={selectable ? `${selected ? '取消选中' : '选中'} ${d.title}` : `${d.kind === 'md' && !hit ? '继续写作' : '阅读'} ${d.title}`}
+        aria-label={selectable ? `${selected ? '取消选中' : '选中'} ${d.title}` : `阅读 ${d.title}`}
         className="flex flex-1 min-w-0 items-center gap-3.5 px-3.5 py-3 pr-1 self-stretch text-left cursor-pointer"
       >
         {selectable && (
@@ -59,12 +61,12 @@ export function DocCard({
             className="app-checkbox shrink-0 pointer-events-none"
           />
         )}
-        <span className="grid place-items-center w-10 h-11 shrink-0 transition-transform duration-200 group-hover:scale-105" aria-hidden>
+        <span className="grid place-items-center w-10 h-11 shrink-0 transition-transform duration-[var(--dur-2)] group-hover:scale-105" aria-hidden>
           <FileTypeIcon kind={d.kind} size={30} />
         </span>
         <span className="flex-1 min-w-0">
-          <span title={d.title} className="line-clamp-2 [overflow-wrap:anywhere] text-[15px] font-semibold tracking-[-0.01em] leading-snug group-hover:text-primary transition-colors">{d.title}</span>
-          <span className="block text-[12px] text-on-surface-2 mt-1 truncate">
+          <span title={d.title} className="line-clamp-2 [overflow-wrap:anywhere] text-base font-semibold tracking-[-0.01em] leading-snug group-hover:text-primary transition-colors">{d.title}</span>
+          <span className="block text-xs text-on-surface-2 mt-1 truncate">
             {DOC_KIND_LABEL[d.kind]} · {formatBytes(d.size)} · {fmtListDate(d.lastOpenedAt ?? d.addedAt)}
           </span>
           {!hit && d.tags && d.tags.length > 0 && (
@@ -72,13 +74,13 @@ export function DocCard({
               {d.tags.slice(0, 2).map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center rounded-full bg-surface-3/85 px-2 py-0.5 text-[10.5px] font-medium text-on-surface-2 truncate max-w-[96px]"
+                  className="inline-flex items-center rounded-full bg-surface-3/85 px-2 py-0.5 text-xs font-medium text-on-surface-2 truncate max-w-[96px]"
                 >
                   #{tag}
                 </span>
               ))}
               {d.tags.length > 2 && (
-                <span className="text-[10px] text-on-surface-2/80 tabular-nums">+{d.tags.length - 2}</span>
+                <span className="text-xs text-on-surface-2/80 tabular-nums">+{d.tags.length - 2}</span>
               )}
             </span>
           )}
@@ -89,22 +91,23 @@ export function DocCard({
           )}
           {pct > 0 && <span className="flex items-center gap-2 mt-2">
             <span className="flex-1 h-1.5 rounded-full bg-surface-3 overflow-hidden">
-              <span className={cn('block h-full w-full rounded-full transition-transform duration-300 origin-left', pct >= 100 ? 'bg-ok' : 'bg-primary')} style={{ transform: `scaleX(${pct / 100})` }} />
+              <span className={cn('block h-full w-full rounded-full transition-transform duration-[var(--dur-3)] origin-left', pct >= 100 ? 'bg-ok' : 'bg-primary')} style={{ transform: `scaleX(${pct / 100})` }} />
             </span>
-            <span className="text-[11.5px] font-medium text-on-surface-2 tabular-nums">{pct}%</span>
+            <span className="text-xs font-medium text-on-surface-2 tabular-nums">{pct}%</span>
           </span>}
         </span>
       </button>
       <div className="flex items-center shrink-0 p-1">
-        {d.starred && <Star size={13} className="text-p1" fill="currentColor" aria-label="已星标" />}
+        {d.starred && <Star size={16} className="text-p1" fill="currentColor" aria-label="已星标" />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} aria-label={`文档操作：${d.title}`} className="grid place-items-center w-11 h-11 md:w-8 md:h-8 rounded-[9px] shrink-0 text-on-surface-2 hover:bg-surface-2 hover:text-on-surface cursor-pointer transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 data-[state=open]:opacity-100">
-              <MoreHorizontal size={18} strokeWidth={1.8} aria-hidden />
+            <button type="button" onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} aria-label={`文档操作：${d.title}`} className="grid place-items-center w-11 h-11 md:w-8 md:h-8 rounded-sm shrink-0 text-on-surface-2 hover:bg-surface-2 hover:text-on-surface cursor-pointer transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 data-[state=open]:opacity-100">
+              <MoreHorizontal size={20} strokeWidth={1.8} aria-hidden />
             </button>
           </DropdownMenuTrigger>
           <MenuContent>
             <DropdownItem onSelect={onRead}><BookOpen size={16} aria-hidden />继续阅读</DropdownItem>
+            {onEdit && <DropdownItem onSelect={onEdit}><PenLine size={16} aria-hidden />编辑文档</DropdownItem>}
             {onEditMeta && <DropdownItem onSelect={onEditMeta}><Tag size={16} aria-hidden />文献信息与标签</DropdownItem>}
             {onToggleStar && <DropdownItem onSelect={onToggleStar}><Star size={16} aria-hidden />{d.starred ? '取消星标' : '设为星标'}</DropdownItem>}
             <DropdownItem onSelect={onOpenCitation}><Quote size={16} aria-hidden />引用…</DropdownItem>
@@ -133,24 +136,21 @@ export function DocCard({
  * 卡片先到位、占住真实卡片的位置，扫光条来回走，等指纹算完再换成真卡。
  * 大 PDF 算 SHA-256 要好几百毫秒起步，之前点完「导入」什么都不动，像没反应。
  */
-export function ImportingCard({ name, at }: { name: string; at: number }) {
-  const [elapsed, setElapsed] = useState(0)
-  useEffect(() => {
-    const id = window.setInterval(() => setElapsed(Math.round((Date.now() - at) / 100) / 10), 200)
-    return () => window.clearInterval(id)
-  }, [at])
+export function ImportingCard({ name, progress }: { name: string; progress?: ImportProgress }) {
+  const label = progress?.phase === 'reading'
+    ? '正在读取文件 · ' + Math.round(progress.ratio * 100) + '%'
+    : progress?.phase === 'checking' ? '正在校验并检查重复'
+      : progress?.phase === 'saving' ? '正在保存到文档库' : '等待导入'
   return (
-    <div className="card relative overflow-hidden px-4 py-3.5 flex gap-3.5" aria-live="polite">
-      <span className="grid place-items-center w-11 h-11 rounded-[12px] text-on-surface-2/80 shrink-0">
+    <div className="card relative overflow-hidden px-4 py-3.5 flex gap-3.5">
+      <TopProgressLine active={Boolean(progress)} progress={progress?.phase === 'reading' ? progress.ratio : null} label={'导入 ' + name} />
+      <span className="grid place-items-center w-11 h-11 rounded-md text-on-surface-2/80 shrink-0">
         <FileType2 size={20} />
       </span>
       <span className="flex-1 min-w-0">
-        <span className="block text-[15px] font-semibold truncate">{name}</span>
-        <span className="block text-[12px] text-on-surface-2 mt-0.5 tabular-nums">
-          正在计算内容指纹… {elapsed > 0 ? `${elapsed.toFixed(1)}s` : ''}
-        </span>
-        <span className="flex items-center gap-2 mt-2">
-          <span className="flex-1 h-1.5 rounded-full bg-surface-3 overflow-hidden skeleton" />
+        <span className="block text-base font-semibold truncate">{name}</span>
+        <span className="block text-xs text-on-surface-2 mt-0.5 tabular-nums" aria-live={progress?.phase === 'reading' ? 'off' : 'polite'}>
+          {label}
         </span>
       </span>
     </div>

@@ -4,10 +4,12 @@
  */
 import type { AngleMode, ComputeResult, Stroke } from './types'
 import type { ComputeOptions } from './compute'
-import type { ModelSourceConfig } from './recognizer'
+import type { GrayImage } from './preprocess'
+import type { ModelSourceConfig, RecognizeOutput } from './recognizer'
 import type { WorkerIn, WorkerOut } from './workerProtocol'
 import type { PlotCurve } from './plot'
 import type { PageEntry, PageEvaluation } from './variables'
+import { incompleteRecognition } from './mathText'
 
 export interface RecognizedBlock {
   key: string
@@ -82,10 +84,17 @@ export class MathEngine {
   async recognize(key: string, strokes: Stroke[], charHeight: number, onProgress?: (ratio: number, file: string) => void, opts?: ComputeOptions): Promise<RecognizedBlock> {
     const out = await this.request({ type: 'recognize', id: this.nextId++, key, strokes, charHeight }, onProgress)
     if (out.type !== 'recognizedRaw') throw new Error('识别返回异常')
-    const result: ComputeResult = out.incompleteSystem
-      ? { kind: 'error', latex: '', text: '', message: '方程组未识别完整，点击后按行修改各个等式' }
+    const result: ComputeResult = out.issue
+      ? incompleteRecognition(out.issue)
       : await this.compute(out.key, out.latex, opts)
     return { key: out.key, latex: out.latex, confidence: out.confidence, ms: out.ms, result }
+  }
+
+  /** 直接识别白底黑字公式灰度图（供本地 OCR 共享公式识别会话） */
+  async recognizeImage(image: GrayImage, onProgress?: (ratio: number, file: string) => void): Promise<RecognizeOutput> {
+    const out = await this.request({ type: 'recognizeImage', id: this.nextId++, image }, onProgress)
+    if (out.type !== 'recognizedImage') throw new Error('公式识别返回异常')
+    return { latex: out.latex, confidence: out.confidence, ms: out.ms }
   }
 
   async compute(key: string, latex: string, opts?: ComputeOptions): Promise<ComputeResult> {
@@ -140,9 +149,43 @@ export class MathEngine {
     this.worker = null
     this.plotWorker?.terminate()
     this.plotWorker = null
+    this.backend = undefined
     for (const pending of this.plotPending.values()) pending.reject(new DOMException('已取消', 'AbortError'))
     this.plotPending.clear()
     for (const p of this.pending.values()) p.reject(new DOMException('已取消', 'AbortError'))
     this.pending.clear()
   }
+}
+
+/**
+ * 模块级共享公式识别引擎（引用计数 + 离开后 5 分钟空闲回收）：
+ * - 手写计算切走再切回无需重新加载 120MB ONNX 会话；
+ * - 本地 OCR 公式识别与手写计算复用同一套常驻 Worker，避免双份内存占用。
+ */
+const SHARED_IDLE_DISPOSE_MS = 5 * 60 * 1000
+let sharedEngine: MathEngine | null = null
+let sharedRefCount = 0
+let sharedDisposeTimer: ReturnType<typeof setTimeout> | undefined
+
+export function acquireSharedMathEngine(): MathEngine {
+  if (sharedDisposeTimer) {
+    clearTimeout(sharedDisposeTimer)
+    sharedDisposeTimer = undefined
+  }
+  sharedRefCount++
+  if (!sharedEngine) sharedEngine = new MathEngine()
+  return sharedEngine
+}
+
+export function releaseSharedMathEngine(): void {
+  sharedRefCount = Math.max(0, sharedRefCount - 1)
+  if (sharedRefCount > 0 || !sharedEngine) return
+  if (sharedDisposeTimer) clearTimeout(sharedDisposeTimer)
+  sharedDisposeTimer = setTimeout(() => {
+    sharedDisposeTimer = undefined
+    if (sharedRefCount === 0 && sharedEngine) {
+      sharedEngine.dispose()
+      sharedEngine = null
+    }
+  }, SHARED_IDLE_DISPOSE_MS)
 }

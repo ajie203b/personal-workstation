@@ -64,6 +64,7 @@ export interface ComputeResult {
   alt?: string
   /** 失败原因（kind=error 时） */
   message?: string
+  recognitionIssue?: 'system' | 'column'
   /** 变量赋值已注册时展示的轻量标识（如 ✓ = 10） */
   assigned?: { name: string; value: string }
 }

@@ -1,32 +1,27 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { liveQuery } from 'dexie'
 import { AppShell } from './app/AppShell'
-import { KeyboardShortcutsDialog } from '@/shared/KeyboardShortcuts'
 import { ToastHost } from '@/shared/ui/Toast'
 import { GlobalHotkeys } from './GlobalHotkeys'
-import { AddTaskSheet } from '@/modules/tasks/AddTaskSheet'
-import { TodayPage } from '@/modules/today/TodayPage'
 import { db } from '@/db/db'
-import { syncAllTaskNotifications } from '@/lib/notify'
-import { ShareInbound } from '@/shared/ShareInbound'
 import { PageSkeleton } from '@/shared/ui/Skeleton'
 import { useUi } from '@/stores/ui'
 import { useTasksUi } from '@/stores/tasks'
-import { initAppActions } from '@/lib/appActions'
-import { completeById } from '@/modules/tasks/taskActions'
-import { pruneTombstones } from '@/lib/tombstones'
-import { maybeAutoSync } from '@/lib/sync'
-import { initTaskWidgetActions, syncTaskWidget } from '@/lib/taskWidget'
-import { AppUpdateHost } from '@/shared/AppUpdate'
 import { FocusGlobalSettlement } from '@/shared/FocusMiniBar'
 import { isMainWindow, isNative, isTauri } from '@/lib/native'
 import { guardNavigation } from '@/lib/unsavedGuard'
+import { privateTools } from '@private-tools'
 
-// 重资源页面按路由分包：任务多视图/文档渲染库/编辑器/工具页仅在访问对应页面或弹窗时加载
+// 重资源页面按路由分包：今日页/任务多视图/文档渲染库/编辑器/工具页与低频弹窗仅在访问时加载
+const TodayPage = lazy(() => import('@/modules/today/TodayPage').then((m) => ({ default: m.TodayPage })))
+const KeyboardShortcutsDialog = lazy(() => import('@/shared/KeyboardShortcuts').then((m) => ({ default: m.KeyboardShortcutsDialog })))
 const TasksPage = lazy(() => import('@/modules/tasks/TasksPage').then((m) => ({ default: m.TasksPage })))
 const TaskDetail = lazy(() => import('@/modules/tasks/TaskDetail').then((m) => ({ default: m.TaskDetail })))
 const CommandPalette = lazy(() => import('@/shared/CommandPalette').then((m) => ({ default: m.CommandPalette })))
+const AddTaskSheet = lazy(() => import('@/modules/tasks/AddTaskSheet').then(m => ({ default: m.AddTaskSheet })))
+const ShareInbound = lazy(() => import('@/shared/ShareInbound').then(m => ({ default: m.ShareInbound })))
+const AppUpdateHost = lazy(() => import('@/shared/AppUpdate').then(m => ({ default: m.AppUpdateHost })))
 const DocsPage = lazy(() => import('@/modules/docs/DocsPage').then((m) => ({ default: m.DocsPage })))
 const DocReaderPage = lazy(() => import('@/modules/docs/DocReaderPage').then((m) => ({ default: m.DocReaderPage })))
 const MdEditorPage = lazy(() => import('@/modules/docs/MdEditorPage').then((m) => ({ default: m.MdEditorPage })))
@@ -34,13 +29,25 @@ const LocalMarkdownPage = lazy(() => import('@/modules/docs/LocalMarkdownPage').
 const SettingsPage = lazy(() => import('@/modules/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const StatsPage = lazy(() => import('@/modules/stats/StatsPage').then((m) => ({ default: m.StatsPage })))
 const ToolsPage = lazy(() => import('@/modules/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })))
-const FanqiePage = lazy(() => import('@/modules/tools/FanqiePage').then((m) => ({ default: m.FanqiePage })))
-const ArchivePage = lazy(() => import('@/modules/tools/ArchivePage').then((m) => ({ default: m.ArchivePage })))
-const MediaParsePage = lazy(() => import('@/modules/tools/MediaParsePage').then((m) => ({ default: m.MediaParsePage })))
 const QrPage = lazy(() => import('@/modules/tools/qr/QrPage').then((m) => ({ default: m.QrPage })))
 const IpLookupPage = lazy(() => import('@/modules/tools/ip/IpLookupPage').then((m) => ({ default: m.IpLookupPage })))
 const PdfToolPage = lazy(() => import('@/modules/tools/pdf/PdfToolPage').then((m) => ({ default: m.PdfToolPage })))
 const ArticleToolPage = lazy(() => import('@/modules/tools/article/ArticleToolPage').then((m) => ({ default: m.ArticleToolPage })))
+
+function DownloadToolsRoute({ legacy = false }: { legacy?: boolean }) {
+  const [params] = useSearchParams()
+  const MediaPage = privateTools.MediaParsePage
+  if (!MediaPage) {
+    if (legacy || params.get('mode') === 'article') return <ArticleToolPage />
+    return <Navigate replace to="/tools" />
+  }
+  if (legacy) {
+    const next = new URLSearchParams(params)
+    next.set('mode', 'article')
+    return <Navigate replace to={`/tools/media?${next}`} />
+  }
+  return params.get('mode') === 'article' ? <ArticleToolPage /> : <MediaPage />
+}
 const IdPhotoPage = lazy(() => import('@/modules/tools/idphoto/IdPhotoPage').then((m) => ({ default: m.IdPhotoPage })))
 const OcrPage = lazy(() => import('@/modules/tools/ocr/OcrPage').then((m) => ({ default: m.OcrPage })))
 const MathNotesPage = lazy(() => import('@/modules/tools/mathnotes/MathNotesPage').then((m) => ({ default: m.MathNotesPage })))
@@ -95,7 +102,16 @@ function MdEditorRoute() {
 function GlobalAddSheet() {
   const { open, tier, todayContext } = useUi((s) => s.addSheet)
   const close = useUi((s) => s.closeAddSheet)
-  return <AddTaskSheet open={open} onOpenChange={(v) => { if (!v) close() }} defaultTier={tier} todayContext={todayContext} />
+  const [opened, setOpened] = useState(false)
+  useEffect(() => { if (open && !opened) setOpened(true) }, [open, opened])
+  if (!open && !opened) return null
+  return <Suspense fallback={null}>
+    <AddTaskSheet open={open} onOpenChange={(v) => { if (!v) close() }} defaultTier={tier} todayContext={todayContext} />
+  </Suspense>
+}
+
+async function maybeAutoSync() {
+  try { await (await import('@/lib/sync')).maybeAutoSync() } catch { /* 下次回前台时重试 */ }
 }
 
 /**
@@ -111,10 +127,12 @@ function NativeSyncBridge() {
       next(rows) {
         if (!notificationSynced) {
           notificationSynced = true
-          void syncAllTaskNotifications(rows)
+          void import('@/lib/notify').then((m) => m.syncAllTaskNotifications(rows)).catch(() => undefined)
         }
         window.clearTimeout(timer)
-        timer = window.setTimeout(() => syncTaskWidget(rows), 400)
+        timer = window.setTimeout(() => {
+          void import('@/lib/taskWidget').then((m) => m.syncTaskWidget(rows)).catch(() => undefined)
+        }, 400)
       },
     })
     return () => {
@@ -145,11 +163,30 @@ function CommandPaletteHost() {
   )
 }
 
+function KeyboardShortcutsHost() {
+  const open = useUi((s) => s.shortcutsOpen)
+  if (!open) return null
+  return (
+    <Suspense fallback={null}>
+      <KeyboardShortcutsDialog />
+    </Suspense>
+  )
+}
+
 export default function App() {
   const navigate = useNavigate()
   const location = useLocation()
   const currentRoute = useRef({ location, navigate })
   currentRoute.current = { location, navigate }
+  const lastToolPath = useRef('')
+  useEffect(() => {
+    const path = location.pathname
+    if (lastToolPath.current === path) return
+    lastToolPath.current = path
+    if (path.startsWith('/tools/') && isMainWindow()) {
+      void import('@/modules/tools/toolOrder').then(({ recordToolVisit }) => recordToolVisit(path)).catch(() => undefined)
+    }
+  }, [location.pathname])
   useEffect(() => {
     if (!isTauri() || isMainWindow()) return
     let alive = true
@@ -166,16 +203,26 @@ export default function App() {
   // 独立文档窗口不跑这些全局副作用，避免和主窗口重复同步、抢深链
   useEffect(() => {
     if (!isMainWindow()) return
+    let alive = true
     let dispose: (() => void) | undefined
-    void initAppActions(
-      (route) => navigate(route),
-      (action) => {
-        if (action.type === 'complete') void completeById(action.id)
-      },
-    ).then((d) => { dispose = d })
-    void pruneTombstones()
+    if (isNative()) {
+      void import('@/lib/appActions').then(({ initAppActions }) =>
+        initAppActions(
+          (route) => navigate(route),
+          (action) => {
+            if (action.type === 'complete') {
+              void import('@/modules/tasks/taskActions').then((m) => m.completeById(action.id))
+            }
+          },
+        ),
+      ).then((d) => {
+        if (alive) dispose = d
+        else d?.()
+      }).catch(() => undefined)
+    }
+    void import('@/lib/tombstones').then((m) => m.pruneTombstones()).catch(() => undefined)
     void maybeAutoSync()
-    return () => dispose?.()
+    return () => { alive = false; dispose?.() }
   }, [navigate])
   useEffect(() => {
     if (!isMainWindow()) return
@@ -191,10 +238,17 @@ export default function App() {
   }, [])
   // 小组件内的原生添加/完成先落在本地队列，启动和回前台时并进 IndexedDB
   useEffect(() => {
-    if (!isMainWindow()) return
+    if (!isMainWindow() || !isNative()) return
+    let alive = true
     let dispose: (() => void) | undefined
-    void initTaskWidgetActions().then((d) => { dispose = d })
-    return () => dispose?.()
+    void import('@/lib/taskWidget')
+      .then((m) => m.initTaskWidgetActions())
+      .then((d) => {
+        if (alive) dispose = d
+        else d?.()
+      })
+      .catch(() => undefined)
+    return () => { alive = false; dispose?.() }
   }, [])
 
   return (
@@ -210,13 +264,13 @@ export default function App() {
             <Route path="tasks" element={<TasksPage />} />
             <Route path="stats" element={<StatsPage />} />
             <Route path="tools" element={<ToolsPage />} />
-            <Route path="tools/fanqie" element={<FanqiePage />} />
-            <Route path="tools/archive" element={<ArchivePage />} />
-            <Route path="tools/media" element={<MediaParsePage />} />
+            <Route path="tools/fanqie" element={privateTools.FanqiePage ? <privateTools.FanqiePage /> : <Navigate to="/tools" replace />} />
+            <Route path="tools/archive" element={privateTools.ArchivePage ? <privateTools.ArchivePage /> : <Navigate to="/tools" replace />} />
+            <Route path="tools/media" element={<DownloadToolsRoute />} />
             <Route path="tools/qrcode" element={<QrPage />} />
             <Route path="tools/ip" element={<IpLookupPage />} />
             <Route path="tools/pdf" element={<PdfToolPage />} />
-            <Route path="tools/article" element={<ArticleToolPage />} />
+            <Route path="tools/article" element={<DownloadToolsRoute legacy />} />
             <Route path="tools/idphoto" element={<IdPhotoPage />} />
             <Route path="tools/ocr" element={<OcrPage />} />
             <Route path="tools/math-notes" element={<MathNotesPage />} />
@@ -239,10 +293,10 @@ export default function App() {
       <GlobalAddSheet />
       <CommandPaletteHost />
       <ToastHost />
-      <KeyboardShortcutsDialog />
+      <KeyboardShortcutsHost />
       {/* 应用内更新与全局番茄结算：仅安卓 App / 桌面主窗口，独立文档窗口不重复触发 */}
       {isMainWindow() && <FocusGlobalSettlement />}
-      {isMainWindow() && <AppUpdateHost />}
+      {isMainWindow() && (isNative() || isTauri()) && <Suspense fallback={null}><AppUpdateHost /></Suspense>}
     </>
   )
 }

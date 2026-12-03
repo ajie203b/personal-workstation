@@ -8,6 +8,8 @@ import { isNative, isTauri } from './native'
 import { base64ToBytes, bytesToBase64 } from './http'
 import { decryptSyncText, maybeEncryptSyncText } from './syncCrypto'
 import { mergePayloads, type SyncPayload } from './syncMerge'
+import { keepIncomingSyncClocks } from './syncClock'
+import { consumeWebdavQuota, markWebdavRateLimited, type WebdavRequestPriority } from './syncQuota'
 import { planReconcile } from './syncReconcile'
 import {
   buildMathNotesFile,
@@ -140,14 +142,21 @@ async function dav(
   url: string,
   body?: string,
   extra?: Record<string, string>,
+  priority: WebdavRequestPriority = 'core',
 ): Promise<DavResponse> {
+  await consumeWebdavQuota(url, priority)
   const headers: Record<string, string> = { Authorization: authHeader(cfg), ...extra }
   if (body != null) headers['Content-Type'] = 'application/json; charset=utf-8'
+
+  const finish = (res: DavResponse): DavResponse => {
+    if (res.status === 429) void markWebdavRateLimited(url)
+    return res
+  }
 
   if (isNative() && !STANDARD_METHODS.has(method)) {
     // HttpURLConnection 不认 MKCOL 之类的方法，交给原生 OkHttp 插件
     const res = await WebdavNative.request({ url, method, headers, body })
-    return { status: res.status, text: res.data ?? '', etag: res.etag }
+    return finish({ status: res.status, text: res.data ?? '', etag: res.etag })
   }
 
   if (isNative()) {
@@ -160,11 +169,11 @@ async function dav(
       connectTimeout: 15000,
       readTimeout: 60000,
     })
-    return {
+    return finish({
       status: res.status,
       text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? ''),
       etag: headerOf(res.headers as Record<string, string>, 'etag'),
-    }
+    })
   }
 
   if (isTauri()) {
@@ -175,7 +184,7 @@ async function dav(
     } catch {
       throw new Error('连不上同步服务器：请检查网络')
     }
-    return { status: r.status, text: await r.text(), etag: r.headers.get('etag') ?? undefined }
+    return finish({ status: r.status, text: await r.text(), etag: r.headers.get('etag') ?? undefined })
   }
 
   let res: Response
@@ -184,11 +193,11 @@ async function dav(
   } catch {
     throw new Error('网页版连不上坚果云（坚果云不允许浏览器跨域）：请用安卓 App 或 Windows 桌面版同步')
   }
-  return { status: res.status, text: await res.text(), etag: res.headers.get('etag') ?? undefined }
+  return finish({ status: res.status, text: await res.text(), etag: res.headers.get('etag') ?? undefined })
 }
 
-async function getText(cfg: WebdavConfig, url: string): Promise<DavResponse | null> {
-  const res = await dav(cfg, 'GET', url)
+async function getText(cfg: WebdavConfig, url: string, priority: WebdavRequestPriority = 'core'): Promise<DavResponse | null> {
+  const res = await dav(cfg, 'GET', url, undefined, undefined, priority)
   if (res.status === 404) return null
   if (res.status === 401 || res.status === 403) throw new Error('WebDAV 认证失败：请检查用户名与应用密码')
   if (res.status === 429 || res.status === 503) throw new Error(`同步服务限流（HTTP ${res.status}），自动同步已延后重试`)
@@ -196,9 +205,9 @@ async function getText(cfg: WebdavConfig, url: string): Promise<DavResponse | nu
   return res
 }
 
-async function putText(cfg: WebdavConfig, url: string, text: string, etag?: string, createOnly = false): Promise<DavResponse> {
+async function putText(cfg: WebdavConfig, url: string, text: string, etag?: string, createOnly = false, priority: WebdavRequestPriority = 'core'): Promise<DavResponse> {
   const condition: Record<string, string> | undefined = etag ? { 'If-Match': etag } : createOnly ? { 'If-None-Match': '*' } : undefined
-  const res = await dav(cfg, 'PUT', url, text, condition)
+  const res = await dav(cfg, 'PUT', url, text, condition, priority)
   if (res.status === 412) throw new Error('CONFLICT')
   if (res.status === 429 || res.status === 503) throw new Error(`同步服务限流（HTTP ${res.status}），自动同步已延后重试`)
   if (res.status >= 400) throw new Error(`WebDAV 写入失败（HTTP ${res.status}）`)
@@ -239,10 +248,16 @@ function base64ToBlob(text: string, type: string): Blob {
 async function runConcurrent<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
   if (!items.length) return
   let cursor = 0
+  let stopped = false
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
+    while (!stopped && cursor < items.length) {
       const idx = cursor++
-      await worker(items[idx])
+      try {
+        await worker(items[idx])
+      } catch (error) {
+        stopped = true
+        throw error
+      }
     }
   })
   const results = await Promise.allSettled(workers)
@@ -273,7 +288,7 @@ const markTs = (b: Bookmark) => b.updatedAt ?? b.createdAt
  * 单表对账写入：合并结果 + 写入前的实时本地数据一起看（规则见 syncReconcile.ts）。
  * 必须跑在 rw 事务里：否则「读当前 → 判断 → 写」之间又会被别的写入插队。
  */
-async function reconcileInto<T>(
+async function reconcileInto<T extends object>(
   table: Table<T, string>,
   merged: T[],
   base: T[],
@@ -311,7 +326,8 @@ async function applyLocally(merged: { payload: SyncPayload; replaceAll: boolean 
   const stat: ApplyStat = { pending: 0 }
   if (merged.replaceAll) {
     // 另一方清空过：本地先整份清掉再写入，避免「清空过的旧数据」被合并回来
-    await db.transaction('rw', [...SYNCED_TABLES, db.docText], async () => {
+    await db.transaction('rw', [...SYNCED_TABLES, db.docText], async (tx) => {
+      keepIncomingSyncClocks(tx)
       await db.tasks.clear()
       await db.docs.clear()
       await db.positions.clear()
@@ -335,7 +351,8 @@ async function applyLocally(merged: { payload: SyncPayload; replaceAll: boolean 
     return stat
   }
 
-  await db.transaction('rw', SYNCED_TABLES, async () => {
+  await db.transaction('rw', SYNCED_TABLES, async (tx) => {
+    keepIncomingSyncClocks(tx)
     await reconcileInto(db.tasks, p.tasks, base.tasks ?? [], (t) => t.id, taskTs, stat)
     await reconcileInto(db.docs, p.docs, base.docs ?? [], (d) => d.id, docTs, stat)
     await reconcileInto(db.positions, p.positions, base.positions ?? [], (x) => x.hash, (x) => x.updatedAt, stat)
@@ -404,6 +421,7 @@ const DOC_KIND_MIME: Record<Doc['kind'], string> = {
 
 const SYNC_EXCLUDED_SETTINGS = new Set([
   'webdav',
+  'webdavRequestWindow',
   'lastSyncAt',
   'lastSyncError',
   'lastSyncBackoff',
@@ -596,7 +614,7 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
     onProgress?.({ phase: 'downloading', done: 0, total: downTargets.length })
   }
   await syncBlobs(downTargets, blobSizes, async (meta) => {
-    const res = await getText(cfg, join(base, `blobs/${meta.hash}.b64`))
+    const res = await getText(cfg, join(base, `blobs/${meta.hash}.b64`), 'bulk')
     if (!res?.text) return
     const plainB64 = await decryptSyncText(res.text, cfg.e2eePassphrase)
     const blob = base64ToBlob(plainB64, meta.type)
@@ -631,7 +649,8 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
     }
     const rawB64 = await blobToBase64(row.blob)
     const body = await maybeEncryptSyncText(rawB64, cfg.e2eePassphrase)
-    await putText(cfg, join(base, `blobs/${meta.hash}.b64`), body)
+    await putText(cfg, join(base, `blobs/${meta.hash}.b64`), body, undefined, false, 'bulk')
+    remoteHashes.add(meta.hash)
     blobsUp++
     onProgress?.({ phase: 'uploading', done: blobsUp, total: upTargets.length })
   })
@@ -640,7 +659,7 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
   //    内容以落库后的本地状态为准：同步期间的新改动不需要等下一轮才上去。
   onProgress?.({ phase: 'finalizing' })
   const pushed = await readLocalPayload()
-  pushed.blobMeta = merged.payload.blobMeta
+  pushed.blobMeta = merged.payload.blobMeta.filter(({ hash }) => remoteHashes.has(hash))
   const encodedSync = await maybeEncryptSyncText(JSON.stringify(pushed), cfg.e2eePassphrase)
   await putText(cfg, syncUrl, encodedSync, got?.etag, !got)
 
@@ -671,9 +690,21 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
   }
 }
 
-/** 阅读器打开本地缺失附件的文档时（例如被 ≤20MB / 仅元数据策略跳过的大 PDF），从 WebDAV 按需下载并缓存 */
-export async function fetchRemoteBlobOnDemand(hash: string, fallbackMime = 'application/octet-stream'): Promise<Blob | null> {
+const pendingBlobDownloads = new Map<string, Promise<Blob | null>>()
+
+/** 阅读器打开本地缺失附件时，从 WebDAV 按需下载；同一份附件的并发读取共用请求。 */
+export function fetchRemoteBlobOnDemand(hash: string, fallbackMime = 'application/octet-stream'): Promise<Blob | null> {
+  const pending = pendingBlobDownloads.get(hash)
+  if (pending) return pending
+  const request = downloadMissingBlob(hash, fallbackMime).finally(() => pendingBlobDownloads.delete(hash))
+  pendingBlobDownloads.set(hash, request)
+  return request
+}
+
+async function downloadMissingBlob(hash: string, fallbackMime: string): Promise<Blob | null> {
   try {
+    const cached = await db.blobs.get(hash)
+    if (cached?.blob) return cached.blob
     const cfg = await getWebdavConfig()
     if (!cfg?.url || !cfg.username || !cfg.password) return null
     const base = normalizeBase(cfg.url)

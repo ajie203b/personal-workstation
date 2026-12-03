@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AlertTriangle, ChevronRight, Clock3, Copy, FileText, History, Keyboard, Plus, TrendingUp, X } from 'lucide-react'
@@ -7,7 +7,6 @@ import { importDoc } from '@/db/docs'
 import { useAllTasks, useRecentDocs, useDateTick, deriveToday, deriveTodayDone } from '@/db/hooks'
 import { rolloverTasks, sortTasks } from '@/db/tasks'
 import { addDaysStr, isThisWeek, fmtWeekdayLong, todayStr, toDateStr } from '@/lib/date'
-import { TaskList } from '@/modules/tasks/TaskList'
 import { QUOTA_KEY, type QuotaRecord } from '@/modules/stats/aiQuota'
 import { createSingleQuotaRenewTask, unlockLegacyQuotaRenewTasks } from '@/modules/stats/quotaReminder'
 import { useUi } from '@/stores/ui'
@@ -28,6 +27,8 @@ import {
 } from './dailyDigest'
 import { prefersReducedMotion } from '@/lib/motion'
 import { cn } from '@/lib/cn'
+
+const TaskList = lazy(() => import('@/modules/tasks/TaskList').then(m => ({ default: m.TaskList })))
 
 /** 今日 Dashboard：日期 + 加号添加 + 今日任务 + 进度 + 最近阅读 */
 export function TodayPage() {
@@ -80,6 +81,11 @@ export function TodayPage() {
   )
   // 任务「开始专注」深链：/today?focus-task=<id> → 番茄钟自动绑定
   const focusTaskParam = params.get('focus-task') ?? undefined
+  const focusShortcut = params.get('focus') === '1'
+  useEffect(() => {
+    if (!focusShortcut) return
+    focusRef.current?.scrollIntoView({ block: 'start' })
+  }, [focusShortcut])
   useEffect(() => {
     if (!focusTaskParam) return
     setParams((prev) => {
@@ -206,7 +212,7 @@ export function TodayPage() {
       <header>
         <div className="flex items-center md:items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-[24px] md:text-[34px] font-bold leading-tight tracking-[-0.03em]">
+            <h1 className="text-2xl md:text-4xl font-bold leading-tight tracking-[-0.03em]">
               {fmtWeekdayLong(date)}
             </h1>
           </div>
@@ -214,23 +220,23 @@ export function TodayPage() {
           <ProgressRing done={todayDone.length} total={todayTotal} onClick={jumpToFocus} className="md:hidden shrink-0" />
           <div className="hidden md:flex items-center gap-2 shrink-0">
             <Button size="sm" variant="outline" onClick={() => setDigestOpen(true)}>
-              <FileText size={14} /> 今日日报
+              <FileText size={16} /> 今日日报
             </Button>
             <button
               type="button"
               aria-label="添加任务"
               title="添加任务（单次 / 打卡）"
               onClick={() => openAddSheet({ tier: 'today', todayContext: true })}
-              className="press btn-primary-glow grid place-items-center size-11 rounded-full bg-primary-action text-on-primary-action shrink-0 cursor-pointer transition-transform duration-150 hover:scale-105"
+              className="press btn-primary-glow grid place-items-center size-11 rounded-full bg-primary-action text-on-primary-action shrink-0 cursor-pointer transition-transform duration-[var(--dur-1)] hover:scale-105"
             >
-              <Plus size={22} strokeWidth={2.2} />
+              <Plus size={20} strokeWidth={2.2} />
             </button>
           </div>
         </div>
       </header>
 
       {expiringQuotas.length > 0 && (
-        <div className="card px-3.5 py-2.5 border-p1/45 bg-p1/8 flex flex-wrap items-center gap-2.5 text-[12.5px]">
+        <div className="card px-3.5 py-2.5 border-p1/45 bg-p1/8 flex flex-wrap items-center gap-2.5 text-caption">
           <AlertTriangle size={15} className="text-p1 shrink-0" />
           <span className="flex-1 min-w-[180px] text-on-surface">
             模型额度提醒：<b>{expiringQuotas[0].entry.name}</b>（{expiringQuotas[0].label}）
@@ -265,14 +271,14 @@ export function TodayPage() {
         {/* 今日任务 */}
         <section className="md:col-span-3 min-w-0">
           <div className="flex items-center gap-2 min-h-8 px-1 mb-1.5 md:mb-2">
-            <h2 className="text-[15px] md:text-[16px] font-semibold">今日任务</h2>
+            <h2 className="text-base md:text-base font-semibold">今日任务</h2>
             {todayDone.length > 0 && (
-              <span className="text-[12px] text-ok font-medium tabular-nums">已完成 {todayDone.length}</span>
+              <span className="text-xs text-ok font-medium tabular-nums">已完成 {todayDone.length}</span>
             )}
             <button
               type="button"
               onClick={() => setDigestOpen(true)}
-              className="md:hidden ml-auto h-8 rounded-lg px-2 text-[12px] font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer"
+              className="md:hidden ml-auto h-8 rounded-lg px-2 text-xs font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer"
             >
               今日日报
             </button>
@@ -281,47 +287,39 @@ export function TodayPage() {
                 type="button"
                 disabled={rolling}
                 onClick={() => void roll()}
-                className="md:ml-auto h-8 rounded-lg px-2.5 text-[12px] font-medium text-on-surface-2 hover:bg-surface-3/80 hover:text-on-surface transition-colors disabled:opacity-50 cursor-pointer"
+                className="md:ml-auto h-8 rounded-lg px-2.5 text-xs font-medium text-on-surface-2 hover:bg-surface-3/80 hover:text-on-surface transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {rolling ? '挪动中…' : '挪到明天'}
               </button>
             )}
           </div>
-          <TaskList
-            scope="today"
-            denseEmpty
-            hideEmptyAction
-            tasks={todayTasks}
-            emptyTitle="今日暂无待办"
-            emptyHint="今天的待办会显示在这里。"
-          />
-          {/* 空态下面直接给下一步：没有任务、也没导入过文档的新用户最需要这个 */}
-          {todayTasks.length === 0 && <GettingStarted />}
-          <SuggestedTasks all={all} />
+          {todayTasks.length > 0 ? <Suspense fallback={<div className="skeleton h-14 rounded-xl" aria-hidden />}>
+            <TaskList scope="today" tasks={todayTasks} emptyTitle="今日暂无待办" />
+          </Suspense> : <>
+            <p className="rounded-xl bg-surface-2 px-4 py-3 text-sm text-on-surface-2">今日暂无待办</p>
+            <GettingStarted />
+          </>}
+          <SuggestedTasks all={all} today={today} />
 
           {anytimeTasks.length > 0 && (
             <>
               <div className="mt-5 hidden md:block">
                 <div className="flex items-baseline gap-2 px-1 mb-2">
-                  <h2 className="text-[15px] font-semibold">随时</h2>
-                  <span className="text-[12px] text-on-surface-2">{anytimeTasks.length}</span>
+                  <h2 className="text-base font-semibold">随时</h2>
+                  <span className="text-xs text-on-surface-2">{anytimeTasks.length}</span>
                 </div>
-                <TaskList
-                  scope="anytime"
-                  tier="anytime"
-                  tasks={anytimeTasks}
-                  emptyTitle="没有随时任务"
-                  emptyHint="在任务清单里放进「随时」的任务会出现在这里。"
-                />
+                <Suspense fallback={<div className="skeleton h-14 rounded-xl" aria-hidden />}>
+                  <TaskList scope="anytime" tier="anytime" tasks={anytimeTasks} emptyTitle="没有随时任务" />
+                </Suspense>
               </div>
               <button
                 type="button"
                 onClick={() => navigate('/tasks?tier=anytime')}
                 className="md:hidden mt-2.5 w-full card card-hover px-3.5 py-2.5 flex items-center gap-2 text-left cursor-pointer"
               >
-                <span className="text-[13px] font-medium">随时清单</span>
-                <span className="rounded-full bg-surface-3/85 px-2 py-0.5 text-[11px] font-medium text-on-surface-2 tabular-nums">{anytimeTasks.length} 件</span>
-                <ChevronRight size={15} className="ml-auto text-on-surface-2" />
+                <span className="text-caption font-medium">随时清单</span>
+                <span className="rounded-full bg-surface-3/85 px-2 py-0.5 text-xs font-medium text-on-surface-2 tabular-nums">{anytimeTasks.length} 件</span>
+                <ChevronRight size={16} className="ml-auto text-on-surface-2" />
               </button>
             </>
           )}
@@ -339,12 +337,12 @@ export function TodayPage() {
 
           <section className="hidden md:block card p-4 order-3 md:order-none">
             <div className="flex items-center gap-2.5 mb-3">
-              <span className="grid size-9 place-items-center rounded-[12px] bg-primary-soft text-primary shrink-0">
-                <TrendingUp size={17} aria-hidden />
+              <span className="grid size-9 place-items-center rounded-md bg-primary-soft text-primary shrink-0">
+                <TrendingUp size={16} aria-hidden />
               </span>
-              <h2 className="text-[13.5px] font-semibold">任务概览</h2>
+              <h2 className="text-caption font-semibold">任务概览</h2>
               {todayTotal > 0 && (
-                <span className="ml-auto rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+                <span className="ml-auto rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-primary">
                   {todayPct}%
                 </span>
               )}
@@ -353,10 +351,10 @@ export function TodayPage() {
               <div className="h-1.5 rounded-full bg-surface-3/90 overflow-hidden mb-3.5" aria-hidden>
                 <div
                   className={cn(
-                    'h-full rounded-full transition-[width] duration-500 ease-standard',
+                    'h-full w-full origin-left rounded-full transition-transform duration-[var(--dur-4)] ease-standard',
                     todayPct >= 100 ? 'bg-ok' : 'bg-primary',
                   )}
-                  style={{ width: `${Math.max(todayPct, todayDone.length > 0 ? 6 : 0)}%` }}
+                  style={{ transform: 'scaleX(' + Math.max(todayPct, todayDone.length > 0 ? 6 : 0) / 100 + ')' }}
                 />
               </div>
             )}
@@ -392,10 +390,10 @@ export function TodayPage() {
                 .catch(() => toast('复制失败，请重试'))
             }}
           >
-            <Copy size={14} /> 复制 Markdown
+            <Copy size={16} /> 复制 Markdown
           </Button>
           <Button variant="primary" className="px-2 sm:px-4" disabled={!digest} onClick={() => void saveDigestToDocs()}>
-            <FileText size={14} /> 存入文档库
+            <FileText size={16} /> 存入文档库
           </Button>
         </div>
       </Dialog>
@@ -457,12 +455,12 @@ function KeyboardHint({ className }: { className?: string }) {
           onClick={() => { openShortcuts(true); dismiss() }}
           className="flex min-h-11 items-center gap-3 text-left cursor-pointer flex-1 min-w-0"
         >
-          <span className="grid place-items-center w-9 h-9 rounded-[12px] bg-primary-soft/80 text-primary shrink-0">
-            <Keyboard size={17} />
+          <span className="grid place-items-center w-9 h-9 rounded-md bg-primary-soft/80 text-primary shrink-0">
+            <Keyboard size={16} />
           </span>
           <span className="min-w-0">
-            <span className="block text-[13px] font-medium">键盘快捷键</span>
-            <span className="block text-[12px] text-on-surface-2 mt-0.5">按 ? 查看快捷键，N 快速添加</span>
+            <span className="block text-caption font-medium">键盘快捷键</span>
+            <span className="block text-xs text-on-surface-2 mt-0.5">按 ? 查看快捷键，N 快速添加</span>
           </span>
         </button>
         <button
@@ -472,7 +470,7 @@ function KeyboardHint({ className }: { className?: string }) {
           title="收起来"
           className="shrink-0 size-11 grid place-items-center rounded-lg text-on-surface-2/70 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
         >
-          <X size={14} />
+          <X size={16} />
         </button>
       </div>
     </div>
@@ -480,26 +478,24 @@ function KeyboardHint({ className }: { className?: string }) {
 }
 
 /** 按到期日和优先级选取最多三项任务。 */
-function SuggestedTasks({ all }: { all: import('@/db/db').Task[] }) {
+function SuggestedTasks({ all, today }: { all: import('@/db/db').Task[]; today: string }) {
   const navigate = useNavigate()
   const suggestions = useMemo(() => {
-    const today = todayStr()
     const threeDaysStr = addDaysStr(3)
 
     return all
       .filter((t) => t.status !== 'done' && t.tier !== 'today' && t.tier !== 'someday')
+      .filter((t) => t.due ? t.due > today : t.tier !== 'anytime')
       .map((t) => {
         let score = 0
-        if (t.due && t.due < today) score += 100 // 逾期最高
-        else if (t.due && t.due === today) score += 80
-        else if (t.due && t.due <= threeDaysStr) score += 50
+        if (t.due && t.due <= threeDaysStr) score += 50
         if (t.priority <= 1) score += 30 // P0/P1 加权
         return { task: t, score }
       })
       .filter((s) => s.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3)
-  }, [all])
+  }, [all, today])
 
   if (suggestions.length === 0) return null
 
@@ -507,7 +503,7 @@ function SuggestedTasks({ all }: { all: import('@/db/db').Task[] }) {
     <section className="card p-3 md:p-4 mt-2.5 md:mt-3">
       <div className="flex items-center gap-1.5 mb-1.5 md:mb-2.5">
         <Clock3 size={13.5} className="text-on-surface-2" />
-        <span className="text-[12px] font-medium text-on-surface-2 tracking-wide">可能要做</span>
+        <span className="text-xs font-medium text-on-surface-2 tracking-wide">可能要做</span>
       </div>
       <div className="flex flex-col gap-1.5">
         {suggestions.map(({ task }) => (
@@ -520,8 +516,8 @@ function SuggestedTasks({ all }: { all: import('@/db/db').Task[] }) {
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ background: task.priority === 0 ? 'var(--p0)' : task.priority === 1 ? 'var(--p1)' : 'var(--p2)' }}
             />
-            <span className="text-[13px] truncate flex-1">{task.title}</span>
-            {task.due && task.due < todayStr() && <span className="text-[11px] text-danger shrink-0">逾期</span>}
+            <span className="text-caption truncate flex-1">{task.title}</span>
+            {task.due && task.due < todayStr() && <span className="text-xs text-danger shrink-0">逾期</span>}
           </button>
         ))}
       </div>
@@ -534,11 +530,11 @@ function RecentReads() {
   return (
     <section aria-label="最近阅读" className="card w-full p-4">
       <div className="flex items-center gap-2.5 mb-2">
-        <span className="grid size-9 place-items-center rounded-[12px] bg-primary-soft text-primary shrink-0">
-          <History size={17} aria-hidden />
+        <span className="grid size-9 place-items-center rounded-md bg-primary-soft text-primary shrink-0">
+          <History size={16} aria-hidden />
         </span>
-        <h2 className="text-[13.5px] font-semibold">最近阅读</h2>
-        <Link to="/docs" className="ml-auto inline-flex h-8 items-center rounded-lg px-2.5 text-[12px] font-medium text-primary hover:bg-primary-soft transition-colors">
+        <h2 className="text-caption font-semibold">最近阅读</h2>
+        <Link to="/docs" className="ml-auto inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium text-primary hover:bg-primary-soft transition-colors">
           文档库
         </Link>
       </div>
@@ -548,19 +544,19 @@ function RecentReads() {
             <li key={doc.id}>
               <Link
                 to={docPath({ docId: doc.id })}
-                className="group flex min-h-10 items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-[13px] hover:bg-surface-2 transition-colors"
+                className="group flex min-h-10 items-center gap-2 rounded-sm px-2.5 py-1.5 text-caption hover:bg-surface-2 transition-colors"
               >
                 <span className="min-w-0 flex-1 truncate font-medium text-on-surface">{doc.title}</span>
-                <span className="rounded-md bg-surface-3/85 px-1.5 py-0.5 text-[10.5px] font-medium text-on-surface-2 shrink-0">
+                <span className="rounded-md bg-surface-3/85 px-1.5 py-0.5 text-xs font-medium text-on-surface-2 shrink-0">
                   {DOC_KIND_LABEL[doc.kind]}
                 </span>
-                <ChevronRight size={14} aria-hidden className="text-on-surface-2 transition-transform group-hover:translate-x-0.5 shrink-0" />
+                <ChevronRight size={16} aria-hidden className="text-on-surface-2 transition-transform group-hover:translate-x-0.5 shrink-0" />
               </Link>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-1 text-[12px] leading-relaxed text-on-surface-2">在文档库导入或撰写文档后，这里会显示最近打开的内容。</p>
+        <p className="mt-1 text-xs leading-relaxed text-on-surface-2">在文档库导入或撰写文档后，这里会显示最近打开的内容。</p>
       )}
     </section>
   )
@@ -568,14 +564,14 @@ function RecentReads() {
 
 function Kpi({ value, label, accent }: { value: number; label: string; accent?: string }) {
   return (
-    <div className="rounded-[14px] bg-surface-2/85 px-3.5 py-3 border border-outline/80 transition-colors hover:border-primary/30 hover:bg-surface">
+    <div className="rounded-md bg-surface-2/85 px-3.5 py-3 border border-outline/80 transition-colors hover:border-primary/30 hover:bg-surface">
       <b
-        className="block text-[24px] leading-7 font-bold tracking-[-0.02em] tabular-nums text-primary"
+        className="block text-2xl leading-7 font-bold tracking-[-0.02em] tabular-nums text-primary"
         style={accent ? { color: accent } : undefined}
       >
         {value}
       </b>
-      <span className="text-[12px] text-on-surface-2 mt-0.5 block">{label}</span>
+      <span className="text-xs text-on-surface-2 mt-0.5 block">{label}</span>
     </div>
   )
 }
@@ -583,18 +579,20 @@ function Kpi({ value, label, accent }: { value: number; label: string; accent?: 
 /** 从未完成变为全部完成时播放一次。 */
 function Milestone({ total, done }: { total: number; done: number }) {
   const [bursting, setBursting] = useState(false)
-  const prevAllDone = useRef<boolean | null>(null)
+  const previous = useRef({ total: 0, done: 0 })
   const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     const allDone = total > 0 && done === total
-    if (allDone && prevAllDone.current === false && !prefersReducedMotion()) {
+    const before = previous.current
+    if (allDone && before.total > before.done && done > before.done && !prefersReducedMotion()) {
       setBursting(true)
+      window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setBursting(false), 1000)
     }
-    prevAllDone.current = total > 0 ? allDone : null
-    return () => window.clearTimeout(timer.current)
+    previous.current = { total, done }
   }, [total, done])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
 
   if (!bursting) return null
   const COLORS = ['var(--ok)', 'var(--primary)', 'var(--p1)', 'var(--p2)']

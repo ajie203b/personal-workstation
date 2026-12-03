@@ -62,7 +62,7 @@ function dateField(label: string) {
 }
 
 function timeButton(label: string) {
-  return dateField(label).parentElement!.parentElement!.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]:not([aria-label])')!
+  return document.querySelector<HTMLButtonElement>(`button[aria-haspopup="dialog"][aria-label="${label}"], button[aria-haspopup="dialog"][aria-label^="${label} "]`)!
 }
 
 function chooseDate(label: string, day: string) {

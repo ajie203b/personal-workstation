@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -26,9 +26,8 @@ import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
-import { uid } from '@/lib/id'
 import { openSavedAction, saveBlob } from '@/lib/saveFile'
-import { db } from '@/db/db'
+import { recordQrHistory } from './qrHistory'
 import {
   buildEmailContent,
   buildSmsContent,
@@ -40,7 +39,12 @@ import {
 } from './qrTemplates'
 import {
   buildQrOptions,
+  DEFAULT_LOGO_MARGIN,
+  DEFAULT_LOGO_SIZE,
   effectiveErrorCorrection,
+  MAX_LOGO_MARGIN,
+  MAX_LOGO_SIZE,
+  MIN_LOGO_SIZE,
   qrFileName,
   qrSafeColor,
   readPrimaryColor,
@@ -84,9 +88,9 @@ const EC_OPTIONS: SegmentOption<QrErrorLevel>[] = [
 ]
 
 const INPUT_CLS =
-  'w-full h-10 px-3 rounded-[10px] bg-surface border border-outline text-[13.5px] outline-none focus:border-primary/60 placeholder:text-on-surface-2/70'
+  'w-full h-10 px-3 rounded-sm bg-surface border border-outline text-caption outline-none focus:border-primary/60 placeholder:text-on-surface-2/70'
 const AREA_CLS =
-  'w-full rounded-[12px] border border-outline bg-surface-2 px-3 py-2.5 text-[13.5px] leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[80px]'
+  'w-full rounded-md border border-outline bg-surface-2 px-3 py-2.5 text-caption leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[80px]'
 const PREVIEW_SIZE = 260
 const CHECKERBOARD_CLS =
   'bg-[linear-gradient(45deg,#e5e7eb_25%,transparent_25%,transparent_75%,#e5e7eb_75%,#e5e7eb),linear-gradient(45deg,#e5e7eb_25%,transparent_25%,transparent_75%,#e5e7eb_75%,#e5e7eb)] bg-[length:16px_16px] bg-[position:0_0,8px_8px] bg-white'
@@ -99,7 +103,6 @@ export function QrGenerateTab({
   prefill: { value: string; kind?: QrKind; seq: number } | null
 }) {
   const toast = useUi((s) => s.toast)
-  const theme = useUi((s) => s.theme)
   const accent = useUi((s) => s.accent)
 
   const [kind, setKind] = useState<QrKind>('text')
@@ -210,6 +213,8 @@ export function QrGenerateTab({
     color: '',
     gradientColor: '',
     logo: null,
+    logoSize: DEFAULT_LOGO_SIZE,
+    logoMargin: DEFAULT_LOGO_MARGIN,
   })
   const patchStyle = (patch: Partial<QrStyle>) => setStyle((s) => ({ ...s, ...patch }))
 
@@ -219,10 +224,10 @@ export function QrGenerateTab({
       setDefaultColor(qrSafeColor(readPrimaryColor()))
     })
     return () => cancelAnimationFrame(id)
-  }, [theme, accent])
+  }, [accent])
 
   const shownColor = style.color || defaultColor
-  const shownGradientColor = style.gradientColor || shadeHex(shownColor, 0.22)
+  const shownGradientColor = style.gradientColor || qrSafeColor(shadeHex(shownColor, 0.22))
   const ecForced = Boolean(style.logo) || style.dotType === 'dots'
   const effectiveEc = effectiveErrorCorrection(style)
 
@@ -230,43 +235,13 @@ export function QrGenerateTab({
   const previewRef = useRef<HTMLDivElement>(null)
   const mobilePreviewRef = useRef<HTMLDivElement>(null)
   const exportSectionRef = useRef<HTMLElement>(null)
-  const seqRef = useRef(0)
-  const lastLoggedRef = useRef<string>('')
-  const prevVisibleRef = useRef(visible)
 
   const [selfCheck, setSelfCheck] = useState<SelfCheckResult | 'checking' | null>(null)
   const [exporting, setExporting] = useState(false)
   const [unsafeConfirmed, setUnsafeConfirmed] = useState(false)
   const [pendingExportKey, setPendingExportKey] = useState<string | null>(null)
 
-  /** 记生成历史：导出/复制/失焦或切走标签时记录，内容与上一条重复则跳过 */
-  const logGenerate = useCallback(async (data: string, dataKind: QrKind) => {
-    if (!data || lastLoggedRef.current === data) return
-    lastLoggedRef.current = data
-    try {
-      const latest = await db.qrHistory
-        .orderBy('createdAt')
-        .reverse()
-        .filter((r) => r.action === 'generate')
-        .first()
-      if (latest?.content === data) return
-      await db.qrHistory.add({ id: uid(), action: 'generate', content: data, kind: dataKind, createdAt: Date.now() })
-    } catch {
-      lastLoggedRef.current = ''
-    }
-  }, [])
-
-  const onFormBlur = () => {
-    if (content) void logGenerate(content, kind)
-  }
-
-  // 从「生成」切去「扫码」时补记一次当前内容，避免失焦漏记
-  useEffect(() => {
-    if (prevVisibleRef.current && !visible && content) {
-      void logGenerate(content, kind)
-    }
-    prevVisibleRef.current = visible
-  }, [content, kind, logGenerate, visible])
+  const logGenerate = () => void recordQrHistory({ action: 'generate', content, kind }).catch(() => {})
 
   // 内容或样式变化时重置风险二次确认状态
   useEffect(() => {
@@ -276,7 +251,6 @@ export function QrGenerateTab({
 
   useEffect(() => {
     if (!visible) return
-    const seq = ++seqRef.current
     const container = previewRef.current
     const mobileContainer = mobilePreviewRef.current
     if (!container) return
@@ -287,6 +261,7 @@ export function QrGenerateTab({
       return
     }
     setSelfCheck('checking')
+    let active = true
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
@@ -300,17 +275,17 @@ export function QrGenerateTab({
           // 在最小导出分辨率（512px）上做 jsQR 自检，避免高密度码被 260px 预览缩放误判
           const checkOptions = buildQrOptions(content, style, Math.max(512, PREVIEW_SIZE))
           const check = await selfCheckQr(checkOptions, content)
-          if (seqRef.current !== seq) return
+          if (!active) return
           setSelfCheck(check)
         } catch {
-          if (seqRef.current !== seq) return
+          if (!active) return
           container.innerHTML = ''
           if (mobileContainer) mobileContainer.innerHTML = ''
           setSelfCheck('unreadable')
         }
       })()
     }, 320)
-    return () => window.clearTimeout(timer)
+    return () => { active = false; window.clearTimeout(timer) }
   }, [content, defaultColor, style, visible])
 
   const isUnsafe = selfCheck === 'unreadable' || selfCheck === 'mismatch'
@@ -335,7 +310,7 @@ export function QrGenerateTab({
     try {
       const blob = await renderQrBlob(content, style, size, ext)
       const where = await saveBlob(blob, qrFileName(ext))
-      void logGenerate(content, kind)
+      logGenerate()
       toast(`已导出 ${label} → ${where}`, openSavedAction())
     } catch (e) {
       toast(`导出失败：${e instanceof Error ? e.message : '渲染出错'}`)
@@ -354,12 +329,12 @@ export function QrGenerateTab({
         if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) throw new Error('unsupported')
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
         haptic('success')
-        void logGenerate(content, kind)
+        logGenerate()
         toast('已复制图片到剪贴板')
       } catch {
         // WebView / 非安全上下文不支持写图片，回退成存文件（别让「复制」静默失败）
         const where = await saveBlob(blob, qrFileName('png'))
-        void logGenerate(content, kind)
+        logGenerate()
         toast(`当前环境不支持复制图片，已改为保存 → ${where}`, openSavedAction())
       }
     } catch (e) {
@@ -377,7 +352,7 @@ export function QrGenerateTab({
       <section className="md:hidden card p-3 flex items-center gap-3">
         <div
           className={cn(
-            'w-16 h-16 rounded-[10px] border border-outline p-1 shrink-0 grid place-items-center overflow-hidden',
+            'w-16 h-16 rounded-sm border border-outline p-1 shrink-0 grid place-items-center overflow-hidden',
             style.transparentBg ? CHECKERBOARD_CLS : 'bg-white',
           )}
         >
@@ -385,14 +360,14 @@ export function QrGenerateTab({
             ref={mobilePreviewRef}
             className={cn('w-full h-full grid place-items-center [&_svg]:w-full [&_svg]:h-full', !content && 'hidden')}
           />
-          {!content && <span className="text-[10px] text-on-surface-2 text-center leading-tight">待生成</span>}
+          {!content && <span className="text-xs text-on-surface-2 text-center leading-tight">待生成</span>}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[12.5px] font-medium truncate">
+          <p className="text-caption font-medium truncate">
             {content ? '实时预览' : '填写下方内容后生成二维码'}
           </p>
           <p className={cn(
-            'text-[11px] mt-0.5 leading-snug',
+            'text-xs mt-0.5 leading-snug',
             isUnsafe ? 'text-danger' : selfCheck === 'ok' ? 'text-ok' : 'text-on-surface-2',
           )}>
             {!content
@@ -422,8 +397,8 @@ export function QrGenerateTab({
       <div className="flex-1 min-w-0 flex flex-col gap-4">
         <section className="card p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h2 className="text-[13.5px] font-semibold">内容</h2>
-            <span className="text-[11px] text-on-surface-2">
+            <h2 className="text-caption font-semibold">内容</h2>
+            <span className="text-xs text-on-surface-2">
               {content ? `${content.length} 字` : '填好必填项后生成'}
             </span>
           </div>
@@ -431,7 +406,7 @@ export function QrGenerateTab({
           <div
             role="tablist"
             aria-label="内容模板"
-            className="grid grid-cols-3 gap-1 p-1 rounded-[12px] bg-surface-3/70 sm:hidden"
+            className="grid grid-cols-3 gap-1 p-1 rounded-md bg-surface-3/70 sm:hidden"
           >
             {KIND_OPTIONS.map((o) => {
               const active = o.value === kind
@@ -444,7 +419,7 @@ export function QrGenerateTab({
                   aria-selected={active}
                   onClick={() => setKind(o.value)}
                   className={cn(
-                    'h-10 px-2 rounded-[9px] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none',
+                    'h-10 px-2 rounded-sm text-caption font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none',
                     active ? 'bg-surface text-on-surface shadow-sm' : 'text-on-surface-2 hover:text-on-surface',
                   )}
                 >
@@ -468,7 +443,6 @@ export function QrGenerateTab({
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onBlur={onFormBlur}
               rows={4}
               placeholder={'要编码的文本，例如：\n会议在 3 号楼 201，14:00 开始'}
               className={AREA_CLS}
@@ -479,7 +453,6 @@ export function QrGenerateTab({
             <input
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              onBlur={onFormBlur}
               placeholder="https://example.com（不写协议会自动补 https://）"
               className={INPUT_CLS}
             />
@@ -490,7 +463,6 @@ export function QrGenerateTab({
               <input
                 value={wifiSsid}
                 onChange={(e) => setWifiSsid(e.target.value)}
-                onBlur={onFormBlur}
                 placeholder="WiFi 名称（SSID）"
                 className={INPUT_CLS}
               />
@@ -498,7 +470,6 @@ export function QrGenerateTab({
                 <input
                   value={wifiPass}
                   onChange={(e) => setWifiPass(e.target.value)}
-                  onBlur={onFormBlur}
                   placeholder={wifiEnc === 'nopass' ? '无密码' : '密码'}
                   disabled={wifiEnc === 'nopass'}
                   type={wifiEnc === 'nopass' ? 'text' : 'password'}
@@ -514,10 +485,10 @@ export function QrGenerateTab({
                   ]}
                   ariaLabel="WiFi 加密方式"
                   title="WiFi 加密方式"
-                  triggerClassName="h-10 w-[112px] shrink-0 px-3 text-[13px]"
+                  triggerClassName="h-10 w-[112px] shrink-0 px-3 text-caption"
                 />
               </div>
-              <p className="text-[11px] text-on-surface-2 leading-relaxed">
+              <p className="text-xs text-on-surface-2 leading-relaxed">
                 扫码后手机可直接加入该 WiFi；特殊字符会自动转义。
               </p>
             </div>
@@ -526,61 +497,60 @@ export function QrGenerateTab({
           {kind === 'vcard' && (
             <div className="flex flex-col gap-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input value={vcName} onChange={(e) => setVcName(e.target.value)} onBlur={onFormBlur} placeholder="姓名（必填）" className={INPUT_CLS} />
-                <input value={vcOrg} onChange={(e) => setVcOrg(e.target.value)} onBlur={onFormBlur} placeholder="组织" className={INPUT_CLS} />
-                <input value={vcTitle} onChange={(e) => setVcTitle(e.target.value)} onBlur={onFormBlur} placeholder="职位" className={INPUT_CLS} />
-                <input value={vcPhone} onChange={(e) => setVcPhone(e.target.value)} onBlur={onFormBlur} placeholder="电话" className={INPUT_CLS} />
-                <input value={vcEmail} onChange={(e) => setVcEmail(e.target.value)} onBlur={onFormBlur} placeholder="邮箱" className={INPUT_CLS} />
-                <input value={vcUrl} onChange={(e) => setVcUrl(e.target.value)} onBlur={onFormBlur} placeholder="个人主页" className={INPUT_CLS} />
+                <input value={vcName} onChange={(e) => setVcName(e.target.value)} placeholder="姓名（必填）" className={INPUT_CLS} />
+                <input value={vcOrg} onChange={(e) => setVcOrg(e.target.value)} placeholder="组织" className={INPUT_CLS} />
+                <input value={vcTitle} onChange={(e) => setVcTitle(e.target.value)} placeholder="职位" className={INPUT_CLS} />
+                <input value={vcPhone} onChange={(e) => setVcPhone(e.target.value)} placeholder="电话" className={INPUT_CLS} />
+                <input value={vcEmail} onChange={(e) => setVcEmail(e.target.value)} placeholder="邮箱" className={INPUT_CLS} />
+                <input value={vcUrl} onChange={(e) => setVcUrl(e.target.value)} placeholder="个人主页" className={INPUT_CLS} />
               </div>
               <textarea
                 value={vcNote}
                 onChange={(e) => setVcNote(e.target.value)}
-                onBlur={onFormBlur}
                 rows={2}
                 placeholder="备注（可选）"
                 className={AREA_CLS}
               />
-              <p className="text-[11px] text-on-surface-2 leading-relaxed">vCard 3.0 格式，扫码后可直接存入通讯录。</p>
+              <p className="text-xs text-on-surface-2 leading-relaxed">vCard 3.0 格式，扫码后可直接存入通讯录。</p>
             </div>
           )}
 
           {kind === 'email' && (
             <div className="flex flex-col gap-2.5">
-              <input value={emTo} onChange={(e) => setEmTo(e.target.value)} onBlur={onFormBlur} placeholder="收件人（必填）" className={INPUT_CLS} />
-              <input value={emSubject} onChange={(e) => setEmSubject(e.target.value)} onBlur={onFormBlur} placeholder="主题（可选）" className={INPUT_CLS} />
-              <textarea value={emBody} onChange={(e) => setEmBody(e.target.value)} onBlur={onFormBlur} rows={3} placeholder="正文（可选）" className={AREA_CLS} />
+              <input value={emTo} onChange={(e) => setEmTo(e.target.value)} placeholder="收件人（必填）" className={INPUT_CLS} />
+              <input value={emSubject} onChange={(e) => setEmSubject(e.target.value)} placeholder="主题（可选）" className={INPUT_CLS} />
+              <textarea value={emBody} onChange={(e) => setEmBody(e.target.value)} rows={3} placeholder="正文（可选）" className={AREA_CLS} />
             </div>
           )}
 
           {kind === 'sms' && (
             <div className="flex flex-col gap-2.5">
-              <input value={smsPhone} onChange={(e) => setSmsPhone(e.target.value)} onBlur={onFormBlur} placeholder="手机号（必填）" className={INPUT_CLS} />
-              <textarea value={smsMessage} onChange={(e) => setSmsMessage(e.target.value)} onBlur={onFormBlur} rows={3} placeholder="短信内容（可选）" className={AREA_CLS} />
+              <input value={smsPhone} onChange={(e) => setSmsPhone(e.target.value)} placeholder="手机号（必填）" className={INPUT_CLS} />
+              <textarea value={smsMessage} onChange={(e) => setSmsMessage(e.target.value)} rows={3} placeholder="短信内容（可选）" className={AREA_CLS} />
             </div>
           )}
         </section>
 
         <section className="card p-4 flex flex-col gap-3">
-          <h2 className="text-[13.5px] font-semibold">样式</h2>
+          <h2 className="text-caption font-semibold">样式</h2>
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-[12px] text-on-surface-2 shrink-0">点型</span>
+            <span className="text-xs text-on-surface-2 shrink-0">点型</span>
             <Segmented asRadio options={DOT_OPTIONS} value={style.dotType} onChange={(v) => patchStyle({ dotType: v })} size="sm" ariaLabel="点型" />
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-[12px] text-on-surface-2 shrink-0">码眼</span>
+            <span className="text-xs text-on-surface-2 shrink-0">码眼</span>
             <Segmented asRadio options={EYE_OPTIONS} value={style.eyeType} onChange={(v) => patchStyle({ eyeType: v })} size="sm" ariaLabel="码眼" />
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-[12px] text-on-surface-2 shrink-0">码眼中心</span>
+            <span className="text-xs text-on-surface-2 shrink-0">码眼中心</span>
             <Segmented asRadio options={EYE_DOT_OPTIONS} value={style.eyeDotType} onChange={(v) => patchStyle({ eyeDotType: v })} size="sm" ariaLabel="码眼中心" />
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="min-w-0">
-              <span className="text-[12px] text-on-surface-2">容错等级</span>
+              <span className="text-xs text-on-surface-2">容错等级</span>
               {ecForced && (
-                <p className="text-[11px] text-on-surface-2/80 mt-0.5">圆点 / Logo 已自动升至 H</p>
+                <p className="text-xs text-on-surface-2/80 mt-0.5">圆点 / Logo 已自动升至 H</p>
               )}
             </div>
             <Segmented
@@ -596,16 +566,16 @@ export function QrGenerateTab({
 
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-[12px] text-on-surface-2">透明背景</p>
-              <p className="text-[11px] text-on-surface-2/80 mt-0.5">导出透明底 PNG / SVG，方便叠在海报上</p>
+              <p className="text-xs text-on-surface-2">透明背景</p>
+              <p className="text-xs text-on-surface-2/80 mt-0.5">导出透明底 PNG / SVG，方便叠在海报上</p>
             </div>
             <JellySwitch checked={Boolean(style.transparentBg)} onChange={() => patchStyle({ transparentBg: !style.transparentBg })} label="透明背景" />
           </div>
 
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-[12px] text-on-surface-2">渐变</p>
-              <p className="text-[11px] text-on-surface-2/80 mt-0.5">主色 → 亮一档的同色系</p>
+              <p className="text-xs text-on-surface-2">渐变</p>
+              <p className="text-xs text-on-surface-2/80 mt-0.5">主色 → 亮一档的同色系</p>
             </div>
             <JellySwitch checked={style.gradient} onChange={() => patchStyle({ gradient: !style.gradient })} label="渐变" />
           </div>
@@ -615,7 +585,7 @@ export function QrGenerateTab({
             {style.gradient && (
               <HexColorInput label="渐变色" value={shownGradientColor} onChange={gradientColor => patchStyle({ gradientColor })} />
             )}
-            {!style.color && <span className="text-[11px] text-on-surface-2">默认跟随强调色</span>}
+            {!style.color && <span className="text-xs text-on-surface-2">默认跟随强调色</span>}
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -636,26 +606,73 @@ export function QrGenerateTab({
               }}
             />
             <Button onClick={() => logoInputRef.current?.click()} variant="outline" size="sm">
-              <Upload size={14} /> 上传 Logo
+              <Upload size={16} /> 上传 Logo
             </Button>
             {style.logo ? (
               <span className="inline-flex items-center gap-2">
-                <img src={style.logo} alt="Logo 预览" className="w-9 h-9 rounded-[8px] object-cover border border-outline" />
+                <img src={style.logo} alt="Logo 预览" className="w-9 h-9 rounded-sm object-cover border border-outline" />
                 <Button onClick={() => patchStyle({ logo: null })} variant="ghost" size="sm">
-                  <X size={14} /> 移除
+                  <X size={16} /> 移除
                 </Button>
               </span>
             ) : (
-              <span className="text-[11px] text-on-surface-2">中间 Logo 可选；加 Logo 会强制最高容错</span>
+              <span className="text-xs text-on-surface-2">中间 Logo 可选；加 Logo 会强制最高容错</span>
             )}
           </div>
+
+          {style.logo && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-sm border border-outline/80 bg-surface-2/70 p-3">
+              <label className="flex flex-col gap-1.5">
+                <span className="flex items-center justify-between text-xs text-on-surface-2 tabular-nums">
+                  <span>Logo 尺寸</span>
+                  <span className="font-medium text-on-surface">
+                    {Math.round((style.logoSize ?? DEFAULT_LOGO_SIZE) * 100)}%
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  aria-label="Logo 尺寸"
+                  min={MIN_LOGO_SIZE}
+                  max={MAX_LOGO_SIZE}
+                  step={0.01}
+                  value={style.logoSize ?? DEFAULT_LOGO_SIZE}
+                  onChange={(e) => patchStyle({ logoSize: Number(e.target.value) })}
+                  className="reader-range"
+                  style={{
+                    '--range-pct': `${(((style.logoSize ?? DEFAULT_LOGO_SIZE) - MIN_LOGO_SIZE) / (MAX_LOGO_SIZE - MIN_LOGO_SIZE)) * 100}%`,
+                  } as React.CSSProperties}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="flex items-center justify-between text-xs text-on-surface-2 tabular-nums">
+                  <span>Logo 描边留白</span>
+                  <span className="font-medium text-on-surface">
+                    {style.logoMargin ?? DEFAULT_LOGO_MARGIN} px
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  aria-label="Logo 描边留白"
+                  min={0}
+                  max={MAX_LOGO_MARGIN}
+                  step={1}
+                  value={style.logoMargin ?? DEFAULT_LOGO_MARGIN}
+                  onChange={(e) => patchStyle({ logoMargin: Number(e.target.value) })}
+                  className="reader-range"
+                  style={{
+                    '--range-pct': `${((style.logoMargin ?? DEFAULT_LOGO_MARGIN) / MAX_LOGO_MARGIN) * 100}%`,
+                  } as React.CSSProperties}
+                />
+              </label>
+            </div>
+          )}
         </section>
       </div>
 
       {/* 预览 + 导出 */}
       <div className="flex flex-col gap-3 md:w-[292px] shrink-0">
         <section className="card p-4 flex flex-col items-center gap-3">
-          <div className={cn('rounded-[14px] border border-outline p-2.5', style.transparentBg ? CHECKERBOARD_CLS : 'bg-white')}>
+          <div className={cn('rounded-md border border-outline p-2.5', style.transparentBg ? CHECKERBOARD_CLS : 'bg-white')}>
             {/* 预览容器自己不放 React 子节点：二维码是命令式 append 的，
                 占位文案放兄弟层叠在上面，避免 innerHTML 清空和 React 协调打架 */}
             <div
@@ -668,7 +685,7 @@ export function QrGenerateTab({
                 style={{ width: PREVIEW_SIZE, height: PREVIEW_SIZE }}
               />
               {!content && (
-                <p className="absolute text-[12px] text-on-surface-2 text-center px-4">
+                <p className="absolute text-xs text-on-surface-2 text-center px-4">
                   填好左侧内容后
                   <br />
                   这里生成二维码
@@ -678,24 +695,26 @@ export function QrGenerateTab({
           </div>
 
           {selfCheck === 'checking' && (
-            <p className="text-[11.5px] text-on-surface-2 inline-flex items-center gap-1.5">
-              <Loader2 size={13} className="animate-spin" /> 自检中：模拟扫码验证可读性…
+            <p className="text-xs text-on-surface-2 inline-flex items-center gap-1.5">
+              <Loader2 size={16} className="animate-spin" /> 自检中：模拟扫码验证可读性…
             </p>
           )}
           {selfCheck === 'ok' && (
-            <p className="text-[11.5px] text-ok inline-flex items-center gap-1.5">
-              <CheckCircle2 size={13} /> 自检通过：当前样式可以被正常识别
+            <p className="text-xs text-ok inline-flex items-center gap-1.5">
+              <CheckCircle2 size={16} /> 自检通过：当前样式可以被正常识别
             </p>
           )}
           {selfCheck === 'unreadable' && (
-            <p className="text-[11.5px] text-danger inline-flex items-center gap-1.5 leading-relaxed">
-              <AlertTriangle size={13} className="shrink-0" />
-              自检未通过：这张码扫不出来。建议换「方块」点型、加深码色或缩小 Logo。
+            <p className="text-xs text-danger inline-flex items-center gap-1.5 leading-relaxed">
+              <AlertTriangle size={16} className="shrink-0" />
+              {style.gradient
+                ? '自检未通过。请加深渐变的两端颜色，或关闭渐变后再试。'
+                : style.logo ? '自检未通过。请缩小 Logo、减小描边留白或移除 Logo 后再试。' : '自检未通过。请加深码色或改用方块点型。'}
             </p>
           )}
           {selfCheck === 'mismatch' && (
-            <p className="text-[11.5px] text-danger inline-flex items-center gap-1.5 leading-relaxed">
-              <AlertTriangle size={13} className="shrink-0" />
+            <p className="text-xs text-danger inline-flex items-center gap-1.5 leading-relaxed">
+              <AlertTriangle size={16} className="shrink-0" />
               自检异常：扫出的内容与原文不一致，Logo 可能遮挡过多，建议缩小 Logo。
             </p>
           )}
@@ -711,12 +730,12 @@ export function QrGenerateTab({
             })()}
             label={batchBusy ? `批量生成二维码 ${batchBusy}` : '导出二维码'}
           />
-          <h2 className="text-[13.5px] font-semibold">导出</h2>
+          <h2 className="text-caption font-semibold">导出</h2>
 
           {isUnsafe && (
-            <div className="rounded-[10px] border border-danger/35 bg-danger/10 p-2.5 flex flex-col gap-2" role="alert">
-              <p className="text-[11.5px] text-danger leading-relaxed flex items-start gap-1.5">
-                <ShieldAlert size={14} className="shrink-0 mt-0.5" />
+            <div className="rounded-sm border border-danger/35 bg-danger/10 p-2.5 flex flex-col gap-2" role="alert">
+              <p className="text-xs text-danger leading-relaxed flex items-start gap-1.5">
+                <ShieldAlert size={16} className="shrink-0 mt-0.5" />
                 <span>
                   {unsafeConfirmed
                     ? '已确认风险：下面导出按钮已解锁，建议导出后用手机实测扫码。'
@@ -778,19 +797,19 @@ export function QrGenerateTab({
               variant={pendingExportKey === 'copy' ? 'destructive' : 'outline'}
               size="sm"
             >
-              <Copy size={14} /> {pendingExportKey === 'copy' ? '确认复制？' : '复制图片'}
+              <Copy size={16} /> {pendingExportKey === 'copy' ? '确认复制？' : '复制图片'}
             </Button>
             <Button
               onClick={() => setBatchOpen((v) => !v)}
               variant={batchOpen ? 'primary' : 'outline'}
               size="sm"
             >
-              <Layers size={14} /> 批量生成 ZIP
+              <Layers size={16} /> 批量生成 ZIP
             </Button>
           </div>
           {batchOpen && (
-            <div className="mt-1 rounded-[11px] border border-outline bg-surface-2/80 p-3 flex flex-col gap-2">
-              <p className="text-[11.5px] text-on-surface-2">
+            <div className="mt-1 rounded-sm border border-outline bg-surface-2/80 p-3 flex flex-col gap-2">
+              <p className="text-xs text-on-surface-2">
                 每行输入一条文本或网址（沿用当前样式，最多 100 条），一键打包 PNG 压缩包：
               </p>
               <textarea
@@ -833,12 +852,12 @@ export function QrGenerateTab({
                   })()
                 }}
               >
-                {batchBusy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                {batchBusy ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
                 {batchBusy ? `生成中 ${batchBusy}…` : '生成并下载 ZIP'}
               </Button>
             </div>
           )}
-          <p className="text-[11px] text-on-surface-2 leading-relaxed">
+          <p className="text-xs text-on-surface-2 leading-relaxed">
             复制图片走系统剪贴板；环境不支持时自动改成保存文件。
           </p>
         </section>

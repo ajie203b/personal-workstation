@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { collectTextAnchors, wrapText } from './textAnchors'
+import { collectTextAnchors, rangeWithin, wrapText } from './textAnchors'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -12,6 +12,16 @@ function mount(html: string): HTMLElement[] {
 }
 
 describe('collectTextAnchors', () => {
+  it('跨页选区只提取目标页的文本，保留词中的端点', () => {
+    const [first, second] = mount('<div>Previous paragraph</div><div>Encoder: the output</div>')
+    const range = document.createRange()
+    range.setStart(first.firstChild!, 9)
+    range.setEnd(second.firstChild!, 3)
+    expect(rangeWithin(range, second)?.toString()).toBe('Enc')
+    range.setStart(second.firstChild!, 3)
+    range.setEnd(second.firstChild!, 12)
+    expect(rangeWithin(range, second)?.toString()).toBe('oder: the')
+  })
   it('highlights Word equations without inserting HTML marks inside MathML tokens', () => {
     const [paragraph] = mount('<p>公式 <math><mfrac><mi>a</mi><mi>b</mi></mfrac></math> 结束</p>')
     expect(wrapText(paragraph, 'ab', 'equation', 'yellow')).toBe(true)

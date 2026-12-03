@@ -21,7 +21,11 @@
     "noUncheckedSideEffectImports": true,
 
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"] },
+    "paths": {
+      "@/*": ["./src/*"],
+      "@private/*": ["./extensions/private-tools/src/*"],
+      "@private-tools": ["./extensions/private-tools/src/index.ts", "./src/extensions/emptyPrivateTools.ts"]
+    },
 
     "types": ["vite/client"]
   },

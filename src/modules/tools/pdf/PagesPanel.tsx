@@ -123,13 +123,13 @@ export function PagesPanel() {
   return (
     <Panel title="页面整理" desc="拖动卡片调整页序，点选或使用卡片快捷按钮旋转、删除页面；可单独导出选中页。">
       {file ? (
-        <div className="flex items-center gap-2 rounded-[12px] border border-outline bg-surface-2 px-3 py-2">
-          <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-primary-soft text-primary shrink-0">
+        <div className="flex items-center gap-2 rounded-md border border-outline bg-surface-2 px-3 py-2">
+          <span className="grid place-items-center w-8 h-8 rounded-sm bg-primary-soft text-primary shrink-0">
             <FileText size={15} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] leading-5 truncate">{file.name}</p>
-            <p className="text-[11px] text-on-surface-2">
+            <p className="text-caption leading-5 truncate">{file.name}</p>
+            <p className="text-xs text-on-surface-2">
               保留 {alive.length} / {pages.length} 页{selected.size ? ` · 已选 ${selected.size} 页` : ''}
             </p>
           </div>
@@ -154,10 +154,10 @@ export function PagesPanel() {
             <Button size="sm" onClick={() => setSelected(new Set(alive.filter((_, idx) => (idx + 1) % 2 === 1).map(p => p.no)))}>奇数页</Button>
             <Button size="sm" onClick={() => setSelected(new Set(alive.filter((_, idx) => (idx + 1) % 2 === 0).map(p => p.no)))}>偶数页</Button>
             <Button size="sm" onClick={rotateSelected} disabled={!selected.size}>
-              <RotateCw size={14} /> 旋转选中 90°
+              <RotateCw size={16} /> 旋转选中 90°
             </Button>
             <Button size="sm" variant="danger" onClick={removeSelected} disabled={!selected.size}>
-              <Trash2 size={14} /> 删除选中
+              <Trash2 size={16} /> 删除选中
             </Button>
             <Button size="sm" variant="ghost" onClick={reset}>
               重置
@@ -262,7 +262,7 @@ function ThumbCell({
     <div
       ref={ref}
       className={cn(
-        'group/card relative w-full aspect-[3/4] rounded-[10px] overflow-hidden border bg-white transition-colors',
+        'group/card relative w-full aspect-[3/4] rounded-sm overflow-hidden border bg-white transition-colors',
         selected ? 'border-primary ring-2 ring-primary/40' : 'border-outline',
       )}
     >
@@ -277,7 +277,7 @@ function ThumbCell({
           <img
             src={url}
             alt={`第 ${page.no} 页`}
-            className="w-full h-full object-contain transition-transform duration-150 pointer-events-none select-none"
+            className="w-full h-full object-contain transition-transform duration-[var(--dur-1)] pointer-events-none select-none"
             style={{ transform }}
             onLoad={(e) => setImgSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
             draggable={false}
@@ -296,7 +296,7 @@ function ThumbCell({
           onClick={onRotate}
           className="grid place-items-center w-6 h-6 rounded-full bg-surface/90 border border-outline text-on-surface-2 hover:text-primary shadow-xs cursor-pointer"
         >
-          <RotateCw size={12} />
+          <RotateCw size={16} />
         </button>
         <button
           type="button"
@@ -306,13 +306,13 @@ function ThumbCell({
           onClick={onRemove}
           className="grid place-items-center w-6 h-6 rounded-full bg-surface/90 border border-outline text-on-surface-2 hover:text-danger shadow-xs cursor-pointer"
         >
-          <Trash2 size={12} />
+          <Trash2 size={16} />
         </button>
       </div>
 
       <span
         className={cn(
-          'pointer-events-none absolute left-1 bottom-1 px-1.5 py-0.5 rounded-full text-[10px] leading-none shadow-xs tabular-nums',
+          'pointer-events-none absolute left-1 bottom-1 px-1.5 py-0.5 rounded-full text-xs leading-none shadow-xs tabular-nums',
           selected ? 'bg-primary text-on-primary' : 'bg-surface/90 text-on-surface-2 border border-outline/60',
         )}
       >

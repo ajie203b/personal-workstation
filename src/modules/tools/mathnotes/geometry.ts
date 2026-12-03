@@ -221,11 +221,11 @@ export interface EqualsMark {
   midY: number
 }
 
-/** 看起来像一条短横线：宽明显大于高（允许平板快速手写带来的轻微倾斜） */
+/** 看起来像一条短横线：宽明显大于高（允许鼠标与平板快速手写带来的轻微倾斜） */
 function isFlat(b: Box, h: number): boolean {
   const w = boxW(b)
   const ht = boxH(b)
-  return w >= 0.18 * h && ht <= 0.45 * h && w >= ht * 1.7
+  return w >= 0.16 * h && ht <= 0.5 * h && w >= ht * 1.45
 }
 
 /**
@@ -492,6 +492,7 @@ export interface OverlayLayoutInput {
   fontSize: number
   placement: 'inline' | 'below'
   answerWidth: number
+  answerHeight?: number
   hasChip: boolean
   chipWidth: number
 }
@@ -527,7 +528,7 @@ export function layoutOverlayItems(
     let ansX = item.x
     let ansY = item.y
     const ansW = Math.max(24, item.answerWidth)
-    const ansH = Math.max(24, item.fontSize * 1.15)
+    const ansH = Math.max(24, item.answerHeight ?? item.fontSize * 1.15)
     const ansBox = (cx: number, cy: number): Box => ({
       minX: cx,
       minY: item.placement === 'inline' ? cy - ansH / 2 : cy - item.fontSize / 2,
@@ -538,16 +539,19 @@ export function layoutOverlayItems(
     // 若 below 答案撞到前方已摆放的答案或 chip，适当错位
     if (item.placement === 'below') {
       let box = ansBox(ansX, ansY)
-      const hit = placedBoxes.find((p) => boxesOverlap(box, p, 3))
-      if (hit) {
-        const shiftedY = hit.maxY + 6 + item.fontSize / 2
-        const shiftedBox = ansBox(ansX, shiftedY)
-        if (!collidesOtherStrokes(shiftedBox, item.block.box)) {
-          ansY = shiftedY
-          box = shiftedBox
-        } else if (Number.isFinite(rightBound) && hit.maxX + 10 + ansW <= rightBound) {
-          ansX = hit.maxX + 10
+      const obstacles = [...placedBoxes, ...strokeBoxes.filter(stroke => stroke !== item.block.box)]
+      let hit = obstacles.find(obstacle => boxesOverlap(box, obstacle, 3))
+      while (hit) {
+        const beside = hit.maxX + 10
+        const besideBox = ansBox(beside, ansY)
+        if (beside + ansW <= rightBound && !obstacles.some(obstacle => boxesOverlap(besideBox, obstacle, 3))) {
+          ansX = beside
+          box = besideBox
+          break
+        } else {
+          ansY = hit.maxY + 6 + item.fontSize / 2
           box = ansBox(ansX, ansY)
+          hit = obstacles.find(obstacle => boxesOverlap(box, obstacle, 3))
         }
       }
       placedBoxes.push(box)

@@ -46,6 +46,14 @@ android {
             signingConfig signingConfigs.release
         }
     }
+    sourceSets {
+        main {
+            def privateJavaDir = file('../../extensions/private-tools/android/java')
+            if (System.getenv('KAIROS_PUBLIC_ONLY') != '1' && privateJavaDir.exists()) {
+                java.srcDirs += privateJavaDir
+            }
+        }
+    }
 }
 
 repositories {

@@ -8,14 +8,14 @@ import { cn } from '@/lib/cn'
  * 减弱动效时 CSS 里会关掉动画，退化成静态灰块。
  */
 export function Skeleton({ className }: { className?: string }) {
-  return <span className={cn('block rounded-[8px] skeleton', className)} aria-hidden />
+  return <span className={cn('block rounded-sm skeleton', className)} aria-hidden />
 }
 
 /** 文档库卡片骨架：与 DocCard 的排版对齐（图标 + 标题 + 元信息 + 进度条） */
 export function DocCardSkeleton() {
   return (
     <div className="card relative overflow-hidden px-4 py-3.5 flex gap-3.5" aria-hidden>
-      <Skeleton className="w-11 h-11 rounded-[12px] shrink-0" />
+      <Skeleton className="w-11 h-11 rounded-md shrink-0" />
       <div className="flex-1 min-w-0 flex flex-col gap-2">
         <Skeleton className="h-4 w-2/3" />
         <Skeleton className="h-3 w-1/2" />

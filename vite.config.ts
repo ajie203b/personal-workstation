@@ -1,4 +1,6 @@
 /// <reference types="vite-plugin-pwa/client" />
+import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -7,16 +9,28 @@ import basicSsl from '@vitejs/plugin-basic-ssl'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
+const PRIVATE_TOOLS_ENTRY = path.join(ROOT_DIR, 'extensions/private-tools/src/index.ts')
+const PRIVATE_TOOLS_ENABLED = process.env.KAIROS_PUBLIC_ONLY !== '1' && fs.existsSync(PRIVATE_TOOLS_ENTRY)
+const PRIVATE_ARCHIVE_ICON = path.join(ROOT_DIR, 'extensions/private-tools/public/brands/annas-archive.png')
+
 // npm run dev:lan / preview:lan 时以 HTTPS + 局域网可访问方式启动，
 // 供安卓手机/平板通过 https://<电脑IP>:端口 安装 PWA（Service Worker 需要安全上下文）。
 export default defineConfig(({ mode }) => {
   const pkg = require('./package.json')
   const lan = mode === 'lan'
+  const sharedToolEntries = new Set(['PdfToolPage', 'IdPhotoPage', 'MediaParsePage'])
   return {
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     base: './',
     resolve: {
-      alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+        '@private': fileURLToPath(new URL('./extensions/private-tools/src', import.meta.url)),
+        '@private-tools': PRIVATE_TOOLS_ENABLED
+          ? PRIVATE_TOOLS_ENTRY
+          : fileURLToPath(new URL('./src/extensions/emptyPrivateTools.ts', import.meta.url)),
+      },
     },
     // onnxruntime-web 用 import.meta.url 定位同目录的 .wasm。预构建到 .vite/deps 后，
     // dev server 不提供那个目录下的 wasm，请求会落到 index.html（MIME 不是 application/wasm）。
@@ -28,6 +42,14 @@ export default defineConfig(({ mode }) => {
     // 这几个 Worker 本来就用 type: 'module' 创建。
     worker: {
       format: 'es',
+    },
+      build: {
+      rollupOptions: {
+        output: {
+          chunkFileNames: chunk => sharedToolEntries.has(chunk.name) || (chunk.isDynamicEntry && (chunk.facadeModuleId?.includes('/modules/tools/') || chunk.facadeModuleId?.includes('/extensions/private-tools/')))
+            ? 'assets/tools/[name]-[hash].js' : 'assets/[name]-[hash].js',
+        },
+      },
     },
     plugins: [
       react(),
@@ -41,6 +63,9 @@ export default defineConfig(({ mode }) => {
           // MediaPipe vision wasm（证件照人脸/分割）：自带 SIMD 版，国内不依赖 jsDelivr；无 SIMD 的老机走 CDN 回退
           { src: 'node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js', dest: 'mediapipe' },
           { src: 'node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm', dest: 'mediapipe' },
+          ...(PRIVATE_TOOLS_ENABLED && fs.existsSync(PRIVATE_ARCHIVE_ICON)
+            ? [{ src: 'extensions/private-tools/public/brands/annas-archive.png', dest: 'brands' }]
+            : []),
         ],
       }),
       ...(lan ? [basicSsl()] : []),
@@ -89,6 +114,7 @@ export default defineConfig(({ mode }) => {
             '**/mediapipe/**',
             '**/pdfjs/**',
             '**/qpdf*',
+            '**/downsamplePdf-*.js',
             '**/mathnotes.worker-*.js',
             '**/plot.worker-*.js',
             '**/compute-*.js',
@@ -100,6 +126,7 @@ export default defineConfig(({ mode }) => {
             '**/dagre*',
             '**/swimlanes*',
             '**/chunk-*.js',
+            '**/assets/tools/**',
           ],
           runtimeCaching: [
             {
@@ -113,9 +140,14 @@ export default defineConfig(({ mode }) => {
               options: { cacheName: 'mathnotes-runtime', expiration: { maxEntries: 4 } },
             },
             {
-              urlPattern: /\/(?:pdfjs\/.+|assets\/(?:qpdf(?:\.worker-[^/]+\.js|-[^/]+\.wasm)|(?:mermaid|cynefin|cytoscape|cose-bilkent|dagre|swimlanes|chunk-)[^/]*\.js|.*Diagram-[^/]*\.js))$/,
+              urlPattern: /\/(?:pdfjs\/.+|assets\/(?:qpdf(?:\.worker-[^/]+\.js|-[^/]+\.wasm)|(?:downsamplePdf-|mermaid|cynefin|cytoscape|cose-bilkent|dagre|swimlanes|chunk-)[^/]*\.js|.*Diagram-[^/]*\.js))$/,
               handler: 'CacheFirst',
               options: { cacheName: 'heavy-assets-runtime', expiration: { maxEntries: 120 } },
+            },
+            {
+              urlPattern: /\/assets\/tools\/[^/]+\.js$/,
+              handler: 'CacheFirst',
+              options: { cacheName: 'tools-runtime', expiration: { maxEntries: 40 } },
             },
           ],
         },

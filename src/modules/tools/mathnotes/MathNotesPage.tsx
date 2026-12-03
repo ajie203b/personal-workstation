@@ -4,26 +4,24 @@ import { liveQuery } from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/db'
 import { useUi } from '@/stores/ui'
-import { clusterStrokes, columnRows, detectTrailingEquals, estimateAnswerWidth, estimateCharHeight, findGraphPlacement, fitAnswer, layoutOverlayItems, strokeBox, unionBox } from './geometry'
+import { clusterStrokes, columnRows, detectTrailingEquals, estimateCharHeight, findGraphPlacement, strokeBox, unionBox } from './geometry'
 import { transformStrokes } from './lasso'
-import { normalizeLatex } from './latexNormalize'
-import { manualExpression } from './mathText'
+import { canEvaluateRecognition, manualExpression } from './mathText'
 import { createPage, deletePage, getLastPageId, listPages, newPage, setLastPageId } from './store'
 import { NoteSession, type EditKind } from './noteSession'
-import { FAIL_MARK_WIDTH, GRID, HAND_FONT, MARK_WIDTH, PEN_WIDTH, cssVar, drawStroke, plainOf, resolveStrokeColor, type Action, type OverlayItem, type PenColorId, type Tool } from './canvasDraw'
-import { EmbeddedGraphLayer, LassoSelectionOverlay, ModelStatusBanner, OverlayAnswer } from './MathNotesOverlay'
+import { PEN_WIDTH, type Action, type OverlayItem, type PenColorId, type Tool } from './canvasDraw'
+import { OverlayAnswer } from './MathNotesOverlay'
 import { MathNotesToolbar } from './MathNotesToolbar'
 import { MathNotesDialogs } from './MathNotesDialogs'
+import { MathCanvasStage } from './MathCanvasStage'
+import { copyMathPageFormulas, exportMathPageMarkdown, exportMathPagePng } from './mathExport'
+import { computeOverlayItems } from './overlayLayout'
 import { synthFormulaStrokes } from './synthInk'
 import { useCanvasPointer } from './useCanvasPointer'
 import { useMathRecognition } from './useMathRecognition'
+import { useMathShortcuts } from './useMathShortcuts'
 import type { AngleMode, BlockResult, MathNotePage, NoteGraph, Stroke } from './types'
-import { isSaveCancelled, openSavedAction, saveBlob } from '@/lib/saveFile'
-import { TopProgressLine } from '@/shared/ui/TopProgressLine'
-import { importDoc } from '@/db/docs'
-import { fmtDateTime } from '@/lib/date'
 import { uid } from '@/lib/id'
-import { buildMathNoteMarkdown } from './exportMarkdown'
 
 export { OverlayAnswer }
 
@@ -95,7 +93,7 @@ export function MathNotesPage() {
   const [editBusy, setEditBusy] = useState(false)
   const [viewW, setViewW] = useState(0)
   /** 答案元素实测宽度（key → CSS 像素），用于判断等号右侧放不放得下 */
-  const [answerWidths, setAnswerWidths] = useState<Map<string, number>>(() => new Map())
+  const [answerSizes, setAnswerSizes] = useState<Map<string, { width: number; height: number }>>(() => new Map())
 
   const scrollXRef = useRef(0)
   const scrollYRef = useRef(0)
@@ -143,6 +141,8 @@ export function MathNotesPage() {
     model,
     source,
     setSourceState,
+    remoteConfig,
+    applyRemoteConfig,
     recognizing,
     pageVariables,
     evaluateEntriesNow,
@@ -380,153 +380,40 @@ export function MathNotesPage() {
     strokesRef.current = strokesRef.current.filter(s => !ids.has(s.id)); setSelected([]); pushAction({ type: 'erase', strokes: removed }); afterChange()
   }, [selected, afterChange])
 
-  // 桌面快捷键：撤销/重做、P/E/L/H 切工具、Delete/Backspace 删选区、Ctrl+D 复制选区、Space 临时抓手平移
-  const spacePrevToolRef = useRef<Tool | null>(null)
-  useEffect(() => {
-    const isInputFocused = (t: HTMLElement | null) =>
-      Boolean(t && (t.closest('input, textarea, select, [contenteditable="true"], math-field')))
-    const onKeyDown = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (isInputFocused(t) || e.isComposing) return
-      const k = e.key.toLowerCase()
-      if (e.ctrlKey || e.metaKey) {
-        if (k === 'z' && !e.shiftKey) undo()
-        else if ((k === 'z' && e.shiftKey) || k === 'y') redo()
-        else if (k === 'd' && selected.length) {
-          const sel = strokesRef.current.filter((s) => selected.includes(s.id))
-          if (!sel.length) return
-          const copies = transformStrokes(sel, new Set(selected), 15, 15).map((s) => ({ ...s, id: uid() }))
-          strokesRef.current = [...strokesRef.current, ...copies]
-          setSelected(copies.map((s) => s.id))
-          pushAction({ type: 'add', strokes: copies })
-          afterChange()
-        } else return
-        e.preventDefault()
-        e.stopPropagation()
-        return
-      }
-      if (e.altKey) return
-      if (e.code === 'Space' && !e.repeat) {
-        if (toolRef.current !== 'hand') {
-          spacePrevToolRef.current = toolRef.current
-          setTool('hand')
-        }
-        e.preventDefault()
-        return
-      }
-      if (k === 'p' || k === 'b') { setTool('pen'); setSelected([]) }
-      else if (k === 'e') { setTool('eraser'); setSelected([]) }
-      else if (k === 'l' || k === 's') { setTool('lasso'); setSelected([]) }
-      else if (k === 'h') { setTool('hand'); setSelected([]) }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) {
-        e.preventDefault()
-        deleteSelection()
-      } else if (e.key === 'Escape' && selected.length) {
-        setSelected([])
-      }
-    }
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && spacePrevToolRef.current) {
-        setTool(spacePrevToolRef.current)
-        spacePrevToolRef.current = null
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('keyup', onKeyUp, true)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('keyup', onKeyUp, true)
-    }
-  }, [undo, redo, selected, afterChange, deleteSelection])
+  useMathShortcuts({
+    toolRef,
+    strokesRef,
+    selected,
+    setTool,
+    setSelected,
+    pushAction,
+    afterChange,
+    undo,
+    redo,
+    deleteSelection,
+  })
 
   /* ---------- 答案浮层 ---------- */
 
   const overlay: OverlayItem[] = useMemo(() => {
     void version
-    const strokes = strokesRef.current
-    if (!strokes.length) return []
-    const h = estimateCharHeight(strokes)
-    const blocks = clusterStrokes(strokes, { charHeight: h })
-    const queue = queueRef.current
-    const worldViewW = viewW > 0 ? viewW / zoom : 0
-    const items: OverlayItem[] = []
-    const widths: number[] = []
-    for (const block of blocks) {
-      const res = resultsRef.current.get(block.key) ?? null
-      const failed = res ? undefined : queue?.failureOf(block.key)
-      const pending = !res && !failed
-      const blockStrokes = strokes.filter((s) => block.strokeIds.includes(s.id))
-      const blockHeight = estimateCharHeight(blockStrokes, h)
-      const column = columnRows(blockStrokes, blockHeight)
-      const eq = column ? null : detectTrailingEquals(blockStrokes, blockHeight)
-      const r = res?.result
-      const isAssigned = r?.kind === 'none' && Boolean(r.assigned)
-      const canCorrect = r?.kind === 'none' && !isAssigned && Boolean(eq || column)
-      const isMark = !r || r.kind === 'error' || canCorrect || isAssigned
-      const inline = r?.kind === 'inline' || (isMark && eq)
-      // 标记（? / ⚠ / 手动输入 / ✓=val）没有尾部等号时放在块右侧中线；放不下同样换到下方
-      const anchorEq = inline
-        ? eq
-        : isMark
-          ? { box: { ...block.box, maxX: block.box.maxX + 10 - h * 0.3 }, midY: (block.box.minY + block.box.maxY) / 2 }
-          : null
-      const fontSize = Math.round(Math.min(96, Math.max(18, blockHeight * 0.95)))
-      const measured = answerWidths.get(block.key)
-      const width = !r
-        ? failed
-          ? FAIL_MARK_WIDTH
-          : 92
-        : r.kind === 'error'
-          ? MARK_WIDTH
-          : isAssigned
-            ? Math.max(68, (r.assigned!.value.length + 4) * 9)
-            : (measured ?? estimateAnswerWidth(plainOf(r.text || r.latex), anchorEq ? fontSize : Math.round(fontSize * 0.75), r.alt))
-      const a = fitAnswer(block, anchorEq, blockHeight, { answerWidth: width, viewWidth: worldViewW, alignRight: Boolean(column) && !isMark })
-      const blockPenWidth = blockStrokes.reduce((sum, stroke) => sum + stroke.width, 0) / Math.max(1, blockStrokes.length)
-      const fontWeight = Math.max(400, Math.min(600, Math.round((blockPenWidth / blockHeight) * 3000 / 100) * 100 + 300))
-      widths.push(width)
-      items.push({
-        key: block.key,
-        block,
-        res,
-        failed,
-        pending,
-        x: a.x,
-        y: a.y,
-        fontSize: a.fontSize,
-        fontWeight,
-        canCorrect,
-        placement: a.placement,
-        maxWidth: a.maxWidth,
-      })
-    }
-
-    const laidOut = layoutOverlayItems(
-      items.map((it, idx) => ({
-        key: it.key,
-        block: it.block,
-        x: it.x,
-        y: it.y,
-        fontSize: it.fontSize,
-        placement: it.placement,
-        answerWidth: widths[idx],
-        hasChip: showLatex && Boolean(it.res),
-        chipWidth: it.res ? Math.min(280, Math.max(64, plainOf(normalizeLatex(it.res.edited ?? it.res.recognized)).length * 8 + 20)) : 0,
-      })),
-      worldViewW,
-    )
-    return items.map((it) => {
-      const pos = laidOut.get(it.key)
-      return pos ? { ...it, x: pos.x, y: pos.y, chipPos: pos.chipPos } : it
+    return computeOverlayItems({
+      strokes: strokesRef.current,
+      results: resultsRef.current,
+      failureOf: (key) => queueRef.current?.failureOf(key),
+      viewW,
+      zoom,
+      showLatex,
+      answerSizes,
     })
-  }, [version, viewW, zoom, showLatex, answerWidths, queueRef])
+  }, [version, viewW, zoom, showLatex, answerSizes, queueRef])
 
-  const onMeasure = useCallback((key: string, width: number) => {
-    setAnswerWidths((prev) => {
+  const onMeasure = useCallback((key: string, width: number, height: number) => {
+    setAnswerSizes((prev) => {
       const old = prev.get(key)
-      if (old != null && Math.abs(old - width) < 1) return prev
+      if (old?.width === width && old.height === height) return prev
       const next = new Map(prev)
-      next.set(key, width)
+      next.set(key, { width, height })
       // 只保留当前还在的块，避免无限增长
       if (next.size > 400) for (const k of [...next.keys()].slice(0, next.size - 400)) next.delete(k)
       return next
@@ -588,7 +475,7 @@ export function MathNotesPage() {
         const entries = nextBlocks.flatMap((b) => {
           if (b.key === newBlock.key) return [{ key: newBlock.key, latex: input }]
           const row = resultsRef.current.get(b.key)
-          if (!row || (row.edited == null && row.result.message?.includes('方程组未识别完整'))) return []
+          if (!row || !canEvaluateRecognition(row)) return []
           return [{ key: b.key, latex: row.edited ?? row.recognized }]
         })
         const evaluation = await evaluateEntriesNow(entries)
@@ -631,7 +518,7 @@ export function MathNotesPage() {
       const entries = blocks.flatMap((b) => {
         if (b.key === key) return [{ key, latex: input }]
         const row = resultsRef.current.get(b.key)
-        if (!row || (row.edited == null && row.result.message?.includes('方程组未识别完整'))) return []
+        if (!row || !canEvaluateRecognition(row)) return []
         return [{ key: b.key, latex: row.edited ?? row.recognized }]
       })
       const evaluation = await evaluateEntriesNow(entries)
@@ -669,7 +556,7 @@ export function MathNotesPage() {
       const entries = blocks.flatMap((b) => {
         if (b.key === key) return [{ key, latex: current.recognized }]
         const row = resultsRef.current.get(b.key)
-        if (!row || (row.edited == null && row.result.message?.includes('方程组未识别完整'))) return []
+        if (!row || !canEvaluateRecognition(row)) return []
         return [{ key: b.key, latex: row.edited ?? row.recognized }]
       })
       const evaluation = await evaluateEntriesNow(entries)
@@ -749,190 +636,28 @@ export function MathNotesPage() {
     toast(`已重命名为「${nextTitle}」`)
   }
 
-  const copyAllFormulas = async () => {
-    const blocks = clusterStrokes(strokesRef.current)
-    const lines: string[] = []
-    for (const block of blocks) {
-      const res = resultsRef.current.get(block.key)
-      if (!res) continue
-      const expr = normalizeLatex(res.edited ?? res.recognized)
-      const r = res.result
-      if (r.assigned) lines.push(`${r.assigned.name} = ${r.assigned.value}`)
-      else if (r.kind === 'error') lines.push(`${expr}  [错误: ${r.message ?? ''}]`)
-      else if (r.kind === 'none') lines.push(expr)
-      else {
-        const val = r.text || r.latex
-        const suffix = r.alt ? ` (≈ ${r.alt})` : ''
-        if (/=\s*$/.test(expr)) lines.push(`${expr} ${val}${suffix}`)
-        else lines.push(`${expr}  →  ${val}${suffix}`)
-      }
-    }
-    if (!lines.length) {
-      toast('本页还没有可复制的计算结果')
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'))
-      toast(`已复制 ${lines.length} 条算式与结果`)
-    } catch {
-      toast('剪贴板写入失败')
-    }
-  }
+  const copyAllFormulas = () => copyMathPageFormulas(strokesRef.current, resultsRef.current, toast)
 
-  const exportPagePng = async () => {
-    if (!strokesRef.current.length && !graphsRef.current.length) {
-      toast('当前页面为空，暂无内容可导出')
-      return
-    }
-    let box = strokesRef.current.reduce((acc, s) => unionBox(acc, strokeBox(s)), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity })
-    for (const g of graphsRef.current) {
-      box = unionBox(box, { minX: g.x, minY: g.y, maxX: g.x + g.width, maxY: g.y + g.height })
-    }
-    if (!Number.isFinite(box.minX)) return
-    const pad = 48
-    const extraRight = 220
-    const extraBottom = 90
-    const w = Math.max(480, Math.ceil(box.maxX - box.minX + pad * 2 + extraRight))
-    const h = Math.max(360, Math.ceil(box.maxY - box.minY + pad * 2 + extraBottom))
-    const scale = Math.min(3, Math.max(2, Math.floor(2800 / Math.max(w, h))))
-    const out = document.createElement('canvas')
-    out.width = w * scale
-    out.height = h * scale
-    const ctx = out.getContext('2d')
-    if (!ctx) return
-    ctx.scale(scale, scale)
-    const bg = cssVar('--canvas', '#ffffff')
-    const surface = cssVar('--surface', '#ffffff')
-    const outline = cssVar('--outline', '#cbd5e1')
-    const onSurface = cssVar('--on-surface', '#1d1d1f')
-    const onSurface2 = cssVar('--on-surface-2', '#64748b')
-    const primary = cssVar('--primary', '#2563eb')
-    ctx.fillStyle = bg
-    ctx.fillRect(0, 0, w, h)
-    // 绘制轻量网格背景
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)'
-    ctx.lineWidth = 1
-    for (let gx = 0; gx <= w; gx += GRID) {
-      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke()
-    }
-    for (let gy = 0; gy <= h; gy += GRID) {
-      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke()
-    }
-    ctx.save()
-    ctx.translate(pad - box.minX, pad - box.minY)
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    for (const s of strokesRef.current) {
-      const color = resolveStrokeColor(s.color)
-      ctx.strokeStyle = color
-      ctx.fillStyle = color
-      drawStroke(ctx, s)
-    }
-    // 将画布中已渲染的嵌入式函数图像一同绘制进导出 PNG
-    for (const g of graphsRef.current) {
-      ctx.save()
-      ctx.fillStyle = surface
-      ctx.strokeStyle = outline
-      ctx.lineWidth = 1.2
-      ctx.beginPath()
-      ctx.roundRect(g.x, g.y, g.width, g.height, 12)
-      ctx.fill()
-      ctx.stroke()
-      const headerH = 32
-      ctx.fillStyle = onSurface
-      ctx.font = '500 12px system-ui, sans-serif'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(g.expression.slice(0, 32), g.x + 10, g.y + headerH / 2, g.width - 20)
-      ctx.strokeStyle = outline
-      ctx.beginPath()
-      ctx.moveTo(g.x, g.y + headerH)
-      ctx.lineTo(g.x + g.width, g.y + headerH)
-      ctx.stroke()
-      const svgNode = overlayRef.current?.querySelector<SVGSVGElement>(`[data-graph-id="${g.id}"] svg`)
-      if (svgNode) {
-        try {
-          const rawSvg = new XMLSerializer()
-            .serializeToString(svgNode)
-            .replaceAll('var(--primary)', primary)
-            .replaceAll('var(--outline)', outline)
-            .replaceAll('var(--surface)', surface)
-            .replaceAll('var(--on-surface-2)', onSurface2)
-            .replaceAll('var(--on-surface)', onSurface)
-          const img = new Image()
-          const svgBlob = new Blob([rawSvg], { type: 'image/svg+xml;charset=utf-8' })
-          const svgUrl = URL.createObjectURL(svgBlob)
-          await new Promise<void>((resolve) => {
-            img.onload = () => {
-              ctx.drawImage(img, g.x + 2, g.y + headerH + 2, g.width - 4, g.height - headerH - 4)
-              URL.revokeObjectURL(svgUrl)
-              resolve()
-            }
-            img.onerror = () => {
-              URL.revokeObjectURL(svgUrl)
-              resolve()
-            }
-            img.src = svgUrl
-          })
-        } catch { /* 图像序列化失败时保留外框 */ }
-      }
-      ctx.restore()
-    }
-    // 绘制计算结果文字（带浅背景描边，在网格上依然清晰）
-    const isDark = document.documentElement.classList.contains('dark')
-    const ansColor = isDark ? '#FBBF24' : '#B45309'
-    ctx.textBaseline = 'middle'
-    for (const it of overlay) {
-      const r = it.res?.result
-      if (!r || r.kind === 'error' || (r.kind === 'none' && !r.assigned)) continue
-      const label = r.assigned ? `✓ = ${r.assigned.value}` : (r.text || plainOf(r.latex)) + (r.alt ? ` ≈ ${r.alt}` : '')
-      if (!label) continue
-      ctx.font = `${it.fontWeight ?? 500} ${it.fontSize}px ${HAND_FONT}`
-      const drawY = it.y
-      ctx.strokeStyle = bg
-      ctx.lineWidth = 4
-      ctx.lineJoin = 'round'
-      ctx.strokeText(label, it.x, drawY)
-      ctx.fillStyle = ansColor
-      ctx.fillText(label, it.x, drawY)
-    }
-    ctx.restore()
-    const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
-    if (!blob) {
-      toast('导出图片失败')
-      return
-    }
-    const safeTitle = (pageRef.current?.title || '手写计算').replace(/[\\/:*?"<>|]/g, '_')
-    try {
-      const saved = await saveBlob(blob, `${safeTitle}.png`)
-      toast(`已导出到${saved}`, openSavedAction())
-    } catch (err) {
-      if (!isSaveCancelled(err)) toast('导出图片失败')
-    }
-  }
+  const exportPagePng = () =>
+    exportMathPagePng({
+      title: pageRef.current?.title || '手写计算',
+      strokes: strokesRef.current,
+      graphs: graphsRef.current,
+      overlay,
+      overlayEl: overlayRef.current,
+      toast,
+    })
 
   /** 将本页已识别算式、变量与函数图像导出为 Markdown 笔记并存入文档库 */
-  const exportPageMarkdown = async () => {
-    const title = pageRef.current?.title || '手写计算'
-    const results = Array.from(resultsRef.current.values())
-    const md = buildMathNoteMarkdown({
-      title,
-      results,
+  const exportPageMarkdown = () =>
+    exportMathPageMarkdown({
+      title: pageRef.current?.title || '手写计算',
+      results: Array.from(resultsRef.current.values()),
       variables: pageVariables,
       graphs: graphsRef.current,
-      exportedAt: fmtDateTime(new Date()),
+      toast,
+      onOpenDoc: (docId) => navigate(`/docs/${docId}`),
     })
-    const safeTitle = title.replace(/[\\/:*?"<>|]/g, '_').trim() || '手写计算'
-    try {
-      const file = new File([md], `${safeTitle}.md`, { type: 'text/markdown' })
-      const { doc, duplicated } = await importDoc(file)
-      toast(duplicated ? `文档库已存在相同笔记《${doc.title}》` : `已存入文档库《${doc.title}》`, {
-        label: '立即阅读',
-        run: () => navigate(`/docs/${doc.id}`),
-      })
-    } catch {
-      toast('导出 Markdown 失败，请重试')
-    }
-  }
 
   /* ---------- 视图 ---------- */
 
@@ -1005,129 +730,57 @@ export function MathNotesPage() {
         onOpenDelete={() => setDeleteOpen(true)}
       />
 
-      {/* 画布 */}
-      <div
-        ref={containerRef}
-        className="relative flex-1 overflow-hidden select-none"
-        style={{
-          backgroundImage:
-            'linear-gradient(color-mix(in srgb, var(--outline) 55%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--outline) 55%, transparent) 1px, transparent 1px)',
-          backgroundSize: `${GRID * zoom}px ${GRID * zoom}px`,
+      <MathCanvasStage
+        containerRef={containerRef}
+        canvasRef={canvasRef}
+        overlayRef={overlayRef}
+        strokesRef={strokesRef}
+        graphsRef={graphsRef}
+        resultsRef={resultsRef}
+        graphDrag={graphDrag}
+        selectionDrag={selectionDrag}
+        pageId={pageId}
+        zoom={zoom}
+        tool={tool}
+        showLatex={showLatex}
+        resultMode={resultMode}
+        revealed={revealed}
+        overlay={overlay}
+        selected={selected}
+        selectionBox={selectionBox}
+        penLocked={penLocked}
+        varList={varList}
+        model={model}
+        percent={percent}
+        recognizing={recognizing}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerEnd={onPointerEnd}
+        onReveal={(key) => setRevealed((previous) => new Set(previous).add(key))}
+        onEditBlock={(key) => setEditing(key)}
+        onRetryBlock={retryBlock}
+        onManualBlock={openManual}
+        onMeasure={onMeasure}
+        pushAction={pushAction}
+        afterChange={afterChange}
+        bump={bump}
+        markEdited={markEdited}
+        plotFunction={plotFunction}
+        onOpenPlot={(graph, expression) => {
+          setPlotInput(expression)
+          setPlotSource(graph.sourceKey)
+          setPlotGraphId(graph.id)
+          setPlotOpen(true)
         }}
-      >
-        <TopProgressLine
-          active={model.phase === 'loading'}
-          progress={model.phase === 'loading' && model.ratio >= 0 ? model.ratio : null}
-          label="下载手写识别模型"
-        />
-        <canvas
-          ref={canvasRef}
-          className={`absolute inset-0 touch-none ${tool === 'eraser' ? 'cursor-cell' : tool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerEnd}
-          onPointerCancel={onPointerEnd}
-          onLostPointerCapture={onPointerEnd}
-          onContextMenu={(e) => e.preventDefault()}
-        />
-        {/* 答案层：世界坐标，随滚动与缩放整体变换；只有答案本身可点 */}
-        <div ref={overlayRef} className="absolute inset-0 pointer-events-none" style={{ transformOrigin: '0 0' }} aria-live="polite">
-          {overlay.map((it) => (
-            <OverlayAnswer
-              key={it.key}
-              item={it}
-              showLatex={showLatex}
-              mode={resultMode}
-              revealed={revealed.has(it.key)}
-              onReveal={() => setRevealed((previous) => new Set(previous).add(it.key))}
-              onOpen={() => setEditing(it.key)}
-              onRetry={() => retryBlock(it.key)}
-              onManual={() => openManual(it.key)}
-              onMeasure={onMeasure}
-            />
-          ))}
-          <EmbeddedGraphLayer
-            graphs={graphsRef.current}
-            graphsRef={graphsRef}
-            resultsRef={resultsRef}
-            graphDrag={graphDrag}
-            zoom={zoom}
-            pushAction={pushAction}
-            bump={bump}
-            markEdited={markEdited}
-            plot={plotFunction}
-            onOpenPlot={(graph, expression) => {
-              setPlotInput(expression)
-              setPlotSource(graph.sourceKey)
-              setPlotGraphId(graph.id)
-              setPlotOpen(true)
-            }}
-          />
-          {selectionBox && tool === 'lasso' && (
-            <LassoSelectionOverlay
-              selectionBox={selectionBox}
-              strokesRef={strokesRef}
-              selectionDrag={selectionDrag}
-              selected={selected}
-              zoom={zoom}
-              pushAction={pushAction}
-              afterChange={afterChange}
-              bump={bump}
-              onScale={changeSelection}
-              onCopy={copySelection}
-              onDelete={deleteSelection}
-            />
-          )}
-        </div>
-
-        {penLocked && (
-          <button
-            type="button"
-            onClick={unlockFinger}
-            aria-label="允许手指书写"
-            className="md:hidden absolute top-2.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center h-8 px-3 rounded-full border border-primary/40 bg-surface text-primary text-xs font-medium shadow-sm whitespace-nowrap cursor-pointer"
-          >
-            允许手指书写
-          </button>
-        )}
-
-        {varList.length > 0 && (
-          <div
-            aria-label="当前页已定义变量"
-            className="absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1 max-w-[calc(100%-1.25rem)] pointer-events-none"
-          >
-            {varList.map(([name, val]) => (
-              <span
-                key={name}
-                className="inline-flex items-center rounded-full border border-ok/35 bg-surface px-2 py-0.5 text-[11px] font-medium text-ok shadow-xs tabular-nums"
-              >
-                {name} = {Number(val.toPrecision(6))}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {!strokesRef.current.length && pageId && (
-          <div className="absolute inset-x-0 top-[28%] text-center pointer-events-none px-6 flex flex-col items-center">
-            <p className="text-[15px] font-medium text-on-surface-2" style={{ fontFamily: HAND_FONT }}>
-              在任意位置写下算式，写完「=」就有答案
-            </p>
-            <p className="text-[12px] text-on-surface-2/80 mt-2 leading-relaxed">
-              方程、方程组、不等式不写等号也可自动计算 · 用笔来回涂抹即可快速擦除 · 双指可平移缩放 · 点答案可纠错或绘图
-            </p>
-          </div>
-        )}
-
-        <ModelStatusBanner
-          model={model}
-          percent={percent}
-          recognizing={recognizing}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onDownloadModel={() => void loadModel()}
-          onRetryModel={() => void loadModel({ fresh: true })}
-          onNewFormula={openNewManualFormula}
-        />
-      </div>
+        onScaleSelection={changeSelection}
+        onCopySelection={copySelection}
+        onDeleteSelection={deleteSelection}
+        onUnlockFinger={unlockFinger}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onDownloadModel={() => void loadModel()}
+        onRetryModel={() => void loadModel({ fresh: true })}
+        onNewFormula={openNewManualFormula}
+      />
 
       <MathNotesDialogs
         editingBlock={editingBlock}
@@ -1208,6 +861,8 @@ export function MathNotesPage() {
         source={source}
         onSourceChange={setSourceState}
         onApplySource={(cfg) => void applySource(cfg)}
+        remoteConfig={remoteConfig}
+        onRemoteConfigChange={applyRemoteConfig}
         resultMode={resultMode}
         onResultModeChange={(value) => {
           setResultMode(value)

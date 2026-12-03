@@ -12,7 +12,7 @@ const { read, list, pick, write, adjacent, setLinked, openLinked, win, closeHand
   win: { setTitle: vi.fn(async () => {}), destroy: vi.fn(async () => {}), onCloseRequested: vi.fn() },
   closeHandler: { current: null as null | ((event: { preventDefault: () => void }) => void) },
 }))
-vi.mock('@/lib/native', () => ({ isTauri: () => true }))
+vi.mock('@/lib/native', () => ({ isTauri: () => true, isMainWindow: () => true }))
 vi.mock('@/shared/theme', () => ({ useThemeEffect: () => {} }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }))
 vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, navigate: adjacent, linkedFolders: async () => [], setLinked, openLinked } }))

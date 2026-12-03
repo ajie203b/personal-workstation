@@ -76,20 +76,20 @@ export function ReaderToolbar({
     <header
       className={cn(
         'glass relative z-30 shrink-0 flex items-center gap-1 sm:gap-2 px-2.5 md:px-4 border-b border-outline/70 overflow-hidden',
-        'transition-[height,opacity] duration-300 ease-standard',
+        'transition-[height,opacity] duration-[var(--dur-3)] ease-standard',
         chromeHidden ? 'h-0 opacity-0 border-transparent pointer-events-none' : 'h-14 opacity-100',
       )}
     >
       <button
         onClick={onBack}
         aria-label="返回文档库"
-        className="grid place-items-center shrink-0 size-11 rounded-[10px] md:rounded-[12px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
+        className="grid place-items-center shrink-0 size-11 rounded-sm md:rounded-md text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
       >
-        <ArrowLeft size={19} />
+        <ArrowLeft size={20} />
       </button>
       <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-semibold truncate leading-tight">{doc.title}</p>
-        <p className="text-[11px] text-on-surface-2 leading-tight truncate">
+        <p className="text-base font-semibold truncate leading-tight">{doc.title}</p>
+        <p className="text-xs text-on-surface-2 leading-tight truncate">
           {doc.kind === 'pdf'
             ? (numPages ? `PDF · ${numPages} 页` : 'PDF')
             : doc.kind === 'pptx'
@@ -108,47 +108,47 @@ export function ReaderToolbar({
             type="button"
             aria-label="更多文档操作"
             title="更多"
-            className="sm:hidden grid place-items-center shrink-0 size-11 rounded-[10px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
+            className="sm:hidden grid place-items-center shrink-0 size-11 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
           >
-            <MoreHorizontal size={18} />
+            <MoreHorizontal size={20} />
           </button>
         </DropdownMenuTrigger>
         <MenuContent>
           <MenuItem active={findOpen} onSelect={onToggleFind}>
-            <Search size={15} /> 页内查找
+            <Search size={16} /> 页内查找
           </MenuItem>
           <MenuItem onSelect={onBookmark}>
-            <BookmarkPlus size={15} /> 添加书签
+            <BookmarkPlus size={16} /> 添加书签
           </MenuItem>
           {doc.kind === 'md' && (
             <MenuItem onSelect={onEdit}>
-              <PenLine size={15} /> 继续写作
+              <PenLine size={16} /> 继续写作
             </MenuItem>
           )}
           {doc.kind === 'md' && (
             <MenuItem onSelect={onShare}>
-              <Share2 size={15} /> 分享 / 导出
+              <Share2 size={16} /> 分享 / 导出
             </MenuItem>
           )}
           {doc.kind === 'pdf' && (
             <MenuItem active={shotMode} onSelect={onToggleShot}>
-              <Crop size={15} /> {shotMode ? '退出截图模式' : '区域截图批注'}
+              <Crop size={16} /> {shotMode ? '退出截图模式' : '区域截图批注'}
             </MenuItem>
           )}
           {hasAnnotations && (
             <>
               <MenuSeparator />
               <MenuItem onSelect={onExportNotes}>
-                <BookDown size={15} /> 导出批注到文档库
+                <BookDown size={16} /> 导出批注到文档库
               </MenuItem>
               {onExportMdFile && (
                 <MenuItem onSelect={onExportMdFile}>
-                  <FileDown size={15} /> 导出批注 .md 文件
+                  <FileDown size={16} /> 导出批注 .md 文件
                 </MenuItem>
               )}
               {doc.kind === 'pdf' && onExportAnnotatedPdf && (
                 <MenuItem onSelect={onExportAnnotatedPdf}>
-                  <FileDown size={15} /> 导出带批注 PDF
+                  <FileDown size={16} /> 导出带批注 PDF
                 </MenuItem>
               )}
             </>
@@ -156,28 +156,28 @@ export function ReaderToolbar({
           {(onOpenCitation || onOpenInTool) && (
             <>
               <MenuSeparator />
-              {onOpenCitation && <MenuItem onSelect={onOpenCitation}><Quote size={15} /> 引用…</MenuItem>}
-              {onOpenInTool && <MenuItem onSelect={onOpenInTool.run}><Wrench size={15} /> {onOpenInTool.label}</MenuItem>}
+              {onOpenCitation && <MenuItem onSelect={onOpenCitation}><Quote size={16} /> 引用…</MenuItem>}
+              {onOpenInTool && <MenuItem onSelect={onOpenInTool.run}><Wrench size={16} /> {onOpenInTool.label}</MenuItem>}
             </>
           )}
         </MenuContent>
       </DropdownMenu>
 
-      <IconBtn label="页内查找 (Ctrl+F)" active={findOpen} className="hidden sm:grid" onClick={onToggleFind}><Search size={18} /></IconBtn>
-      <IconBtn label="添加书签" className="hidden sm:grid" onClick={onBookmark}><BookmarkPlus size={18} /></IconBtn>
+      <IconBtn label="页内查找 (Ctrl+F)" active={findOpen} className="hidden sm:grid" onClick={onToggleFind}><Search size={20} /></IconBtn>
+      <IconBtn label="添加书签" className="hidden sm:grid" onClick={onBookmark}><BookmarkPlus size={20} /></IconBtn>
       {doc.kind === 'md' && (
         <IconBtn label="继续写作" className="hidden sm:grid" onClick={onEdit}>
-          <PenLine size={18} />
+          <PenLine size={20} />
         </IconBtn>
       )}
       {doc.kind === 'md' && (
         <IconBtn label="分享 / 导出 Markdown" className="hidden sm:grid" onClick={onShare}>
-          <Share2 size={18} />
+          <Share2 size={20} />
         </IconBtn>
       )}
       {doc.kind === 'pdf' && (
         <IconBtn label={shotMode ? '退出截图模式' : '区域截图批注（拖拽框选）'} className="hidden sm:grid" active={shotMode} onClick={onToggleShot}>
-          <Crop size={18} />
+          <Crop size={20} />
         </IconBtn>
       )}
       {(hasAnnotations || onOpenCitation || onOpenInTool) && (
@@ -187,22 +187,22 @@ export function ReaderToolbar({
               type="button"
               aria-label="导出与工具"
               title="导出、引用与工具处理"
-              className="hidden sm:grid place-items-center shrink-0 size-11 rounded-[10px] md:rounded-[12px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
+              className="hidden sm:grid place-items-center shrink-0 size-11 rounded-sm md:rounded-md text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
             >
-              <BookDown size={18} />
+              <BookDown size={20} />
             </button>
           </DropdownMenuTrigger>
           <MenuContent>
-            {hasAnnotations && <MenuItem onSelect={onExportNotes}><BookDown size={15} /> 导出批注到文档库</MenuItem>}
-            {hasAnnotations && onExportMdFile && <MenuItem onSelect={onExportMdFile}><FileDown size={15} /> 导出批注 .md 文件</MenuItem>}
+            {hasAnnotations && <MenuItem onSelect={onExportNotes}><BookDown size={16} /> 导出批注到文档库</MenuItem>}
+            {hasAnnotations && onExportMdFile && <MenuItem onSelect={onExportMdFile}><FileDown size={16} /> 导出批注 .md 文件</MenuItem>}
             {doc.kind === 'pdf' && hasAnnotations && onExportAnnotatedPdf && (
-              <MenuItem onSelect={onExportAnnotatedPdf}><FileDown size={15} /> 导出带批注 PDF</MenuItem>
+              <MenuItem onSelect={onExportAnnotatedPdf}><FileDown size={16} /> 导出带批注 PDF</MenuItem>
             )}
-            {onOpenCitation && <MenuItem onSelect={onOpenCitation}><Quote size={15} /> 引用…</MenuItem>}
+            {onOpenCitation && <MenuItem onSelect={onOpenCitation}><Quote size={16} /> 引用…</MenuItem>}
             {onOpenInTool && (
               <>
                 {(hasAnnotations || onOpenCitation) && <MenuSeparator />}
-                <MenuItem onSelect={onOpenInTool.run}><Wrench size={15} /> {onOpenInTool.label}</MenuItem>
+                <MenuItem onSelect={onOpenInTool.run}><Wrench size={16} /> {onOpenInTool.label}</MenuItem>
               </>
             )}
           </MenuContent>
@@ -211,7 +211,7 @@ export function ReaderToolbar({
 
       {/* 排版设置（弹层） */}
       <div className="relative">
-        <IconBtn label="排版设置" active={showSettings} aria-expanded={showSettings} aria-controls="reader-settings" aria-haspopup="dialog" onClick={onToggleSettings}><Settings2 size={18} /></IconBtn>
+        <IconBtn label="排版设置" active={showSettings} aria-expanded={showSettings} aria-controls="reader-settings" aria-haspopup="dialog" onClick={onToggleSettings}><Settings2 size={20} /></IconBtn>
         {showSettings && (
           <ReaderSettingsPanel
             doc={doc}
@@ -230,7 +230,7 @@ export function ReaderToolbar({
         className="hidden lg:grid"
         onClick={() => onTogglePanel('left')}
       >
-        <PanelLeft size={18} />
+        <PanelLeft size={20} />
       </IconBtn>
       <IconBtn
         label={rightCollapsed ? '展开批注栏' : '收起批注栏'}
@@ -238,10 +238,10 @@ export function ReaderToolbar({
         className="hidden xl:grid"
         onClick={() => onTogglePanel('right')}
       >
-        <PanelRight size={18} />
+        <PanelRight size={20} />
       </IconBtn>
-      <IconBtn label="目录与高亮" className="lg:hidden" active={mobilePanel === 'toc'} onClick={() => onOpenMobilePanel('toc')}><List size={18} /></IconBtn>
-      <IconBtn label="批注与反链" className="xl:hidden" active={mobilePanel === 'anns'} onClick={() => onOpenMobilePanel('anns')}><MessageSquareText size={18} /></IconBtn>
+      <IconBtn label="目录与高亮" className="lg:hidden" active={mobilePanel === 'toc'} onClick={() => onOpenMobilePanel('toc')}><List size={20} /></IconBtn>
+      <IconBtn label="批注与反链" className="xl:hidden" active={mobilePanel === 'anns'} onClick={() => onOpenMobilePanel('anns')}><MessageSquareText size={20} /></IconBtn>
     </header>
   )
 }

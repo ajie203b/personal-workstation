@@ -62,6 +62,16 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v
 }
 
+export function cropCutsOffFace(crop: CropBox, points: FacePoints): boolean {
+  const { leftEye, rightEye } = points
+  const eyeY = (leftEye.y + rightEye.y) / 2
+  const eyeDistance = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y)
+  const chin = points.chin ?? { x: (leftEye.x + rightEye.x) / 2, y: eyeY + eyeDistance * EYE_TO_CHIN_RATIO }
+  return [leftEye, rightEye, chin, ...(points.top ? [points.top] : [])].some(point =>
+    point.x < crop.x || point.x > crop.x + crop.width || point.y < crop.y || point.y > crop.y + crop.height,
+  )
+}
+
 /**
  * 矩形收进图内：先整体缩小到能放下（保比例），再平移夹到 [0, 图宽/高]。
  * 图比框还小的极端情况退化成整图，不会出现负宽高。

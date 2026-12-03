@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Clock3, Flag, Hash, Plus, Repeat, Target, Timer } from 'lucide-react'
 import { inferTier, parseQuickAdd, parseSummary } from '@/lib/nlp'
 import { addTask } from '@/db/tasks'
-import { fmtDue } from '@/lib/date'
+import { fmtDue, fmtStartAt } from '@/lib/date'
 import { repeatLabel } from '@/lib/repeat'
-import { PRIORITY_VAR, type Tier } from '@/db/db'
+import { PRIORITY_LABEL, PRIORITY_VAR, type Tier } from '@/db/db'
 import { cn } from '@/lib/cn'
 import { useUi } from '@/stores/ui'
 import { Button } from '@/shared/ui/Button'
+import { segmentQuickAddTokens, type QuickAddSegment } from './quickAddHighlight'
 
 interface Props {
   defaultTier?: Tier
@@ -23,9 +24,11 @@ interface Props {
 export function QuickAdd({ defaultTier = 'anytime', todayContext = false, placeholder }: Props) {
   const [value, setValue] = useState('')
   const [saving, setSaving] = useState(false)
+  const [composing, setComposing] = useState(false)
   const savingRef = useRef(false)
   const toast = useUi(s => s.toast)
   const inputRef = useRef<HTMLInputElement>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const onFocus = () => inputRef.current?.focus()
@@ -35,7 +38,16 @@ export function QuickAdd({ defaultTier = 'anytime', todayContext = false, placeh
 
   const parsed = parseQuickAdd(value)
   const chips = value.trim() ? parseSummary(parsed) : []
+  const clock = parsed.repeatTimes?.join(' / ') ?? parsed.dueTime
   const hasContent = value.trim().length > 0
+  const segments = useMemo(() => segmentQuickAddTokens(value), [value])
+  const showHighlight = !composing && !saving && value.length > 0 && segments.some((s) => s.kind !== 'plain')
+
+  const syncScroll = () => {
+    if (mirrorRef.current && inputRef.current) {
+      mirrorRef.current.scrollLeft = inputRef.current.scrollLeft
+    }
+  }
 
   const submit = async () => {
     if (!hasContent || savingRef.current) return
@@ -84,32 +96,60 @@ export function QuickAdd({ defaultTier = 'anytime', todayContext = false, placeh
           aria-hidden
           className="grid place-items-center size-7 rounded-full bg-primary-soft/85 text-primary shrink-0"
         >
-          <Plus size={15} strokeWidth={2.3} />
+          <Plus size={16} strokeWidth={2.3} />
         </span>
-        <input
-          ref={inputRef}
-          id="quick-add-input"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            // 显式处理 Enter（比依赖表单隐式提交更可靠），跳过输入法合成态
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              void submit()
-              return
-            }
-            // ↓ 交棒给下方列表的键盘流
-            if (e.key === 'ArrowDown') {
-              e.preventDefault()
-              e.currentTarget.blur()
-              window.dispatchEvent(new CustomEvent('ws:list-enter', { detail: { dir: 1 } }))
-            }
-          }}
-          enterKeyHint="done"
-          aria-label="快速添加任务"
-          placeholder={placeholder ?? '添加任务…（明天14:00 交报告 P1 #工作）'}
-          className="flex-1 min-w-0 bg-transparent outline-none text-[15px] placeholder:text-on-surface-2/70"
-        />
+        <div className="relative flex-1 min-w-0">
+          {showHighlight && (
+            <div
+              ref={mirrorRef}
+              aria-hidden
+              data-quickadd-highlight
+              className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre text-base leading-normal select-none"
+            >
+              {segments.map((seg, idx) => (
+                <InlineToken key={idx} segment={seg} />
+              ))}
+            </div>
+          )}
+          <input
+            ref={inputRef}
+            id="quick-add-input"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value)
+              requestAnimationFrame(syncScroll)
+            }}
+            onScroll={syncScroll}
+            onKeyUp={syncScroll}
+            onClick={syncScroll}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => {
+              setComposing(false)
+              requestAnimationFrame(syncScroll)
+            }}
+            onKeyDown={(e) => {
+              // 显式处理 Enter（比依赖表单隐式提交更可靠），跳过输入法合成态
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void submit()
+                return
+              }
+              // ↓ 交棒给下方列表的键盘流
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                e.currentTarget.blur()
+                window.dispatchEvent(new CustomEvent('ws:list-enter', { detail: { dir: 1 } }))
+              }
+            }}
+            enterKeyHint="done"
+            aria-label="快速添加任务"
+            placeholder={placeholder ?? '添加任务…（明天14:00 交报告 P1 #工作）'}
+            className={cn(
+              'relative w-full bg-transparent outline-none text-base leading-normal placeholder:text-on-surface-2/80',
+              showHighlight && 'text-transparent caret-on-surface selection:bg-primary/25 selection:text-transparent',
+            )}
+          />
+        </div>
         <Button
           type="submit"
           variant="primary"
@@ -121,17 +161,18 @@ export function QuickAdd({ defaultTier = 'anytime', todayContext = false, placeh
         </Button>
       </div>
       {chips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-          <span className="text-[11px] text-on-surface-2 mr-0.5">识别到</span>
-          {parsed.due && <PreviewChip icon={CalendarDays} text={fmtDue(parsed.due, parsed.dueTime).text} />}
-          {!parsed.due && parsed.dueTime && <PreviewChip icon={Clock3} text={parsed.dueTime} />}
+        <div className="flex flex-wrap items-center gap-1.5 mt-2.5" aria-live="polite">
+          <span className="text-xs text-on-surface-2 mr-0.5">识别到</span>
+          {parsed.due && <PreviewChip icon={CalendarDays} text={fmtDue(parsed.due, clock).text} />}
+          {!parsed.due && clock && <PreviewChip icon={Clock3} text={clock} />}
+          {parsed.startAt != null && <PreviewChip icon={Clock3} text={`开始 ${fmtStartAt(parsed.startAt)}`} />}
           {parsed.repeat && <PreviewChip icon={Repeat} text={repeatLabel(parsed.repeat, { days: parsed.repeatDays, monthDay: parsed.repeatMonthDay })} />}
           {parsed.repeatCount != null && parsed.repeatCount > 1 && <PreviewChip icon={Target} text={`${parsed.repeatCount} 次`} />}
           {parsed.estimateMinutes != null && <PreviewChip icon={Timer} text={`约 ${parsed.estimateMinutes} 分钟`} />}
           {parsed.priority != null && (
             <PreviewChip
               icon={Flag}
-              text={`P${parsed.priority}`}
+              text={PRIORITY_LABEL[parsed.priority]}
               color={PRIORITY_VAR[parsed.priority]}
             />
           )}
@@ -141,6 +182,37 @@ export function QuickAdd({ defaultTier = 'anytime', todayContext = false, placeh
         </div>
       )}
     </form>
+  )
+}
+
+function InlineToken({ segment }: { segment: QuickAddSegment }) {
+  if (segment.kind === 'plain') {
+    return <span className="text-on-surface">{segment.text}</span>
+  }
+  if (segment.kind === 'priority' && segment.priority != null) {
+    const color = PRIORITY_VAR[segment.priority]
+    return (
+      <span
+        data-token="priority"
+        className="rounded-xs"
+        style={{ background: `color-mix(in srgb, ${color} 15%, transparent)`, color }}
+      >
+        {segment.text}
+      </span>
+    )
+  }
+  const cls =
+    segment.kind === 'date' || segment.kind === 'time'
+      ? 'rounded-xs bg-primary-soft text-primary'
+      : segment.kind === 'repeat'
+        ? 'rounded-xs bg-ok/14 text-ok'
+        : segment.kind === 'duration'
+          ? 'rounded-xs bg-answer-soft text-answer'
+          : 'rounded-xs bg-surface-3 text-on-surface'
+  return (
+    <span data-token={segment.kind} className={cls}>
+      {segment.text}
+    </span>
   )
 }
 
@@ -156,7 +228,7 @@ function PreviewChip({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 h-6 px-2 rounded-full text-[12px]',
+        'inline-flex items-center gap-1 h-6 px-2 rounded-full text-xs',
         !color && 'bg-surface-3 text-on-surface-2',
       )}
       style={color ? { background: `color-mix(in srgb, ${color} 14%, transparent)`, color } : undefined}

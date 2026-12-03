@@ -1,4 +1,4 @@
-import { addDays, format } from 'date-fns'
+import { addLocalDays, parseDateStr, toDateStr } from './date'
 
 export type RepeatKind = 'daily' | 'weekly' | 'weekdays' | 'monthly'
 
@@ -25,19 +25,6 @@ export function repeatLabel(kind: RepeatKind, sched: RepeatSchedule = {}): strin
   return '每周'
 }
 
-function addDaysLocal(d: Date, n: number): Date {
-  return addDays(d, n)
-}
-
-function parseLocalDate(dateStr: string): Date {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  return new Date(y, (m ?? 1) - 1, d ?? 1)
-}
-
-function toDateStr(d: Date): string {
-  return format(d, 'yyyy-MM-dd')
-}
-
 /** 某年某月的天数 */
 function daysInMonth(y: number, m: number): number {
   return new Date(y, m + 1, 0).getDate()
@@ -61,8 +48,8 @@ export function nextDueForRepeat(
   sched: RepeatSchedule = {},
 ): string {
   if (repeat === 'monthly') {
-    const day = sched.monthDay ?? parseLocalDate(due ?? today).getDate()
-    const ref = parseLocalDate(due ?? today)
+    const ref = parseDateStr(due ?? today)
+    const day = sched.monthDay ?? ref.getDate()
     let y = ref.getFullYear()
     let m = ref.getMonth()
     for (let i = 0; i < 36; i++) {
@@ -78,24 +65,24 @@ export function nextDueForRepeat(
   if (repeat === 'weekly' && sched.days?.length) {
     const days = [...new Set(sched.days)].sort((a, b) => a - b)
     const startBase = due && due > today ? due : today
-    let d = addDaysLocal(parseLocalDate(startBase), 1)
+    let d = addLocalDays(parseDateStr(startBase), 1)
     for (let i = 0; i < 14; i++) {
       const s = toDateStr(d)
       if (s > today && days.includes(d.getDay())) return s
-      d = addDaysLocal(d, 1)
+      d = addLocalDays(d, 1)
     }
     return addDaysStrSafe(today, 7)
   }
 
   const step = repeat === 'weekly' ? 7 : 1
-  let next = addDaysLocal(parseLocalDate(due ?? today), step)
-  while (toDateStr(next) <= today) next = addDaysLocal(next, step)
+  let next = addLocalDays(parseDateStr(due ?? today), step)
+  while (toDateStr(next) <= today) next = addLocalDays(next, step)
   if (repeat === 'weekdays') {
-    while (next.getDay() === 0 || next.getDay() === 6) next = addDaysLocal(next, 1)
+    while (next.getDay() === 0 || next.getDay() === 6) next = addLocalDays(next, 1)
   }
   return toDateStr(next)
 }
 
 function addDaysStrSafe(from: string, n: number): string {
-  return toDateStr(addDaysLocal(parseLocalDate(from), n))
+  return toDateStr(addLocalDays(parseDateStr(from), n))
 }

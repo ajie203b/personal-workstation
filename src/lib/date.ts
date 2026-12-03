@@ -1,10 +1,8 @@
-import { addDays, format, startOfWeek } from 'date-fns'
-
 export const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
 
 /** 本地时区的 YYYY-MM-DD */
 export function todayStr(): string {
-  return format(new Date(), 'yyyy-MM-dd')
+  return toDateStr(new Date())
 }
 
 /**
@@ -38,7 +36,21 @@ export function futureReason(
 }
 
 export function toDateStr(d: Date): string {
-  return format(d, 'yyyy-MM-dd')
+  if (!Number.isFinite(d.getTime())) throw new RangeError('日期无效')
+  const year = d.getFullYear()
+  return `${String(year > 0 ? year : 1 - year).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export function addLocalDays(date: Date, days: number): Date {
+  const result = new Date(date)
+  if (days) result.setDate(result.getDate() + days)
+  return result
+}
+
+function mondayOf(date: Date): Date {
+  const monday = addLocalDays(date, -((date.getDay() + 6) % 7))
+  monday.setHours(0, 0, 0, 0)
+  return monday
 }
 
 /** '2026-10-02' → Date（本地时区当天 0 点） */
@@ -106,12 +118,11 @@ export function fmtDue(due: string, time?: string | null): DueLabel {
   if (diff === 1) return { text: `明天${t}`, overdue: false, isToday: false }
   if (diff === -1) return { text: `昨天${t}`, overdue: true, isToday: false }
   if (diff < 0) return { text: `逾期${-diff}天${t}`, overdue: true, isToday: false }
-  if (diff <= 6) {
+  if (due < toDateStr(addLocalDays(mondayOf(new Date()), 7))) {
     const wd = WEEKDAY_CN[parseDateStr(due).getDay()]
     return { text: `${wd}${t}`, overdue: false, isToday: false }
   }
-  const d = parseDateStr(due)
-  return { text: `${d.getMonth() + 1}月${d.getDate()}日${t}`, overdue: false, isToday: false }
+  return { text: `${fmtListDate(due)}${t}`, overdue: false, isToday: false }
 }
 
 export function fmtWeekdayLong(d: Date = new Date()): string {
@@ -131,12 +142,12 @@ export function fmtStartAt(ts: number): string {
 /** 本周（周一起）完成数 */
 export function isThisWeek(ts: number): boolean {
   const now = new Date()
-  const weekStart = startOfWeek(now, { weekStartsOn: 1 })
+  const weekStart = mondayOf(now)
   return ts >= weekStart.getTime() && ts <= now.getTime() + 86400000
 }
 
 export function addDaysStr(n: number, from: Date = new Date()): string {
-  return toDateStr(addDays(from, n))
+  return toDateStr(addLocalDays(from, n))
 }
 
 /**
@@ -148,11 +159,11 @@ export function addDaysStr(n: number, from: Date = new Date()): string {
 export function nextWeekday(target: number, weeksAhead = 0): string {
   const today = new Date()
   if (weeksAhead === 0) {
-    return toDateStr(addDays(today, (target - today.getDay() + 7) % 7))
+    return toDateStr(addLocalDays(today, (target - today.getDay() + 7) % 7))
   }
-  const monday = startOfWeek(today, { weekStartsOn: 1 })
+  const monday = mondayOf(today)
   const fromMonday = (target - 1 + 7) % 7 // 周一=0 … 周日=6
-  return toDateStr(addDays(monday, weeksAhead * 7 + fromMonday))
+  return toDateStr(addLocalDays(monday, weeksAhead * 7 + fromMonday))
 }
 
 export const CN_NUM: Record<string, number> = {

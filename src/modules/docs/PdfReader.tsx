@@ -557,7 +557,6 @@ export function PdfReader({
       return kept.length === current.size ? current : new Set(kept)
     })
   }, [lo, hi])
-  const dark = settings.theme === 'night' || settings.theme === 'dusk'
 
   const scrollToPdfPage = useCallback((pageNumber: number) => {
     const container = scrollRef.current
@@ -620,17 +619,17 @@ export function PdfReader({
       {loadError && (
         <div className="h-full grid place-items-center px-6">
           <div className="max-w-sm text-center">
-            <p className="text-[15px] font-semibold">这份 PDF 打不开</p>
-            <p className="text-[13px] text-on-surface-2 mt-1.5 leading-relaxed">{loadError}</p>
+            <p className="text-base font-semibold">这份 PDF 打不开</p>
+            <p className="text-caption text-on-surface-2 mt-1.5 leading-relaxed">{loadError}</p>
             <div className="flex items-center justify-center gap-2 mt-4">
               <button
                 type="button"
                 onClick={() => { setLoadError(null); setLoadPct(0); setData(null); setReloadKey((k) => k + 1) }}
-                className="h-9 px-4 rounded-[10px] bg-primary text-on-primary text-[13px] font-medium cursor-pointer"
+                className="h-9 px-4 rounded-sm bg-primary text-on-primary text-caption font-medium cursor-pointer"
               >
                 重试
               </button>
-              <Link to="/docs" className="h-9 px-4 rounded-[10px] border border-outline text-[13px] leading-9 text-on-surface-2 hover:text-on-surface">
+              <Link to="/docs" className="h-9 px-4 rounded-sm border border-outline text-caption leading-9 text-on-surface-2 hover:text-on-surface">
                 返回文档库
               </Link>
             </div>
@@ -667,7 +666,7 @@ export function PdfReader({
               if (total > 0) setLoadPct(Math.min(0.98, loaded / total))
             }}
             onLoadError={(e) => setLoadError(e?.message || '文件可能已损坏，或格式不受支持')}
-            loading={<div className="grid place-items-center h-40 text-on-surface-2 text-[13px]">正在载入 PDF…</div>}
+            loading={<div className="grid place-items-center h-40 text-on-surface-2 text-caption">正在载入 PDF…</div>}
             error={null}
             className="flex flex-col items-center min-w-full w-max"
             options={PDF_OPTIONS}
@@ -687,7 +686,8 @@ export function PdfReader({
                     <div
                       data-page-slot={p}
                       style={{ width: dispW, height: slotH }}
-                      className={`relative rounded-[6px] overflow-hidden bg-white ring-1 ring-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_18px_44px_-26px_rgba(0,0,0,0.4)] ${dark ? 'pdf-dark' : ''}`}
+                      className="pdf-paper relative rounded-xs overflow-hidden ring-1 ring-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_18px_44px_-26px_rgba(0,0,0,0.4)]"
+                      data-paper-theme={settings.theme}
                     >
                       <div
                         className="w-full h-full origin-center"
@@ -760,7 +760,7 @@ export function PdfReader({
                         </div>
                       </div>
                     </div>
-                    <span className="text-[10.5px] tabular-nums tracking-[0.04em] text-on-surface-2/80 select-none mt-0.5">
+                    <span className="text-xs tabular-nums tracking-[0.04em] text-on-surface-2/80 select-none mt-0.5">
                       {p} / {numPages}
                     </span>
                   </div>
@@ -781,7 +781,7 @@ export function PdfReader({
       {zoom !== 1 && (
         <button
           onClick={() => onZoom?.(1)}
-          className="pdf-floating-pill absolute bottom-3 right-3 z-10 h-8 px-3 rounded-full bg-surface border border-outline shadow-sm text-[12px] text-on-surface-2 cursor-pointer"
+          className="pdf-floating-pill absolute bottom-3 right-3 z-10 h-8 px-3 rounded-full bg-surface border border-outline shadow-sm text-xs text-on-surface-2 cursor-pointer"
         >
           {Math.round(zoom * 100)}% · 重置
         </button>

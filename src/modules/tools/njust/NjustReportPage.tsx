@@ -74,7 +74,7 @@ $$
 三个控制层级共同构成完整的作战闭环。理解它们的分工与耦合，是学习自动控制技术的关键。
 `
 
-const INPUT = 'w-full h-9 rounded-[10px] border border-outline bg-surface px-2.5 text-[13px] outline-none focus:border-primary transition-colors'
+const INPUT = 'w-full h-9 rounded-sm border border-outline bg-surface px-2.5 text-caption outline-none focus:border-primary transition-colors'
 
 function todayText(): string {
   const d = new Date()
@@ -139,7 +139,7 @@ function baseWarnings(src: ParsedSource): string[] {
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return (
     <label className={cn('block min-w-0', className)}>
-      <span className="block text-[11.5px] font-medium text-on-surface-2 mb-1">{label}</span>
+      <span className="block text-xs font-medium text-on-surface-2 mb-1">{label}</span>
       {children}
     </label>
   )
@@ -155,8 +155,8 @@ function Option({ checked, onChange, label, hint }: { checked: boolean; onChange
         className="app-checkbox mt-0.5"
       />
       <span className="min-w-0">
-        <span className="block text-[13px]">{label}</span>
-        {hint && <span className="block text-[11.5px] text-on-surface-2 mt-0.5">{hint}</span>}
+        <span className="block text-caption">{label}</span>
+        {hint && <span className="block text-xs text-on-surface-2 mt-0.5">{hint}</span>}
       </span>
     </label>
   )
@@ -212,6 +212,14 @@ function DocxPreviewModal({
           renderFooters: true,
           useBase64URL: true,
         })
+        if (cancelled) return
+        // docx-preview 不求值 Word 域。正文有页脚的预览页从 1 起算，封面不计入。
+        const footers = Array.from(host.querySelectorAll('section.docx > footer > p')).filter(
+          node => /^第\s*页\s*\/\s*共\s*页$/.test(node.textContent?.trim() ?? ''),
+        )
+        footers.forEach((node, index) => {
+          node.textContent = '第 ' + (index + 1) + ' 页 / 共 ' + footers.length + ' 页'
+        })
       } catch (e) {
         if (!cancelled) setRenderErr(e instanceof Error ? e.message : 'Word 预览渲染失败')
       } finally {
@@ -229,7 +237,7 @@ function DocxPreviewModal({
       open
       onOpenChange={(open) => { if (!open) onClose() }}
       title="Word 排版预览"
-      description="按生成后的 .docx 文件实时分页渲染（与导出文件一致）"
+      description="根据生成的 Word 文档渲染，页码按预览分节显示。最终分页以 Word 为准。"
       widthClass="w-[min(960px,95vw)]"
     >
       <div className="flex flex-col gap-3">
@@ -259,22 +267,22 @@ function DocxPreviewModal({
               void onSave(blob).finally(() => setSaving(false))
             }}
           >
-            {saving ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            {saving ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
             保存 .docx
           </Button>
         </div>
 
         <div
           ref={setViewport}
-          className="relative max-h-[65dvh] min-h-[200px] overflow-auto rounded-[12px] border border-outline bg-surface-3/60 p-2 sm:p-3"
+          className="relative max-h-[65dvh] min-h-[200px] overflow-auto rounded-md border border-outline bg-surface-3/60 p-2 sm:p-3"
         >
           {rendering && (
-            <div className="py-12 flex items-center justify-center gap-2 text-[13px] text-on-surface-2">
+            <div className="py-12 flex items-center justify-center gap-2 text-caption text-on-surface-2">
               <Loader2 size={16} className="animate-spin" /> 正在分页渲染预览…
             </div>
           )}
           {renderErr && (
-            <p className="py-8 text-center text-[13px] text-danger">{renderErr}</p>
+            <p className="py-8 text-center text-caption text-danger">{renderErr}</p>
           )}
           <div
             ref={setHost}
@@ -510,11 +518,11 @@ export function NjustReportPage() {
       <header className="flex items-start gap-3.5">
         <ToolIconTile icon={IconToolReport} />
         <div className="min-w-0 flex-1">
-          <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">NJUST 报告排版</h1>
-          <p className="text-[12.5px] text-on-surface-2 mt-0.5 leading-relaxed">txt / Markdown / docx → 南理工模板 Word，本地生成不上传</p>
+          <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">NJUST 报告排版</h1>
+          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">txt / Markdown / docx → 南理工模板 Word，本地生成不上传</p>
         </div>
-        <span className="hidden sm:inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-ok/12 text-ok text-[11px] font-medium shrink-0">
-          <CheckCircle2 size={12} /> 纯本地
+        <span className="hidden sm:inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-ok/12 text-ok text-xs font-medium shrink-0">
+          <CheckCircle2 size={16} /> 纯本地
         </span>
       </header>
 
@@ -522,16 +530,16 @@ export function NjustReportPage() {
         <div className="flex flex-col gap-4 min-w-0">
           <section className="card p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-[14px] font-semibold">1. 选择原稿</h2>
+              <h2 className="text-sm font-semibold">1. 选择原稿</h2>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setLibPickerOpen(true)}
-                  className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline cursor-pointer"
                 >
-                  <Library size={13} /> 从文档库选取
+                  <Library size={16} /> 从文档库选取
                 </button>
-                <button type="button" onClick={loadSample} className="text-[12px] text-on-surface-2 hover:text-primary hover:underline cursor-pointer">
+                <button type="button" onClick={loadSample} className="text-xs text-on-surface-2 hover:text-primary hover:underline cursor-pointer">
                   载入示例
                 </button>
               </div>
@@ -561,36 +569,36 @@ export function NjustReportPage() {
                 if (file) void loadFile(file)
               }}
               className={cn(
-                'rounded-[12px] border border-dashed px-4 py-5 flex items-center gap-3 cursor-pointer transition-colors',
+                'rounded-md border border-dashed px-4 py-5 flex items-center gap-3 cursor-pointer transition-colors',
                 drag ? 'border-primary bg-primary-soft' : 'border-outline bg-surface-2/60 hover:border-primary/50',
               )}
             >
-              <span className="grid place-items-center w-10 h-10 rounded-[11px] bg-surface text-primary shrink-0">
-                {parsing ? <Loader2 size={19} className="animate-spin" /> : <Upload size={19} />}
+              <span className="grid place-items-center w-10 h-10 rounded-sm bg-surface text-primary shrink-0">
+                {parsing ? <Loader2 size={20} className="animate-spin" /> : <Upload size={20} />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium">{parsing ? '正在解析…' : source ? fileName : '点击选择或拖入文件'}</span>
-                <span className="block text-[11.5px] text-on-surface-2 mt-0.5">
+                <span className="block text-caption font-medium">{parsing ? '正在解析…' : source ? fileName : '点击选择或拖入文件'}</span>
+                <span className="block text-xs text-on-surface-2 mt-0.5">
                   {source ? `识别到 ${source.stats.headings} 个标题、${source.stats.words} 字` : '支持 .txt / .md / .docx；旧版 .doc 请先另存为 .docx'}
                 </span>
               </span>
-              {source && <FileText size={18} className="text-ok shrink-0" aria-hidden />}
+              {source && <FileText size={20} className="text-ok shrink-0" aria-hidden />}
             </div>
             {error && (
-              <p className="mt-2.5 text-[12px] leading-relaxed text-danger" role="alert">{error}</p>
+              <p className="mt-2.5 text-xs leading-relaxed text-danger" role="alert">{error}</p>
             )}
-            <p className="mt-2 text-[11px] text-on-surface-2/80 leading-relaxed">
+            <p className="mt-2 text-xs text-on-surface-2/80 leading-relaxed">
               Markdown 建议结构：首个 <code className="kbd">#</code> 是报告题目；正文用 <code className="kbd">#</code> / <code className="kbd">##</code> / <code className="kbd">###</code> 表示一/二/三级标题；表格用 GFM 管道表；公式用 <code className="kbd">$...$</code> 或 <code className="kbd">$$...$$</code>。
             </p>
           </section>
 
           <section className="card p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-[14px] font-semibold">2. 封面与题目</h2>
+              <h2 className="text-sm font-semibold">2. 封面与题目</h2>
               <button
                 type="button"
                 onClick={resetPerReportMeta}
-                className="text-[12px] text-primary hover:underline cursor-pointer"
+                className="text-xs text-primary hover:underline cursor-pointer"
               >
                 清空单篇信息（保留学籍）
               </button>
@@ -609,7 +617,10 @@ export function NjustReportPage() {
                 <input className={INPUT} value={meta.name} onChange={(e) => setMeta({ ...meta, name: e.target.value })} />
               </Field>
               <Field label="学号">
-                <input className={INPUT} value={meta.studentId} onChange={(e) => setMeta({ ...meta, studentId: e.target.value })} />
+                <input className={INPUT} value={meta.studentId} inputMode="numeric"
+                  aria-invalid={!/^\d*$/.test(meta.studentId.trim())}
+                  onChange={(e) => setMeta({ ...meta, studentId: e.target.value.normalize('NFKC') })} />
+                {!/^\d*$/.test(meta.studentId.trim()) && <span className="text-xs text-danger">学号请填数字，或留空。</span>}
               </Field>
               <Field label="学院">
                 <input className={INPUT} value={meta.college} onChange={(e) => setMeta({ ...meta, college: e.target.value })} placeholder="例如：机械工程学院" />
@@ -631,8 +642,8 @@ export function NjustReportPage() {
 
           <section className="card p-4">
             <div className="flex items-center justify-between gap-2 mb-1">
-              <h2 className="text-[14px] font-semibold">3. 补充图片（可选）</h2>
-              <button type="button" onClick={() => imageRef.current?.click()} className="text-[12px] text-primary hover:underline cursor-pointer">
+              <h2 className="text-sm font-semibold">3. 补充图片（可选）</h2>
+              <button type="button" onClick={() => imageRef.current?.click()} className="text-xs text-primary hover:underline cursor-pointer">
                 选择图片
               </button>
             </div>
@@ -648,17 +659,17 @@ export function NjustReportPage() {
                 void addImages(picked)
               }}
             />
-            <p className="text-[11.5px] text-on-surface-2 leading-relaxed">
+            <p className="text-xs text-on-surface-2 leading-relaxed">
               .docx 内嵌图会自动提取；Markdown 里的相对路径按文件名匹配补充图（如 <code className="kbd">fig1.png</code>）。
             </p>
             {suppNames.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mt-2.5">
                 {suppNames.map((name) => (
-                  <span key={name} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-full bg-surface-2 text-[11.5px] text-on-surface-2">
-                    <ImageIcon size={11} aria-hidden />
+                  <span key={name} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-full bg-surface-2 text-xs text-on-surface-2">
+                    <ImageIcon size={16} aria-hidden />
                     <span className="max-w-[160px] truncate">{name}</span>
                     <button type="button" aria-label={`移除 ${name}`} onClick={() => removeImage(name)} className="grid place-items-center w-4 h-4 rounded-full hover:bg-surface-3 cursor-pointer">
-                      <X size={10} />
+                      <X size={16} />
                     </button>
                   </span>
                 ))}
@@ -667,7 +678,7 @@ export function NjustReportPage() {
           </section>
 
           <section className="card p-4">
-            <h2 className="text-[14px] font-semibold mb-3">4. 排版选项</h2>
+            <h2 className="text-sm font-semibold mb-3">4. 排版选项</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Option checked={options.cover} onChange={(v) => setOptions({ ...options, cover: v })} label="生成封面" hint="校徽、课程名、姓名/学号等" />
               <Option checked={options.reviewBox} onChange={(v) => setOptions({ ...options, reviewBox: v })} label="保留评语栏" hint="正文首页 5cm 高的评语框" />
@@ -680,14 +691,14 @@ export function NjustReportPage() {
 
         <div className="flex flex-col gap-4 min-w-0 lg:sticky lg:top-2">
           <section className="card p-4">
-            <h2 className="text-[14px] font-semibold mb-3">解析结果</h2>
+            <h2 className="text-sm font-semibold mb-3">解析结果</h2>
             {!source ? (
               <div className="py-8 text-center">
-                <span className="grid place-items-center w-11 h-11 rounded-[12px] bg-surface-2 mx-auto text-on-surface-2">
+                <span className="grid place-items-center w-11 h-11 rounded-md bg-surface-2 mx-auto text-on-surface-2">
                   <FileText size={20} />
                 </span>
-                <p className="text-[13px] font-medium mt-2.5">还没有选择原稿</p>
-                <p className="text-[11.5px] text-on-surface-2 mt-1">上传后这里会显示标题层级、表格、图片和公式数量。</p>
+                <p className="text-caption font-medium mt-2.5">还没有选择原稿</p>
+                <p className="text-xs text-on-surface-2 mt-1">上传后这里会显示标题层级、表格、图片和公式数量。</p>
               </div>
             ) : (
               <>
@@ -700,18 +711,18 @@ export function NjustReportPage() {
                     ['段落', source.stats.paragraphs],
                     ['字数', source.stats.words],
                   ].map(([label, value]) => (
-                    <div key={label} className="rounded-[10px] bg-surface-2 px-2.5 py-2">
-                      <b className="block text-[17px] leading-6 tabular-nums">{value}</b>
-                      <span className="text-[10.5px] text-on-surface-2">{label}</span>
+                    <div key={label} className="rounded-sm bg-surface-2 px-2.5 py-2">
+                      <b className="block text-lg leading-6 tabular-nums">{value}</b>
+                      <span className="text-xs text-on-surface-2">{label}</span>
                     </div>
                   ))}
                 </div>
                 <div className="mt-3">
-                  <p className="text-[11.5px] font-medium text-on-surface-2 mb-1.5">标题结构</p>
+                  <p className="text-xs font-medium text-on-surface-2 mb-1.5">标题结构</p>
                   {outline.length === 0 ? (
-                    <p className="text-[12px] text-on-surface-2">没有识别到标题，正文会按段落排版。</p>
+                    <p className="text-xs text-on-surface-2">没有识别到标题，正文会按段落排版。</p>
                   ) : (
-                    <ol className="max-h-52 overflow-y-auto rounded-[10px] bg-surface-2 px-3 py-2 text-[12px] leading-6">
+                    <ol className="max-h-52 overflow-y-auto rounded-sm bg-surface-2 px-3 py-2 text-xs leading-6">
                       {outline.map((h, i) => (
                         <li key={`${h.level}-${i}`} className={cn('truncate', h.level === 1 ? 'font-medium' : h.level === 2 ? 'pl-3' : 'pl-6 text-on-surface-2')}>
                           {h.text}
@@ -728,9 +739,9 @@ export function NjustReportPage() {
             <section className="card p-4 border-p1/30 bg-[color-mix(in_srgb,var(--p1)_5%,var(--surface))]">
               <div className="flex items-center gap-2 mb-2">
                 <AlertTriangle size={14} className="text-p1 shrink-0" />
-                <h2 className="text-[13px] font-semibold text-p1">需要注意</h2>
+                <h2 className="text-caption font-semibold text-p1">需要注意</h2>
               </div>
-              <ul className="flex flex-col gap-1 text-[11.5px] leading-relaxed text-on-surface-2 list-disc pl-4">
+              <ul className="flex flex-col gap-1 text-xs leading-relaxed text-on-surface-2 list-disc pl-4">
                 {warnings.map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}
               </ul>
             </section>
@@ -738,8 +749,8 @@ export function NjustReportPage() {
 
           <section className="card p-4">
             <details>
-              <summary className="text-[13px] font-semibold cursor-pointer select-none">模板规格（已内置）</summary>
-              <dl className="mt-2 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-[11.5px] leading-relaxed text-on-surface-2">
+              <summary className="text-caption font-semibold cursor-pointer select-none">模板规格（已内置）</summary>
+              <dl className="mt-2 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-xs leading-relaxed text-on-surface-2">
                 <dt>页面</dt><dd>A4，上/下 2.5cm、左 2.0cm、右 1.9cm，装订线 0.1cm</dd>
                 <dt>封面</dt><dd>校徽 + 课程名/大作业，姓名等仿宋 16pt，日期 18pt</dd>
                 <dt>正文标题</dt><dd>宋体二号加粗，段前段后 16pt</dd>
@@ -759,7 +770,7 @@ export function NjustReportPage() {
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
-                className="h-11 px-4 justify-center text-[13.5px] shrink-0"
+                className="h-11 px-4 justify-center text-caption shrink-0"
                 disabled={!source || parsing || previewing || savingToLib || state === 'loading'}
                 onClick={() => void openPreview()}
               >
@@ -768,7 +779,7 @@ export function NjustReportPage() {
               </Button>
               <Button
                 variant="primary"
-                className="flex-1 h-11 justify-center text-[14px]"
+                className="flex-1 h-11 justify-center text-sm"
                 state={state}
                 disabled={!source || parsing || previewing || savingToLib}
                 onClick={generate}
@@ -778,14 +789,14 @@ export function NjustReportPage() {
             </div>
             <Button
               variant="outline"
-              className="w-full h-9 justify-center text-[13px]"
+              className="w-full h-9 justify-center text-caption"
               disabled={!source || parsing || previewing || savingToLib || state === 'loading'}
               onClick={() => void saveToLibrary()}
             >
-              {savingToLib ? <Loader2 size={14} className="animate-spin" /> : <FolderOpen size={14} />}
+              {savingToLib ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
               {savingToLib ? '正在存入文档库…' : '同时存入文档库 (.docx)'}
             </Button>
-            <p className="text-[10.5px] text-on-surface-2 text-center mt-0.5">
+            <p className="text-xs text-on-surface-2 text-center mt-0.5">
               生成件会去掉模板里的作业要求页、红色说明字和水印
             </p>
           </section>

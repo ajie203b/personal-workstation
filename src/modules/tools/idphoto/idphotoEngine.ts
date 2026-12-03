@@ -149,9 +149,40 @@ const FACE_WINDOW_PX = 256
 /** 整图送检时的最长边 */
 const FACE_FULL_MAX = 640
 
-async function ensureFaceDetector(): Promise<FaceDetector> {
+async function ensureFaceDetector(
+  onProgress?: (p: { loaded: number; total: number }) => void,
+): Promise<FaceDetector> {
   if (faceDetector) return faceDetector
+  let modelBuffer: ArrayBuffer | null
   try {
+    modelBuffer = await getModel({
+      id: 'mediapipe-blaze-face-short-range',
+      version: '2025-05-16',
+      urls: FACE_DETECTOR_URLS(),
+      onProgress: onProgress
+        ? (_ratio, loaded, total) => onProgress({ loaded: loaded ?? 0, total: total ?? 0 })
+        : undefined,
+    })
+  } catch {
+    modelBuffer = null
+  }
+  try {
+    if (modelBuffer && modelBuffer.byteLength > 10_000) {
+      const bytes = new Uint8Array(modelBuffer)
+      faceDetector = await createVisionTask(
+        ['__buffer__'],
+        (fileset, _unused, delegate) =>
+          FaceDetector.createFromOptions(fileset, {
+            // 每次传拷贝防止 WASM transfer 导致第二次回退时 buffer 被 detach
+            baseOptions: { modelAssetBuffer: bytes.slice(), delegate },
+            runningMode: 'IMAGE',
+            minDetectionConfidence: 0.35,
+            minSuppressionThreshold: 0.3,
+          }),
+        ['CPU', 'GPU'],
+      )
+      return faceDetector
+    }
     faceDetector = await createVisionTask(
       FACE_DETECTOR_URLS(),
       (fileset, modelAssetPath, delegate) =>
@@ -214,8 +245,11 @@ function detectInWindow(det: FaceDetector, src: HTMLCanvasElement, win: SearchWi
  * （BlazeFace short-range 只认占画面较大的人脸），取最高分。
  * 模型/组件下载失败抛中文错误。
  */
-export async function detectFacePoints(image: RgbaImage): Promise<FacePoints | null> {
-  const det = await ensureFaceDetector()
+export async function detectFacePoints(
+  image: RgbaImage,
+  onProgress?: (p: { loaded: number; total: number }) => void,
+): Promise<FacePoints | null> {
+  const det = await ensureFaceDetector(onProgress)
   const src = toCanvas(image)
   const whole: SearchWindow = { x: 0, y: 0, size: Math.max(image.width, image.height) }
   let best = detectInWindow(det, src, whole, image.width, image.height, true)

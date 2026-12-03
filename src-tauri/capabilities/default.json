@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "主窗口与资源管理器开出的 md-* 文档窗口：基础能力 + 对外 HTTP（WebDAV 同步）+ 应用内更新（检查 / 下载安装 / 重启）",
-  "webviews": ["main", "md-*"],
+  "description": "主窗口的文件操作、受控网络白名单、WebDAV 与应用更新",
+  "webviews": ["main"],
   "permissions": [
     "allow-save-text-file",
     "allow-save-binary-file",
@@ -25,7 +25,36 @@
     "process:default",
     {
       "identifier": "http:default",
-      "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+      "allow": [
+        { "url": "https://dav.jianguoyun.com/**" },
+        { "url": "https://github.com/**" },
+        { "url": "https://api.github.com/**" },
+        { "url": "https://raw.githubusercontent.com/**" },
+        { "url": "https://objects.githubusercontent.com/**" },
+        { "url": "https://release-assets.githubusercontent.com/**" },
+        { "url": "https://www.modelscope.cn/**" },
+        { "url": "https://modelscope.cn/**" },
+        { "url": "https://huggingface.co/**" },
+        { "url": "https://*.huggingface.co/**" },
+        { "url": "https://hf-mirror.com/**" },
+        { "url": "https://cdn.jsdelivr.net/**" },
+        { "url": "https://gcore.jsdelivr.net/**" },
+        { "url": "https://registry.npmmirror.com/**" },
+        { "url": "https://mp.weixin.qq.com/**" },
+        { "url": "https://mmbiz.qpic.cn/**" },
+        { "url": "https://blog.csdn.net/**" },
+        { "url": "https://juejin.cn/**" },
+        { "url": "https://zhuanlan.zhihu.com/**" },
+        { "url": "https://www.zhihu.com/**" },
+        { "url": "https://www.jianshu.com/**" },
+        { "url": "https://www.cnblogs.com/**" },
+        { "url": "https://sspai.com/**" },
+        { "url": "https://ipwho.is/**" },
+        { "url": "https://api.ipapi.is/**" },
+        { "url": "https://blackbox.ipinfo.app/**" },
+        { "url": "https://api64.ipify.org/**" },
+        { "url": "https://server.simpletex.net/**" }
+      ]
     }
   ]
 }

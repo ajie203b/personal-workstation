@@ -24,13 +24,13 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="grid place-items-center w-14 h-14 rounded-full bg-danger/10 text-danger mx-auto mb-4">
               <RotateCcw size={24} />
             </div>
-            <p className="text-[16px] font-semibold mb-1.5">页面出了点问题</p>
-            <p className="text-[13px] text-on-surface-2 leading-relaxed mb-4 break-all">
+            <p className="text-base font-semibold mb-1.5">页面出了点问题</p>
+            <p className="text-caption text-on-surface-2 leading-relaxed mb-4 break-all">
               {this.state.error.message || '未知错误'}（你的数据都在本地，刷新即可恢复）
             </p>
             <button
               onClick={() => { this.setState({ error: null }); window.location.reload() }}
-              className="h-10 px-5 rounded-[10px] bg-primary text-on-primary text-[14px] font-medium cursor-pointer"
+              className="h-10 px-5 rounded-sm bg-primary text-on-primary text-sm font-medium cursor-pointer"
             >
               重新加载
             </button>

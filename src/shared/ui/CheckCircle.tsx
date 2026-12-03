@@ -72,7 +72,7 @@ export function CheckCircle({ checked, onChange, className, label, disabled, tab
       }}
       className={cn(
         'touch-target relative shrink-0 grid place-items-center w-[22px] h-[22px] mt-[2px] rounded-full border-[1.5px]',
-        'transition-[background-color,border-color,transform] duration-150 ease-standard cursor-pointer active:scale-95',
+        'transition-[background-color,border-color,transform] duration-[var(--dur-1)] ease-standard cursor-pointer active:scale-95',
         disabled && 'opacity-40 cursor-not-allowed active:scale-100',
         checked
           ? 'bg-ok border-ok'

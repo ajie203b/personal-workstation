@@ -150,10 +150,10 @@ export function IdPhotoSpecSection({ spec, allSpecs, customSpecs, bg, effectiveF
   return (
     <section className="card p-4 flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-surface-2 text-on-surface-2 shrink-0">
-          <ImageIcon size={15} />
+        <span className="grid place-items-center w-8 h-8 rounded-sm bg-surface-2 text-on-surface-2 shrink-0">
+          <ImageIcon size={16} />
         </span>
-        <p className="text-[13.5px] font-medium flex-1">④ 换底与规格</p>
+        <p className="text-caption font-medium flex-1">④ 换底与规格</p>
       </div>
 
       <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="背景底色">
@@ -164,7 +164,7 @@ export function IdPhotoSpecSection({ spec, allSpecs, customSpecs, bg, effectiveF
             aria-pressed={bg === p.value}
             onClick={() => onSelectBg(p.value)}
             className={cn(
-              'inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border text-[12.5px] transition-colors cursor-pointer',
+              'inline-flex items-center gap-1.5 h-9 px-3 rounded-sm border text-caption transition-colors cursor-pointer',
               bg === p.value ? 'border-primary text-primary bg-primary-soft' : 'border-outline text-on-surface-2',
             )}
           >
@@ -186,14 +186,14 @@ export function IdPhotoSpecSection({ spec, allSpecs, customSpecs, bg, effectiveF
       </div>
 
       <div className="relative">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
         <input
           type="search"
           value={specQuery}
           onChange={(e) => setSpecQuery(e.target.value)}
           placeholder="搜索规格（如 一寸 / 四六级 / 社保卡 / 签证）"
           aria-label="搜索照片规格"
-          className="w-full h-9 rounded-[10px] border border-outline bg-surface-2 pl-8 pr-3 text-[12.5px] outline-none focus:border-primary/60"
+          className="w-full h-9 rounded-sm border border-outline bg-surface-2 pl-8 pr-3 text-caption outline-none focus:border-primary/60"
         />
       </div>
 
@@ -219,33 +219,33 @@ export function IdPhotoSpecSection({ spec, allSpecs, customSpecs, bg, effectiveF
           </button>
         ))}
         {filteredSpecs.length === 0 && (
-          <p className="text-[12px] text-on-surface-2 py-2">没有匹配「{specQuery}」的规格，可直接点下方「新增规格」添加。</p>
+          <p className="text-xs text-on-surface-2 py-2">没有匹配「{specQuery}」的规格，可直接点下方「新增规格」添加。</p>
         )}
       </div>
 
       <div className="flex items-center gap-2 flex-wrap">
         <Button
           variant="outline"
-          className="h-9 px-3 text-[12.5px]"
+          className="h-9 px-3 text-caption"
           onClick={() => {
             setAddOpen((v) => !v)
             setJsonOpen(false)
           }}
         >
-          <Plus size={14} /> {addOpen ? '收起表单' : '新增规格'}
+          <Plus size={16} /> {addOpen ? '收起表单' : '新增规格'}
         </Button>
-        <Button variant="outline" className="h-9 px-3 text-[12.5px]" onClick={saveCurrentAsMine}>
+        <Button variant="outline" className="h-9 px-3 text-caption" onClick={saveCurrentAsMine}>
           保存为我的规格
         </Button>
-        <Button variant="ghost" className="h-9 px-3 text-[12.5px]" onClick={openJson}>
+        <Button variant="ghost" className="h-9 px-3 text-caption" onClick={openJson}>
           {jsonOpen ? '收起 JSON' : '编辑 JSON'}
         </Button>
         {isCustomSpec && (
-          <Button variant="danger" className="h-9 px-3 text-[12.5px]" onClick={deleteCurrentCustomSpec}>
-            <Trash2 size={14} /> 删除当前规格
+          <Button variant="danger" className="h-9 px-3 text-caption" onClick={deleteCurrentCustomSpec}>
+            <Trash2 size={16} /> 删除当前规格
           </Button>
         )}
-        <p className="text-[11px] text-on-surface-2">
+        <p className="text-xs text-on-surface-2">
           {effectiveFormat === 'png'
             ? bg === 'transparent'
               ? 'PNG 透明底（自动切为 PNG，不压 KB）'
@@ -255,9 +255,9 @@ export function IdPhotoSpecSection({ spec, allSpecs, customSpecs, bg, effectiveF
       </div>
 
       {addOpen && (
-        <div className="rounded-[12px] border border-outline bg-surface-2 p-3 flex flex-col gap-3">
-          <p className="text-[12.5px] font-medium">自定义新规格</p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[12px]">
+        <div className="rounded-md border border-outline bg-surface-2 p-3 flex flex-col gap-3">
+          <p className="text-caption font-medium">自定义新规格</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
             <label className="flex flex-col gap-1 col-span-2">
               <span className="text-on-surface-2">规格名称</span>
               <input
@@ -349,13 +349,13 @@ export function IdPhotoSpecSection({ spec, allSpecs, customSpecs, bg, effectiveF
             rows={8}
             spellCheck={false}
             aria-label="规格 JSON 编辑器"
-            className="w-full rounded-[12px] border border-outline bg-surface-2 px-3 py-2.5 text-[12px] leading-relaxed font-mono outline-none focus:border-primary/60 resize-y"
+            className="w-full rounded-md border border-outline bg-surface-2 px-3 py-2.5 text-xs leading-relaxed font-mono outline-none focus:border-primary/60 resize-y"
           />
           <div className="flex items-center gap-2 flex-wrap">
             <Button variant="primary" className="h-9 px-4" onClick={saveJson}>
               校验并保存
             </Button>
-            <p className="text-[11px] text-on-surface-2 leading-relaxed">
+            <p className="text-xs text-on-surface-2 leading-relaxed">
               字段：name / width / height / dpi / minKb / maxKb / format(jpeg|png) / headRatio / headroom / sheetCount
             </p>
           </div>

@@ -72,7 +72,7 @@ function KatexPreview({ latex, displayMode, emptyHint }: { latex: string; displa
       el.textContent = latex
     }
   }, [latex, displayMode, emptyHint])
-  return <span ref={ref} className={!latex.trim() ? 'text-on-surface-2 italic text-[12px]' : undefined} />
+  return <span ref={ref} className={!latex.trim() ? 'text-on-surface-2 italic text-xs' : undefined} />
 }
 
 function InlineMathView({ node, updateAttributes, deleteNode, selected }: NodeViewProps) {
@@ -113,9 +113,9 @@ function InlineMathView({ node, updateAttributes, deleteNode, selected }: NodeVi
       {editing && (
         <span
           contentEditable={false}
-          className="absolute left-0 top-full mt-1 z-40 flex items-center gap-1.5 px-2 py-1.5 rounded-[10px] border border-outline bg-surface shadow-[var(--shadow-pop)]"
+          className="absolute left-0 top-full mt-1 z-40 flex items-center gap-1.5 px-2 py-1.5 rounded-sm border border-outline bg-surface shadow-[var(--shadow-pop)]"
         >
-          <span className="text-[11px] font-mono text-on-surface-2">$</span>
+          <span className="text-xs font-mono text-on-surface-2">$</span>
           <input
             autoFocus
             value={draft}
@@ -136,9 +136,9 @@ function InlineMathView({ node, updateAttributes, deleteNode, selected }: NodeVi
             onBlur={() => commit(draft)}
             placeholder="x^2 + y^2"
             aria-label="编辑行内公式 LaTeX"
-            className="w-40 h-6 px-1.5 rounded bg-surface-2 border border-outline/80 font-mono text-[12px] outline-none focus:border-primary/60"
+            className="w-40 h-6 px-1.5 rounded bg-surface-2 border border-outline/80 font-mono text-xs outline-none focus:border-primary/60"
           />
-          <span className="text-[11px] font-mono text-on-surface-2">$</span>
+          <span className="text-xs font-mono text-on-surface-2">$</span>
         </span>
       )}
     </NodeViewWrapper>
@@ -167,19 +167,19 @@ function MathBlockView({ node, updateAttributes, deleteNode, selected }: NodeVie
   return (
     <NodeViewWrapper
       as="div"
-      className={`my-3 rounded-[10px] border transition-colors ${
+      className={`my-3 rounded-sm border transition-colors ${
         selected || editing ? 'border-primary/60 bg-surface-2/60' : 'border-outline/60 bg-surface-2/35 hover:border-primary/40'
       }`}
     >
       {editing && (
-        <div contentEditable={false} className="p-2.5 border-b border-outline/60 flex flex-col gap-1.5 bg-surface-2/80 rounded-t-[10px]">
+        <div contentEditable={false} className="p-2.5 border-b border-outline/60 flex flex-col gap-1.5 bg-surface-2/80 rounded-t-sm">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono text-on-surface-2">$$ LaTeX 公式块</span>
+            <span className="text-xs font-mono text-on-surface-2">$$ LaTeX 公式块</span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => commit(draft)}
-                className="h-6 px-2.5 rounded-[6px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                className="h-6 px-2.5 rounded-xs bg-primary text-on-primary text-xs font-medium cursor-pointer"
               >
                 完成
               </button>
@@ -204,7 +204,7 @@ function MathBlockView({ node, updateAttributes, deleteNode, selected }: NodeVie
             }}
             placeholder="\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"
             aria-label="编辑块级公式 LaTeX"
-            className="w-full rounded-[8px] bg-surface border border-outline px-2.5 py-2 font-mono text-[12.5px] outline-none focus:border-primary/60 resize-y"
+            className="w-full rounded-sm bg-surface border border-outline px-2.5 py-2 font-mono text-caption outline-none focus:border-primary/60 resize-y"
           />
         </div>
       )}
@@ -439,10 +439,10 @@ function CodeBlockNodeView({ node, updateAttributes }: NodeViewProps) {
   if (!options.some(({ value }) => value === lang)) options.push({ value: lang, label: lang })
 
   return (
-    <NodeViewWrapper className="my-3 rounded-[10px] border border-outline/70 bg-[var(--md-code-bg,var(--surface-2))] overflow-hidden">
+    <NodeViewWrapper className="my-3 rounded-sm border border-outline/70 bg-[var(--md-code-bg,var(--surface-2))] overflow-hidden">
       <div
         contentEditable={false}
-        className="flex items-center justify-between gap-2 px-3 py-1 border-b border-outline/50 bg-surface-2/80 text-[11px] text-on-surface-2"
+        className="flex items-center justify-between gap-2 px-3 py-1 border-b border-outline/50 bg-surface-2/80 text-xs text-on-surface-2"
       >
         <SelectMenu ariaLabel="代码块语言" title="代码块语言" value={lang}
           onChange={(language) => updateAttributes({ language })} options={options}
@@ -457,11 +457,11 @@ function CodeBlockNodeView({ node, updateAttributes }: NodeViewProps) {
           }}
           className="h-6 px-2 rounded hover:bg-surface-3 inline-flex items-center gap-1 cursor-pointer"
         >
-          {copied ? <Check size={11} className="text-ok" /> : <Copy size={11} />}
+          {copied ? <Check size={11} className="text-ok" /> : <Copy size={16} />}
           {copied ? '已复制' : '复制'}
         </button>
       </div>
-      <pre className="p-3 m-0 overflow-x-auto text-[13px] font-mono leading-relaxed">
+      <pre className="p-3 m-0 overflow-x-auto text-caption font-mono leading-relaxed">
         <code className="block"><NodeViewContent /></code>
       </pre>
       {isMermaid && node.textContent.trim() && (

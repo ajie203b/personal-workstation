@@ -7,6 +7,8 @@ import {
 } from 'docx'
 import type { Block, BinaryImage, Inline, ReportLogos, ReportMeta, ReportOptions } from './types'
 import { latexToMath, mathNode, renderFormulaPng } from './formula'
+import { writeWordEquations } from './wordEquations'
+import { uid } from '@/lib/id'
 import { inlinesPlain } from './parseSource'
 
 const mm = (n: number) => convertMillimetersToTwip(n)
@@ -43,7 +45,34 @@ function imageRun(img: BinaryImage, widthPx: number, heightPx: number): ImageRun
   })
 }
 
-async function measureBlob(blob: Blob): Promise<{ width: number; height: number }> {
+function measureImageBytes(data: Uint8Array): { width: number; height: number } | null {
+  // PNG: 8-byte signature + IHDR width/height at offsets 16..23
+  if (data.length >= 24 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    const width = view.getUint32(16, false)
+    const height = view.getUint32(20, false)
+    if (width > 0 && height > 0) return { width, height }
+  }
+  // GIF: GIF87a / GIF89a little-endian uint16 at 6..9
+  if (data.length >= 10 && data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46) {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    const width = view.getUint16(6, true)
+    const height = view.getUint16(8, true)
+    if (width > 0 && height > 0) return { width, height }
+  }
+  // BMP: 'BM' + little-endian int32 at 18..25
+  if (data.length >= 26 && data[0] === 0x42 && data[1] === 0x4d) {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    const width = Math.abs(view.getInt32(18, true))
+    const height = Math.abs(view.getInt32(22, true))
+    if (width > 0 && height > 0) return { width, height }
+  }
+  return null
+}
+
+async function measureBlob(blob: Blob, raw?: Uint8Array): Promise<{ width: number; height: number }> {
+  const fromHeader = raw ? measureImageBytes(raw) : null
+  if (fromHeader) return fromHeader
   if (typeof createImageBitmap === 'function') {
     const bitmap = await createImageBitmap(blob)
     try {
@@ -110,7 +139,7 @@ async function blobToImage(blob: Blob): Promise<BinaryImage> {
   const type = blob.type.includes('jpeg') || blob.type.includes('jpg') ? 'jpg'
     : blob.type.includes('gif') ? 'gif'
       : blob.type.includes('bmp') ? 'bmp' : 'png'
-  const { width, height } = await measureBlob(blob)
+  const { width, height } = await measureBlob(blob, data)
   return { data, type, width, height }
 }
 
@@ -124,7 +153,7 @@ async function dataUrlImage(src: string): Promise<BinaryImage | null> {
   const blob = new Blob([data], { type: mime === 'jpg' || mime === 'jpeg' ? 'image/jpeg' : `image/${mime}` })
   if (mime === 'webp') return transcodeToPng(blob)
   const type = mime === 'jpeg' || mime === 'jpg' ? 'jpg' : mime === 'gif' ? 'gif' : mime === 'bmp' ? 'bmp' : 'png'
-  const { width, height } = await measureBlob(blob)
+  const { width, height } = await measureBlob(blob, data)
   return { data, type, width, height }
 }
 
@@ -203,6 +232,7 @@ export function cnNo(n: number): string {
 function stripHeadingNo(text: string): string {
   return text
     .replace(/^[一二三四五六七八九十百]+[、.．]\s*/, '')
+    .replace(/^\d+[、）)]\s*/, '')
     .replace(/^\d+(?:\.\d+)*[、.．]?\s+/, '')
     .replace(/^第[一二三四五六七八九十百]+[章节]\s*/, '')
     .trim()
@@ -210,8 +240,7 @@ function stripHeadingNo(text: string): string {
 
 function captionNo(kind: '图' | '表', chapter: number, seq: number, caption?: string): string {
   const base = `${kind}${Math.max(1, chapter)}-${seq}`
-  const text = (caption ?? '').trim()
-  if (text && new RegExp(`^${kind}\\s*\\d`).test(text)) return text
+  const text = (caption ?? '').trim().replace(new RegExp(`^${kind}\\s*[0-9一二三四五六七八九十]+(?:\\s*[-.－–]\\s*\\d+)*[\\s：:、]*`), '')
   return text ? `${base}  ${text}` : base
 }
 
@@ -227,12 +256,15 @@ const TALL_MATH_RE = /\\(?:[dt]?frac|sum|prod|int|sqrt|overline)\b/
 
 export async function buildReport(input: BuildInput): Promise<{ blob: Blob; warnings: string[] }> {
   const { meta, options, logos } = input
+  if (!/^\d*$/.test(meta.studentId.trim())) throw new Error('学号请填数字，或留空')
   if (options.cover && !logos?.cover) throw new Error('缺少封面校徽图片')
   if (options.headerFooter && !logos?.header) throw new Error('缺少页眉校徽图片')
 
   const blocks = input.blocks
   const warnings = [...(input.warnings ?? [])]
   const formulaCache = new Map<string, BinaryImage | null>()
+  const nativeEquations = new Map<string, string>()
+  const equationPrefix = `KAIROSEQUATION${uid().replace(/[^a-z0-9]/gi, '')}X`
 
   const formulaImage = async (latex: string, display: boolean) => {
     const key = `${display ? 'd' : 'i'}:${latex}`
@@ -261,6 +293,11 @@ export async function buildReport(input: BuildInput): Promise<{ blob: Blob; warn
         }))
       } else if (item.type === 'break') {
         children.push(new TextRun({ break: 1 }))
+      } else if (item.omml) {
+        const token = `${equationPrefix}${nativeEquations.size}END`
+        nativeEquations.set(token, item.omml)
+        children.push(run(token, { size }))
+        needsAtLeastLine = true
       } else {
         const comps = latexToMath(item.latex)
         if (comps) {
@@ -776,6 +813,6 @@ export async function buildReport(input: BuildInput): Promise<{ blob: Blob; warn
     features: { updateFields: true },
     sections,
   })
-  const blob = await Packer.toBlob(doc)
+  const blob = await writeWordEquations(await Packer.toBlob(doc), nativeEquations)
   return { blob, warnings: [...new Set(warnings)] }
 }

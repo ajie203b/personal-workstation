@@ -8,6 +8,7 @@ import { markDeleted } from '@/lib/tombstones'
 import { validateSnapshot } from './snapshotSchema'
 import { packMathNote, unpackMathNote, type PackedMathNote } from '@/modules/tools/mathnotes/backupCodec'
 import { indexWikiLinks } from '@/modules/docs/wikiLinks'
+import { canStoreQrHistory } from '@/lib/qrPrivacy'
 
 export interface NewTaskInput {
   /** 小组件离线队列用固定 id 去重；普通新建不传，自动生成 */
@@ -225,7 +226,18 @@ export async function undoToggleDone(task: Task, spawned: Task | null): Promise<
 }
 
 export async function moveTier(id: string, tier: Tier): Promise<void> {
-  await updateTask(id, { tier })
+  if (tier !== 'anytime') return updateTask(id, { tier })
+
+  const moved = await db.transaction('rw', db.tasks, async () => {
+    const task = await db.tasks.get(id)
+    if (!task || task.tier === tier) return
+    const patch = task.repeat
+      ? { tier, updatedAt: Date.now() }
+      : { tier, updatedAt: Date.now(), startAt: undefined, due: undefined, dueTime: undefined }
+    await db.tasks.update(id, patch)
+    return { ...task, ...patch }
+  })
+  if (moved && !moved.repeat) void syncTaskNotification(moved)
 }
 
 /** 删除：返回快照供撤销；同时取消提醒，并立墓碑供同步判重 */
@@ -377,7 +389,7 @@ const SNAPSHOT_HEAD = { app: 'personal-workstation' as const, version: 4 as cons
 
 /** 只属于本机的设置：WebDAV 口令、同步/备份时间戳、通知权限状态 */
 // mathNotesSyncEpoch：本机的笔记清空纪元，只描述这台设备，跟着备份 / 同步走到别处会误判「对方清空过」
-const LOCAL_ONLY_SETTINGS = new Set(['webdav', 'lastSyncAt', 'lastSyncError', 'lastSyncBackoff', 'lastAutoBackupAt', 'lastManualBackupAt', 'syncEpoch', 'notifyEnabled', 'mathNotesSyncEpoch', 'mathNotesSyncBaseline', 'lastMathNotesSyncError', 'localMarkdownLinks'])
+const LOCAL_ONLY_SETTINGS = new Set(['webdav', 'webdavRequestWindow', 'lastSyncAt', 'lastSyncError', 'lastSyncBackoff', 'lastAutoBackupAt', 'lastManualBackupAt', 'syncEpoch', 'notifyEnabled', 'mathNotesSyncEpoch', 'mathNotesSyncBaseline', 'lastMathNotesSyncError', 'localMarkdownLinks'])
 
 /**
  * 一次读出所有表（手动导出与自动快照共用），单只读事务防跨表撕裂。
@@ -433,7 +445,7 @@ async function collectAll(): Promise<{ data: TableData; blobs: BlobOut[] }> {
           tombstones,
           folders,
           signatures,
-          qrHistory,
+          qrHistory: qrHistory.filter(canStoreQrHistory),
           mathNotes,
         },
         blobs: blobs.map((r) => ({ hash: r.hash, type: r.blob.type, blob: r.blob })),
@@ -620,7 +632,7 @@ async function writeAll(raw: unknown, mode: ImportMode, scopes?: readonly Backup
         for (const f of list) restoredIds.push(f.id)
       }
       if (has('signatures')) await db.signatures.bulkPut(data.signatures as SignatureRow[])
-      if (has('qrHistory')) await db.qrHistory.bulkPut(data.qrHistory as QrHistoryRow[])
+      if (has('qrHistory')) await db.qrHistory.bulkPut((data.qrHistory as QrHistoryRow[]).filter(canStoreQrHistory))
       // 笔记页按 id 合并（merge 同 id 覆盖；replace 已先清表）；老备份没有这个字段就不动本机笔记
       if (has('mathNotes')) {
         const list = (data.mathNotes as PackedMathNote[]).map(unpackMathNote)

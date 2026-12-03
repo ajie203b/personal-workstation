@@ -1,14 +1,21 @@
 import type { AnnotationTextAnchor } from '@/db/db'
 
+export function rangeWithin(range: Range, root: HTMLElement): Range | null {
+  if (!range.intersectsNode(root)) return null
+  const part = root.ownerDocument.createRange()
+  part.selectNodeContents(root)
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset)
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset)
+  return part.collapsed ? null : part
+}
+
 /** DOM Range 不受鼠标拖选方向影响；每一块保存实际相交部分及文本偏移。 */
 export function collectTextAnchors(range: Range, roots: readonly (HTMLElement | null)[]): AnnotationTextAnchor[] {
   const anchors: AnnotationTextAnchor[] = []
   roots.forEach((root, blockIdx) => {
-    if (!root || !range.intersectsNode(root)) return
-    const part = document.createRange()
-    part.selectNodeContents(root)
-    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset)
-    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset)
+    if (!root) return
+    const part = rangeWithin(range, root)
+    if (!part) return
     const text = part.toString()
     if (!text.trim()) return
     const prefix = document.createRange()

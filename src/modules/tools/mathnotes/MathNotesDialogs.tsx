@@ -5,6 +5,7 @@ import { Dialog } from '@/shared/ui/Sheet'
 import { FunctionPlotDialog } from './FunctionPlotDialog'
 import { MathEditorDialog } from './MathEditorDialog'
 import { MODEL_SOURCES, type ModelSourceConfig, type ModelSourceId } from './recognizer'
+import type { FormulaBackendMode, RemoteFormulaConfig, RemoteFormulaProvider } from './remoteFormula'
 import type { ModelState } from './canvasDraw'
 import type { PlotCurve } from './plot'
 import type { AngleMode, BlockResult, ComputeResult, NoteGraph } from './types'
@@ -36,6 +37,8 @@ export function MathNotesDialogs({
   source,
   onSourceChange,
   onApplySource,
+  remoteConfig,
+  onRemoteConfigChange,
   resultMode,
   onResultModeChange,
   angleMode,
@@ -78,6 +81,8 @@ export function MathNotesDialogs({
   source: ModelSourceConfig
   onSourceChange: (cfg: ModelSourceConfig) => void
   onApplySource: (cfg: ModelSourceConfig) => void
+  remoteConfig?: RemoteFormulaConfig
+  onRemoteConfigChange?: (cfg: RemoteFormulaConfig) => void
   resultMode: 'auto' | 'suggest' | 'off'
   onResultModeChange: (mode: 'auto' | 'suggest' | 'off') => void
   angleMode: AngleMode
@@ -139,7 +144,7 @@ export function MathNotesDialogs({
             onChange={(e) => setTitleDraft(e.target.value)}
             maxLength={60}
             aria-label="页面名称"
-            className="h-10 rounded-[10px] border border-outline bg-surface-2 px-3 text-[14px] outline-none focus:border-primary/60"
+            className="h-10 rounded-sm border border-outline bg-surface-2 px-3 text-sm outline-none focus:border-primary/60"
           />
           <div className="flex items-center justify-end gap-2">
             <Button type="button" variant="outline" className="h-9 px-4" onClick={() => onRenameOpenChange(false)}>
@@ -163,10 +168,75 @@ export function MathNotesDialogs({
         </div>
       </Dialog>
 
-      <Dialog open={settingsOpen} onOpenChange={onSettingsOpenChange} title="识别设置" description="识别模型 Pix2Text MFR 1.5（MIT 协议）在本机运行，笔迹不上传。">
+      <Dialog open={settingsOpen} onOpenChange={onSettingsOpenChange} title="识别设置" description="默认在本机离线运行，可选配云端公式识别提升潦草手写与复杂矩阵准确率。">
         <div className="flex flex-col gap-3">
+          {remoteConfig && onRemoteConfigChange && (
+            <div className="flex flex-col gap-2 rounded-md border border-outline bg-surface-2/60 p-3">
+              <div className="flex flex-col gap-1.5">
+                <p className="text-caption font-medium">识别后端模式</p>
+                <Segmented<FormulaBackendMode>
+                  options={[
+                    { value: 'local', label: '纯离线' },
+                    { value: 'hybrid', label: '混合增强' },
+                    { value: 'cloud', label: '云端优先' },
+                  ]}
+                  value={remoteConfig.mode}
+                  onChange={(mode) => onRemoteConfigChange({ ...remoteConfig, mode })}
+                  size="sm"
+                  ariaLabel="识别后端模式"
+                />
+                <p className="text-xs text-on-surface-2">
+                  {remoteConfig.mode === 'local'
+                    ? '完全在本机识别，笔迹绝不上传。'
+                    : remoteConfig.mode === 'hybrid'
+                      ? '本地优先；低置信度或算式出错时自动走云端高精度兜底（密钥仅存本机，不进同步/备份）。'
+                      : '优先云端高精度识别，离线或超时时自动回退本地模型（密钥仅存本机，不进同步/备份）。'}
+                </p>
+              </div>
+              {remoteConfig.mode !== 'local' && (
+                <div className="flex flex-col gap-2 pt-1 border-t border-outline/60">
+                  <Segmented<RemoteFormulaProvider>
+                    options={[
+                      { value: 'simpletex', label: 'SimpleTex' },
+                      { value: 'openai-vision', label: 'OpenAI 兼容视觉' },
+                    ]}
+                    value={remoteConfig.provider}
+                    onChange={(provider) => onRemoteConfigChange({ ...remoteConfig, provider })}
+                    size="sm"
+                    ariaLabel="云端公式服务"
+                  />
+                  <input
+                    type="password"
+                    value={remoteConfig.apiKey}
+                    onChange={(e) => onRemoteConfigChange({ ...remoteConfig, apiKey: e.target.value })}
+                    placeholder={remoteConfig.provider === 'simpletex' ? '粘贴 SimpleTex Token（UAT）' : '粘贴 API Key（sk-...）'}
+                    aria-label="云端公式识别密钥"
+                    className="h-9 rounded-sm border border-outline bg-surface px-3 text-caption outline-none focus:border-primary/60"
+                  />
+                  {remoteConfig.provider === 'openai-vision' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        value={remoteConfig.endpoint}
+                        onChange={(e) => onRemoteConfigChange({ ...remoteConfig, endpoint: e.target.value })}
+                        placeholder="https://api.openai.com/v1"
+                        aria-label="接口地址"
+                        className="h-9 rounded-sm border border-outline bg-surface px-3 text-caption outline-none focus:border-primary/60"
+                      />
+                      <input
+                        value={remoteConfig.model}
+                        onChange={(e) => onRemoteConfigChange({ ...remoteConfig, model: e.target.value })}
+                        placeholder="gpt-4o-mini / gemini-2.5-flash"
+                        aria-label="模型名称"
+                        className="h-9 rounded-sm border border-outline bg-surface px-3 text-caption outline-none focus:border-primary/60"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
-            <p className="text-[12.5px] font-medium">模型下载源</p>
+            <p className="text-caption font-medium">模型下载源</p>
             <Segmented<ModelSourceId>
               options={MODEL_SOURCES.map((s) => ({ value: s.id, label: s.label }))}
               value={source.preferred}
@@ -174,7 +244,7 @@ export function MathNotesDialogs({
               size="sm"
               ariaLabel="模型下载源"
             />
-            <p className="text-[11.5px] text-on-surface-2">
+            <p className="text-xs text-on-surface-2">
               {MODEL_SOURCES.find((s) => s.id === source.preferred)?.hint}；首选源失败会按 GitHub → Hugging Face → hf-mirror 自动换下一个。
             </p>
             {source.preferred === 'custom' && (
@@ -183,12 +253,12 @@ export function MathNotesDialogs({
                 onChange={(e) => onSourceChange({ ...source, customBase: e.target.value })}
                 onBlur={() => onApplySource(source)}
                 placeholder="https://…/pix2text-mfr-1.5（目录下放 encoder_model.onnx、decoder_model.onnx、tokenizer.json）"
-                className="h-9 rounded-[10px] border border-outline bg-surface-2 px-3 text-[12.5px] outline-none focus:border-primary/60"
+                className="h-9 rounded-sm border border-outline bg-surface-2 px-3 text-caption outline-none focus:border-primary/60"
               />
             )}
           </div>
           <div className="flex flex-col gap-1.5">
-            <p className="text-[12.5px] font-medium">计算结果</p>
+            <p className="text-caption font-medium">计算结果</p>
             <Segmented<'auto' | 'suggest' | 'off'>
               options={[
                 { value: 'auto', label: '自动显示' },
@@ -202,7 +272,7 @@ export function MathNotesDialogs({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <p className="text-[12.5px] font-medium">三角函数角度单位</p>
+            <p className="text-caption font-medium">三角函数角度单位</p>
             <Segmented<AngleMode>
               options={[
                 { value: 'rad', label: '弧度 (RAD)' },
@@ -214,7 +284,7 @@ export function MathNotesDialogs({
               ariaLabel="三角函数角度单位"
             />
           </div>
-          <div className="rounded-[12px] bg-surface-2 px-3 py-2 text-[12px] text-on-surface-2 leading-relaxed">
+          <div className="rounded-md bg-surface-2 px-3 py-2 text-xs text-on-surface-2 leading-relaxed">
             {model.phase === 'ready' && <>模型已就绪 · 推理后端 {model.backend === 'webgpu' ? 'WebGPU' : 'WASM（CPU）'}</>}
             {model.phase === 'loading' && (
               <>

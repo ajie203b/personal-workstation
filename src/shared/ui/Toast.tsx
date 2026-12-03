@@ -67,7 +67,7 @@ function ToastCard({ toast: t, onDismiss }: { toast: ToastItem; onDismiss: () =>
       onPointerUp={end}
       onPointerCancel={end}
       className={cn(
-        'toast-card pointer-events-auto relative overflow-hidden flex items-center gap-3 pl-4 pr-2 py-2.5 rounded-[16px] shadow-lg max-w-full md:max-w-sm',
+        'toast-card pointer-events-auto relative overflow-hidden flex items-center gap-3 pl-4 pr-2 py-2.5 rounded-md shadow-lg max-w-full md:max-w-sm',
         t.leaving && (swiped ? 'toast-leave-up' : 'toast-leave'),
       )}
       style={{
@@ -81,11 +81,11 @@ function ToastCard({ toast: t, onDismiss }: { toast: ToastItem; onDismiss: () =>
         touchAction: 'none',
       }}
     >
-      <span className="text-[13px] min-w-0 line-clamp-2 break-all">{t.message}</span>
+      <span className="text-caption min-w-0 line-clamp-2 break-all">{t.message}</span>
       {t.action && (
         <button
           type="button"
-          className="text-[13px] font-semibold px-2 py-1 rounded-lg hover:bg-primary-soft shrink-0 transition-colors"
+          className="text-caption font-semibold px-2 py-1 rounded-lg hover:bg-primary-soft shrink-0 transition-colors"
           style={{ color: 'var(--primary)', fontWeight: 600 }}
           onClick={() => {
             if (t.leaving) return

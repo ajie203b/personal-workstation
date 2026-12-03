@@ -45,7 +45,7 @@ export function SelectionPopover({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onCopy(selection.text)}
       >
-        <Copy size={15} />
+        <Copy size={16} />
       </button>
       {onComment && (
         <button
@@ -55,7 +55,7 @@ export function SelectionPopover({
           onMouseDown={(e) => e.preventDefault()}
           onClick={onComment}
         >
-          <MessageSquareText size={15} />
+          <MessageSquareText size={16} />
         </button>
       )}
       <button
@@ -65,7 +65,7 @@ export function SelectionPopover({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onHighlight('yellow', true)}
       >
-        <ListPlus size={15} />
+        <ListPlus size={16} />
       </button>
     </div>
   )
@@ -115,10 +115,10 @@ export function PdfAnnotationPopover({
           aria-label="OCR 识别截图文字"
           title="OCR 识别截图文字"
           disabled={ocrBusy}
-          className="grid place-items-center h-7 px-2 rounded-lg text-[11.5px] font-medium text-primary hover:bg-primary-soft disabled:opacity-50 gap-1 inline-flex items-center cursor-pointer"
+          className="grid place-items-center h-7 px-2 rounded-lg text-xs font-medium text-primary hover:bg-primary-soft disabled:opacity-50 gap-1 inline-flex items-center cursor-pointer"
           onClick={() => onOcr(ann)}
         >
-          <ScanText size={14} /> {ocrBusy ? '识别中…' : 'OCR'}
+          <ScanText size={16} /> {ocrBusy ? '识别中…' : 'OCR'}
         </button>
       )}
       <button
@@ -128,7 +128,7 @@ export function PdfAnnotationPopover({
         className="grid place-items-center w-7 h-7 rounded-lg text-on-surface-2 hover:bg-surface-3 cursor-pointer"
         onClick={() => onComment(ann)}
       >
-        <MessageSquareText size={15} />
+        <MessageSquareText size={16} />
       </button>
       <button
         type="button"
@@ -137,7 +137,7 @@ export function PdfAnnotationPopover({
         className="grid place-items-center w-7 h-7 rounded-lg text-primary hover:bg-primary-soft cursor-pointer"
         onClick={() => onToTask(ann)}
       >
-        <ListPlus size={15} />
+        <ListPlus size={16} />
       </button>
       <button
         type="button"
@@ -146,7 +146,7 @@ export function PdfAnnotationPopover({
         className="grid place-items-center w-7 h-7 rounded-lg text-on-surface-2 hover:text-danger hover:bg-surface-3 cursor-pointer"
         onClick={() => onDelete(ann.id)}
       >
-        <Trash2 size={15} />
+        <Trash2 size={16} />
       </button>
     </div>
   )
@@ -179,7 +179,7 @@ export function FinishReadingDialog({
           return (
             <label
               key={t.id}
-              className="flex items-center gap-2.5 min-h-10 px-3 rounded-[10px] bg-surface-2 hover:bg-surface-3 transition-colors cursor-pointer"
+              className="flex items-center gap-2.5 min-h-10 px-3 rounded-sm bg-surface-2 hover:bg-surface-3 transition-colors cursor-pointer"
             >
               <input
                 type="checkbox"
@@ -187,7 +187,7 @@ export function FinishReadingDialog({
                 onChange={() => onTogglePick(t.id)}
                 className="app-checkbox"
               />
-              <span className="text-[13px] leading-snug">{t.title}</span>
+              <span className="text-caption leading-snug">{t.title}</span>
             </label>
           )
         })}

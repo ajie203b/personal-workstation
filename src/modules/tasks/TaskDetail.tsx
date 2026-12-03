@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import * as RadixDialog from '@radix-ui/react-dialog'
 import { X, Plus, ListChecks, Pin, PinOff, Timer, FolderOpen, CalendarClock, ChevronDown, Clock3, Repeat } from 'lucide-react'
-import { PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type SubTask, type Task, type Tier } from '@/db/db'
+import { PRIORITY_LABEL, PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type SubTask, type Task, type Tier } from '@/db/db'
 import { db } from '@/db/db'
 import { postponeTask, updateTask } from '@/db/tasks'
 import { createFolder, linkTaskFolder } from '@/db/folders'
@@ -25,7 +25,7 @@ import { uid } from '@/lib/id'
 import { guardNavigation } from '@/lib/unsavedGuard'
 import { MORPH_NAME, consumeMorph, morphClose } from '@/lib/viewTransition'
 
-const FIELD = 'text-[12px] font-medium text-on-surface-2 mb-1.5 block'
+const FIELD = 'text-xs font-medium text-on-surface-2 mb-1.5 block'
 
 /** 时间戳 → datetime-local 的本地值（YYYY-MM-DDTHH:mm） */
 function localDateTimeValue(ts?: number): string {
@@ -35,7 +35,7 @@ function localDateTimeValue(ts?: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 const INPUT =
-  'w-full h-10 px-3 rounded-[10px] bg-surface-2 border border-outline text-[14px] outline-none focus:border-primary/70 transition-colors'
+  'w-full h-10 px-3 rounded-sm bg-surface-2 border border-outline text-sm outline-none focus:border-primary/70 transition-colors'
 
 /** 任务编辑：仅在打开时挂载内容并按主键订阅单条任务，避免关闭状态订阅全表 */
 export function TaskDetail() {
@@ -190,9 +190,9 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
           className={cn(
             'dialog-panel pop fixed z-50 flex flex-col bg-surface overflow-hidden',
             // 手机：底部弹出的 iOS 原生圆角抽屉；桌面：居中宽面板（比右侧抽屉能少滚很多）
-            'left-0 right-0 bottom-0 max-h-[92dvh] rounded-t-[26px]',
+            'left-0 right-0 bottom-0 max-h-[92dvh] rounded-t-lg',
             // v3.1：加宽到 1040 —— 桌面四列把原来三屏的字段压成一屏
-            'md:inset-0 md:m-auto md:h-fit md:w-[min(1040px,96vw)] md:max-h-[92dvh] md:rounded-[22px] md:border md:border-outline',
+            'md:inset-0 md:m-auto md:h-fit md:w-[min(1040px,96vw)] md:max-h-[92dvh] md:rounded-lg md:border md:border-outline',
           )}
           style={{
             // 常挂转场名：打开时若来自卡片则浏览器自动插值形变，关闭时也能「长回」卡片；
@@ -207,10 +207,10 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
           </div>
           {/* 标题栏 */}
           <div className="flex items-center justify-between px-4 md:px-5 h-11 md:h-14 shrink-0 border-b border-outline">
-            <RadixDialog.Title className="text-[16px] font-semibold">编辑任务</RadixDialog.Title>
+            <RadixDialog.Title className="text-base font-semibold">编辑任务</RadixDialog.Title>
             <RadixDialog.Close
               aria-label="关闭"
-              className="grid place-items-center w-9 h-9 rounded-[10px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
+              className="grid place-items-center w-9 h-9 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
             >
               <X size={18} />
             </RadixDialog.Close>
@@ -225,7 +225,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
                   rows={2}
-                  className={cn(INPUT, 'h-auto py-2 resize-none leading-relaxed text-[15px]')}
+                  className={cn(INPUT, 'h-auto py-2 resize-none leading-relaxed text-base')}
                 />
               </div>
 
@@ -258,7 +258,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                   onChange={(v) => patch({ priority: Number(v) as Priority })}
                   options={([0, 1, 2, 3] as const).map((p) => ({
                     value: String(p),
-                    label: ['紧急', '重要', '常规', '低'][p],
+                    label: PRIORITY_LABEL[p],
                     dot: PRIORITY_VAR[p],
                   }))}
                 />
@@ -272,42 +272,34 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                   onClick={() => setShowTime((v) => !v)}
                   aria-expanded={showTime}
                   aria-label="设置开始时间与截止时间"
-                  className="md:hidden w-full flex items-center gap-2 h-11 px-3 rounded-[10px] bg-surface-2 border border-outline text-left cursor-pointer active:scale-[0.99] transition-transform"
+                  className="md:hidden w-full flex items-center gap-2 h-11 px-3 rounded-sm bg-surface-2 border border-outline text-left cursor-pointer active:scale-[0.99] transition-transform"
                 >
-                  <CalendarClock size={14} className="text-on-surface-2 shrink-0" />
-                  <span className="text-[13px] font-medium shrink-0">时间</span>
-                  <span className="ml-auto text-[12px] text-on-surface-2 truncate">{timeSummary}</span>
-                  <ChevronDown size={15} className={cn('text-on-surface-2 shrink-0 transition-transform duration-200', showTime && 'rotate-180')} />
+                  <CalendarClock size={16} className="text-on-surface-2 shrink-0" />
+                  <span className="text-caption font-medium shrink-0">时间</span>
+                  <span className="ml-auto text-xs text-on-surface-2 truncate">{timeSummary}</span>
+                  <ChevronDown size={16} className={cn('text-on-surface-2 shrink-0 transition-transform duration-[var(--dur-2)]', showTime && 'rotate-180')} />
                 </button>
-                <div
-                  className={cn(
-                    'md:contents md:max-h-none md:opacity-100 md:visible',
-                    showTime ? 'max-h-[560px] opacity-100 visible' : 'max-h-0 opacity-0 overflow-hidden invisible',
-                  )}
-                  style={{
-                    transition: 'max-height var(--dur-2) var(--ease-standard), opacity var(--dur-2) var(--ease-standard)',
-                  }}
-                >
+                <div className={showTime ? 'mt-3 md:contents' : 'hidden md:contents'}>
                   <div className="grid grid-cols-1 gap-3 md:contents">
                     <div className="col-span-2">
                       <div className="flex items-center justify-between mb-1.5 gap-1">
-                        <label className={cn(FIELD, 'mb-0 truncate')}><span className="inline-flex items-center gap-1.5"><CalendarClock size={13} /> 开始时间</span></label>
+                        <label className={cn(FIELD, 'mb-0 truncate')}><span className="inline-flex items-center gap-1.5"><CalendarClock size={16} /> 开始时间</span></label>
                         <button
                           type="button"
                           onClick={() => void postponeTask(task)}
-                          className="shrink-0 text-[11.5px] text-primary hover:underline cursor-pointer whitespace-nowrap"
+                          className="shrink-0 text-xs text-primary hover:underline cursor-pointer whitespace-nowrap"
                         >
                           顺延一天
                         </button>
                       </div>
-                      {/* 日期与时间并排：竖着排会让手机详情白白多出两行 */}
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid min-w-0 gap-2">
                         <DatePicker
                           ariaLabel="开始日期"
                           value={startDate}
                           onChange={(date) => setStart(date, startTime)}
                         />
                         <TimePicker
+                          ariaLabel="开始时间"
                           value={startTime}
                           onChange={(t) => setStart(startDate || (t ? todayStr() : ''), t ?? '')}
                           placeholder="不设时间"
@@ -319,15 +311,16 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                     <div className="col-span-2">
                       <div className="flex items-center justify-between mb-1.5 gap-1">
                         <label className={cn(FIELD, 'mb-0 truncate')}>截止日期 / 时间</label>
-                        {!task.due && <span className="shrink-0 text-[10.5px] text-on-surface-2/80" title="没有截止日期 = 无穷远">∞ 无截止</span>}
+                        {!task.due && <span className="shrink-0 text-xs text-on-surface-2/80" title="没有截止日期 = 无穷远">∞ 无截止</span>}
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid min-w-0 gap-2">
                         <DatePicker
                           ariaLabel="截止日期"
                           value={task.due ?? ''}
-                          onChange={(date) => patch({ due: date || undefined })}
+                          onChange={(date) => patch(date ? { due: date } : { due: undefined, dueTime: undefined })}
                         />
                         <TimePicker
+                          ariaLabel="截止时间"
                           value={task.dueTime}
                           onChange={(v) => patch({ dueTime: v, ...(v && !task.due ? { due: todayStr() } : {}) })}
                           placeholder="不设时间"
@@ -339,11 +332,11 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 </div>
               </div>
               {task.repeat && (
-                <p className="col-span-2 md:col-span-2 text-[11px] text-on-surface-2 self-end pb-2.5">打卡任务完成后，下一次会沿用这里的时间。</p>
+                <p className="col-span-2 md:col-span-2 text-xs text-on-surface-2 self-end pb-2.5">打卡任务完成后，下一次会沿用这里的时间。</p>
               )}
 
               <div className="col-span-2">
-                <label className={FIELD}><span className="inline-flex items-center gap-1.5"><FolderOpen size={13} /> 资料文件夹</span></label>
+                <label className={FIELD}><span className="inline-flex items-center gap-1.5"><FolderOpen size={16} /> 资料文件夹</span></label>
                 {task.folderId ? (
                   <div className="flex items-center gap-2">
                     <button
@@ -352,16 +345,16 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                         openDetail(null)
                         guardNavigation(() => navigate(`/docs?folder=${task.folderId}`))
                       }}
-                      className="flex-1 min-w-0 h-10 px-3 rounded-[10px] bg-surface-2 border border-outline text-left text-[13px] hover:border-primary/50 transition-colors cursor-pointer flex items-center gap-2"
+                      className="flex-1 min-w-0 h-10 px-3 rounded-sm bg-surface-2 border border-outline text-left text-caption hover:border-primary/50 transition-colors cursor-pointer flex items-center gap-2"
                     >
-                      <FolderOpen size={14} className="text-on-surface-2 shrink-0" />
+                      <FolderOpen size={16} className="text-on-surface-2 shrink-0" />
                       <span className="truncate">{folders.find((f) => f.id === task.folderId)?.name ?? '文件夹'}</span>
-                      <span className="ml-auto text-[11px] text-on-surface-2 shrink-0">{folderDocCount} 篇</span>
+                      <span className="ml-auto text-xs text-on-surface-2 shrink-0">{folderDocCount} 篇</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void linkTaskFolder(task.id, undefined)}
-                      className="shrink-0 text-[12px] text-on-surface-2 hover:text-danger cursor-pointer px-1"
+                      className="shrink-0 text-xs text-on-surface-2 hover:text-danger cursor-pointer px-1"
                     >
                       解除
                     </button>
@@ -384,7 +377,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                           ariaLabel="关联已有文件夹"
                           placeholder="关联已有文件夹…"
                           title="关联文件夹"
-                          triggerClassName="w-full pr-2 text-[14px]"
+                          triggerClassName="w-full pr-2 text-sm"
                         />
                       </div>
                     )}
@@ -400,13 +393,13 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                       key={t}
                       type="button"
                       onClick={() => patch({ tags: task.tags.filter((x) => x !== t) })}
-                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-surface-3 text-[12px] hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-surface-3 text-xs hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"
                       title="点击移除"
                     >
                       #{t} ×
                     </button>
                   ))}
-                  {task.tags.length === 0 && <span className="text-[13px] text-on-surface-2">无标签</span>}
+                  {task.tags.length === 0 && <span className="text-caption text-on-surface-2">无标签</span>}
                 </div>
                 <input
                   value={tagDraft}
@@ -440,7 +433,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                     placeholder="1"
                     className={cn(INPUT, 'tabular-nums')}
                   />
-                  <p className="text-[10.5px] text-on-surface-2 mt-1">打满才归档；1 = 一次即完成</p>
+                  <p className="text-xs text-on-surface-2 mt-1">打满才归档；1 = 一次即完成</p>
                 </div>
               )}
 
@@ -464,23 +457,23 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
               <div className="col-span-2 md:col-span-4">
                 <label className={FIELD}>
                   <span className="inline-flex items-center gap-1.5">
-                    <ListChecks size={13} /> 子任务{task.subtasks?.length ? `（${doneSubs}/${task.subtasks.length}）` : ''}
+                    <ListChecks size={16} /> 子任务{task.subtasks?.length ? `（${doneSubs}/${task.subtasks.length}）` : ''}
                   </span>
                 </label>
                 <div className="flex flex-col gap-1 mb-2">
                   {(task.subtasks ?? []).map((s) => (
-                    <div key={s.id} className="group flex items-center gap-2 h-9 px-2.5 rounded-[10px] bg-surface-2">
+                    <div key={s.id} className="group flex items-center gap-2 h-9 px-2.5 rounded-sm bg-surface-2">
                       <CheckCircle
                         checked={s.done}
                         onChange={() => toggleSub(s.id)}
                         label={s.done ? '取消完成子任务' : '完成子任务'}
                       />
-                      <span className={cn('flex-1 text-[13px] truncate', s.done && 'line-through text-on-surface-2')}>{s.title}</span>
+                      <span className={cn('flex-1 text-caption truncate', s.done && 'line-through text-on-surface-2')}>{s.title}</span>
                       <button
                         type="button"
                         onClick={() => removeSub(s.id)}
                         aria-label="删除子任务"
-                        className="grid place-items-center w-6 h-6 rounded-[8px] text-on-surface-2 hover:text-danger cursor-pointer shrink-0"
+                        className="grid place-items-center w-6 h-6 rounded-sm text-on-surface-2 hover:text-danger cursor-pointer shrink-0"
                       >
                         <X size={13} />
                       </button>
@@ -496,29 +489,29 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                     className={INPUT}
                   />
                   <Button size="sm" onClick={addSub} aria-label="添加子任务" className="shrink-0">
-                    <Plus size={15} />
+                    <Plus size={16} />
                   </Button>
                 </div>
               </div>
 
               {(task.estimateMinutes != null || (focusMinutes != null && focusMinutes > 0) || task.repeat) && (
-                <p className="col-span-2 md:col-span-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-on-surface-2">
+                <p className="col-span-2 md:col-span-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-on-surface-2">
                   {task.estimateMinutes != null && (
-                    <span className="inline-flex items-center gap-1.5"><Clock3 size={13} /> 预计 {task.estimateMinutes} 分钟</span>
+                    <span className="inline-flex items-center gap-1.5"><Clock3 size={16} /> 预计 {task.estimateMinutes} 分钟</span>
                   )}
                   {focusMinutes != null && focusMinutes > 0 && (
-                    <span className="inline-flex items-center gap-1.5"><Timer size={13} /> 累计专注 {focusMinutes} 分钟</span>
+                    <span className="inline-flex items-center gap-1.5"><Timer size={16} /> 累计专注 {focusMinutes} 分钟</span>
                   )}
                   {task.repeat && (
                     <span className="inline-flex items-center gap-1.5">
-                      <Repeat size={13} /> 重复：{repeatLabel(task.repeat, { days: task.repeatDays, monthDay: task.repeatMonthDay })}
+                      <Repeat size={16} /> 重复：{repeatLabel(task.repeat, { days: task.repeatDays, monthDay: task.repeatMonthDay })}
                       {task.repeatCount && task.repeatCount > 1 ? ` · 每周期 ${task.repeatCount} 次` : ''}
                     </span>
                   )}
                 </p>
               )}
 
-              <p className="col-span-2 md:col-span-4 text-[10.5px] text-on-surface-2/80">
+              <p className="col-span-2 md:col-span-4 text-xs text-on-surface-2/80">
                 创建于 {fmtDateTime(task.createdAt)} · 更新于 {fmtDateTime(task.updatedAt)}
               </p>
             </div>
@@ -526,8 +519,8 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
 
           {/* 固定操作栏：确认保存 + 进行中/置顶/专注 + 长按删除（桌面与未来任务均可用） */}
           <div className="shrink-0 border-t border-outline px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-3">
-            <div className="flex items-center gap-1.5">
-              <Button variant="primary" className="flex-1 justify-center" onClick={() => void confirmEdit()}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button variant="primary" className="max-sm:w-full sm:flex-1 justify-center" onClick={() => void confirmEdit()}>
                 确认修改
               </Button>
               {!done && (
@@ -535,18 +528,20 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                   aria-label={task.status === 'doing' ? '停止进行中' : '标记进行中'}
                   title={task.status === 'doing' ? '停止进行中' : '标记为进行中'}
                   onClick={() => patch({ status: task.status === 'doing' ? 'todo' : 'doing' })}
-                  className="shrink-0 w-10 px-0 justify-center"
+                  className="justify-center"
                 >
-                  <span className={cn('w-2.5 h-2.5 rounded-full', task.status === 'doing' ? 'bg-ok animate-ai-pulse' : 'bg-on-surface-2/40')} />
+                  <span className={cn('size-2 rounded-full', task.status === 'doing' ? 'bg-ok' : 'bg-on-surface-2')} />
+                  {task.status === 'doing' ? '停止进行' : '进行中'}
                 </Button>
               )}
               <Button
                 aria-label={task.pinned ? '取消置顶' : '置顶'}
                 title={task.pinned ? '取消置顶' : '置顶到列表顶部'}
                 onClick={() => { patch({ pinned: !task.pinned || undefined }); openDetail(null) }}
-                className="shrink-0 w-10 px-0 justify-center"
+                className="justify-center"
               >
                 {task.pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                {task.pinned ? '取消置顶' : '置顶'}
               </Button>
               {!done && (
                 <Button
@@ -558,9 +553,10 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                     openDetail(null)
                     guardNavigation(() => navigate(`/today?focus-task=${task.id}`))
                   }}
-                  className="shrink-0 w-10 px-0 justify-center"
+                  className="justify-center"
                 >
                   <Timer size={16} />
+                  专注
                 </Button>
               )}
               <HoldToConfirm
@@ -569,7 +565,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 dialogDescription={`确定删除「${task.title.slice(0, 28)}」吗？可在提示条中撤销。`}
                 holdMs={900}
                 size={16}
-                className="shrink-0 h-10 px-3 rounded-[10px]"
+                className="shrink-0 h-10 px-3 rounded-sm"
                 onConfirm={() => {
                   pendingRef.current = null
                   openDetail(null)

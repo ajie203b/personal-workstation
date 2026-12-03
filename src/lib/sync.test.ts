@@ -17,7 +17,7 @@ vi.mock('@capacitor/local-notifications', () => ({
 }))
 
 const { db } = await import('@/db/db')
-const { getLastSyncAt, getLastSyncError, maybeAutoSync, setWebdavConfig, syncNow } = await import('./sync')
+const { fetchRemoteBlobOnDemand, getLastSyncAt, getLastSyncError, maybeAutoSync, setWebdavConfig, syncNow } = await import('./sync')
 
 const BASE = 'https://dav.test/ws'
 const SYNC_URL = `${BASE}/sync.json`
@@ -78,6 +78,42 @@ beforeEach(async () => {
   await db.delete()
   await db.open()
   await setWebdavConfig({ url: BASE, username: 'u', password: 'p', auto: false })
+})
+
+it('同一附件的并发按需下载只发一次请求，随后直接读本地缓存', async () => {
+  const hash = 'shared-on-demand'
+  const url = BASE + '/blobs/' + hash + '.b64'
+  const dav = fakeDav({ [url]: 'aGVsbG8=' })
+  const fetchImpl = vi.fn(dav.fetchImpl)
+  vi.stubGlobal('fetch', fetchImpl)
+  const results = await Promise.all([fetchRemoteBlobOnDemand(hash), fetchRemoteBlobOnDemand(hash)])
+  expect(await Promise.all(results.map(blob => blob?.text()))).toEqual(['hello', 'hello'])
+  expect(await (await fetchRemoteBlobOnDemand(hash))?.text()).toBe('hello')
+  expect(fetchImpl).toHaveBeenCalledTimes(1)
+})
+
+it('仅同步元数据时只公布已上传的附件，之后可以补传', async () => {
+  const hash = 'pending-upload'
+  const dav = fakeDav()
+  vi.stubGlobal('fetch', dav.fetchImpl)
+  await db.blobs.put({ hash, blob: new Blob(['hello'], { type: 'text/plain' }) })
+  await setWebdavConfig({ url: BASE, username: 'u', password: 'p', auto: false, maxBlobMb: 0 })
+  expect((await syncNow()).blobsSkipped).toBe(1)
+  expect(JSON.parse(dav.files.get(SYNC_URL)!).blobMeta).toEqual([])
+  await setWebdavConfig({ url: BASE, username: 'u', password: 'p', auto: false })
+  expect((await syncNow()).blobsUp).toBe(1)
+  expect(JSON.parse(dav.files.get(SYNC_URL)!).blobMeta).toMatchObject([{ hash }])
+})
+
+it('设备时钟落后时，读到远端版本后作出的修改仍能同步', async () => {
+  const remoteTask = task('clock-skew', { title: '远端版本', updatedAt: 50_000 })
+  const dav = fakeDav({ [SYNC_URL]: JSON.stringify({ app: 'personal-workstation', version: 4, tasks: [remoteTask], docs: [] }) })
+  vi.stubGlobal('fetch', dav.fetchImpl)
+  await syncNow()
+  await db.tasks.update(remoteTask.id, { title: '看过远端后继续编辑', updatedAt: 40_000 })
+  await syncNow()
+  expect(await db.tasks.get(remoteTask.id)).toMatchObject({ title: '看过远端后继续编辑' })
+  expect(dav.lastSyncJson()?.tasks[0]).toMatchObject({ title: '看过远端后继续编辑' })
 })
 
 it('首次同步遇到另一设备同时创建云端文件时重新合并双方任务', async () => {

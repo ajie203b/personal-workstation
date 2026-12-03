@@ -1,6 +1,6 @@
 import { Clock, FileText, ListChecks, Pin, Repeat } from 'lucide-react'
 import { useNavigate } from 'react-router'
-import { PRIORITY_VAR, type Task } from '@/db/db'
+import { PRIORITY_LABEL, PRIORITY_VAR, type Task } from '@/db/db'
 import { fmtDue, fmtStartAt, futureReason, isFutureTask } from '@/lib/date'
 import { repeatLabel } from '@/lib/repeat'
 import { checkinProgress } from '@/db/tasks'
@@ -72,7 +72,7 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
           {/* 打卡进度：1/3 这样的数字比一句「进行中」更能说明还差几次 */}
           {habit && checkinTotal > 1 && !done && (
             <span
-              className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded-full text-[9px] font-semibold tabular-nums leading-[13px] border border-surface"
+              className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded-full text-xs font-semibold tabular-nums leading-[13px] border border-surface"
               style={{
                 background: checkedOut ? 'var(--ok)' : 'var(--surface-3)',
                 color: checkedOut ? '#fff' : 'var(--on-surface-2)',
@@ -86,7 +86,7 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
         <div className="flex-1 min-w-0">
           <p
             className={cn(
-              'text-ui-body font-medium leading-6 break-words transition-colors duration-150',
+              'text-ui-body font-medium leading-6 break-words transition-colors duration-[var(--dur-1)]',
               done && 'line-through text-on-surface-2',
             )}
           >
@@ -98,7 +98,7 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
               {task.priority < 3 && (
                 <span className="inline-flex items-center gap-1.5 text-on-surface-2">
                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: PRIORITY_VAR[task.priority] }} aria-hidden />
-                  P{task.priority} {['紧急', '重要', '普通'][task.priority]}
+                  {PRIORITY_LABEL[task.priority]}
                 </span>
               )}
               {task.status === 'doing' && (
@@ -109,7 +109,7 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
               )}
               {due && (
                 <span className={cn('inline-flex items-center gap-1', overdue ? 'text-danger font-medium' : 'text-on-surface-2')}>
-                  <Clock size={14} aria-hidden />
+                  <Clock size={16} aria-hidden />
                   {due.text}
                 </span>
               )}
@@ -117,17 +117,17 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
                 <span className="inline-flex items-center text-p1">
                   {futureWhy === 'start' && task.startAt != null
                     ? `${fmtStartAt(task.startAt)} 开始`
-                    : '未来任务'}
+                    : '到截止日可完成'}
                 </span>
               )}
               {task.repeat && (
                 <span className="inline-flex items-center gap-1 text-on-surface-2">
-                  <Repeat size={14} aria-hidden />
+                  <Repeat size={16} aria-hidden />
                   {repeatLabel(task.repeat, { days: task.repeatDays, monthDay: task.repeatMonthDay })}
                   {checkinTotal > 1 && <b className="font-semibold text-on-surface tabular-nums">×{checkinTotal}</b>}
                   {/* 第一个时间点已经在「今天 08:00」里显示过了，这里只补其余的 */}
                   {habitTimes.length > 1 && (
-                    <span className="tabular-nums text-[11px]">
+                    <span className="tabular-nums text-xs">
                       · {habitTimes.slice(1, 4).join(' ')}{habitTimes.length > 4 ? ` +${habitTimes.length - 4}` : ''}
                     </span>
                   )}
@@ -145,7 +145,7 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
                   title="打开关联文档"
                   className="inline-flex max-w-full min-w-0 items-center gap-1 text-primary hover:underline cursor-pointer"
                 >
-                  <FileText size={14} className="shrink-0" aria-hidden />
+                  <FileText size={16} className="shrink-0" aria-hidden />
                   <span className="truncate">{task.docRef.label ?? '关联文档'}</span>
                 </button>
               )}
@@ -159,12 +159,12 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
               )}
               {task.pinned && (
                 <span className="inline-flex items-center gap-1 text-on-surface-2" title="已置顶">
-                  <Pin size={14} aria-label="已置顶" />
+                  <Pin size={16} aria-label="已置顶" />
                 </span>
               )}
               {!!task.subtasks?.length && (
                 <span className="inline-flex items-center gap-1 tabular-nums text-on-surface-2">
-                  <ListChecks size={14} aria-hidden />
+                  <ListChecks size={16} aria-hidden />
                   {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
                 </span>
               )}

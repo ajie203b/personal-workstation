@@ -47,7 +47,10 @@ export function GlobalHotkeys() {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (isTyping(e.target) || e.isComposing) return
-      if (e.key === 'n' || e.key === '/') {
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault()
+        setShortcutsOpen(true)
+      } else if (e.key === 'n' || e.key === '/') {
         e.preventDefault()
         // 有输入框的页面（任务清单）优先聚焦它；在今日页默认建入今日；其余开全局添加抽屉
         const input = document.getElementById('quick-add-input') as HTMLInputElement | null
@@ -59,9 +62,6 @@ export function GlobalHotkeys() {
         } else {
           useUi.getState().openAddSheet()
         }
-      } else if (e.key === '?') {
-        e.preventDefault()
-        setShortcutsOpen(true)
       }
     }
     window.addEventListener('keydown', onKey)

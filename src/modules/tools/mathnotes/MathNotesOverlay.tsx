@@ -31,7 +31,7 @@ export function OverlayAnswer({
   mode?: 'auto' | 'suggest' | 'off'
   revealed?: boolean
   onReveal?: () => void
-  onMeasure: (key: string, width: number) => void
+  onMeasure: (key: string, width: number, height: number) => void
 }) {
   const { res, block } = item
   const r = res?.result
@@ -39,7 +39,7 @@ export function OverlayAnswer({
   // 实测答案宽度（scrollWidth 不受 maxWidth 限制），右侧放不下时改放下方
   useLayoutEffect(() => {
     const el = answerRef.current
-    if (el) onMeasure(item.key, el.scrollWidth)
+    if (el) onMeasure(item.key, el.scrollWidth, el.offsetHeight)
   })
 
   const chipStyle = (() => {
@@ -66,7 +66,7 @@ export function OverlayAnswer({
       <button
         type="button"
         onClick={onOpen}
-        className="absolute pointer-events-auto cursor-pointer rounded-[8px] bg-surface/95 border border-outline px-1.5 py-0.5 text-[12px] text-on-surface-2 shadow-sm max-w-[80vw] overflow-x-auto overflow-y-hidden whitespace-nowrap z-10 hover:border-primary/50"
+        className="absolute pointer-events-auto cursor-pointer rounded-sm bg-surface/95 border border-outline px-1.5 py-0.5 text-xs text-on-surface-2 shadow-sm max-w-[80vw] overflow-x-auto overflow-y-hidden whitespace-nowrap z-10 hover:border-primary/50"
         style={chipStyle}
         title="点击修改识别结果"
       >
@@ -79,7 +79,7 @@ export function OverlayAnswer({
       // 失败后可重试，也可以绕过识别直接输入算式。
       return (
         <div
-          className="absolute pointer-events-auto flex items-center gap-1 rounded-full border border-danger/60 bg-surface/95 px-2 py-1 shadow-sm text-[12px] text-danger whitespace-nowrap"
+          className="absolute pointer-events-auto flex items-center gap-1 rounded-full border border-danger/60 bg-surface/95 px-2 py-1 shadow-sm text-xs text-danger whitespace-nowrap"
           style={{ left: item.x, top: item.y, transform: 'translateY(-50%)', maxWidth: item.maxWidth }}
         >
           <button
@@ -99,7 +99,7 @@ export function OverlayAnswer({
               aria-label="手动输入算式"
               className="inline-flex items-center gap-1 rounded-full px-1.5 text-on-surface hover:bg-surface-3 cursor-pointer"
             >
-              <Pencil size={11} aria-hidden />
+              <Pencil size={16} aria-hidden />
               <span>手动输入</span>
             </button>
           )}
@@ -120,7 +120,7 @@ export function OverlayAnswer({
           onClick={onOpen}
           title={`已注册变量 ${r.assigned.name} = ${r.assigned.value}，点击修改`}
           aria-label={`已定义变量 ${r.assigned.name} 等于 ${r.assigned.value}`}
-          className="absolute pointer-events-auto cursor-pointer inline-flex items-center gap-1 rounded-full border border-ok/40 bg-ok/10 px-2 py-0.5 text-[12px] font-medium text-ok shadow-xs whitespace-nowrap hover:bg-ok/15"
+          className="absolute pointer-events-auto cursor-pointer inline-flex items-center gap-1 rounded-full border border-ok/40 bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok shadow-xs whitespace-nowrap hover:bg-ok/15"
           style={{ left: item.x, top: item.y, transform: 'translateY(-50%)', maxWidth: item.maxWidth }}
         >
           ✓ = {r.assigned.value}
@@ -464,7 +464,7 @@ export function ModelStatusBanner({
       <div className="absolute left-1/2 -translate-x-1/2 bottom-3.5 w-max pointer-events-auto z-20">
         <div className="card flex items-center gap-2 px-3 py-1.5 shadow">
           <Loader2 size={13} className="animate-spin text-primary" />
-          <span className="text-[11.5px] text-on-surface-2">识别中…</span>
+          <span className="text-xs text-on-surface-2">识别中…</span>
         </div>
       </div>
     ) : null
@@ -475,8 +475,8 @@ export function ModelStatusBanner({
         <div className="card flex flex-col gap-2 px-4 py-3 shadow-lg max-w-sm">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-[13px] font-medium">启用手写公式识别？</p>
-              <p className="text-[11.5px] text-on-surface-2 mt-0.5 leading-relaxed">
+              <p className="text-caption font-medium">启用手写公式识别？</p>
+              <p className="text-xs text-on-surface-2 mt-0.5 leading-relaxed">
                 首次使用需下载离线识别模型（约 120MB，仅下载一次）；不下载也可直接使用键盘输入公式与函数绘图。
               </p>
             </div>
@@ -487,7 +487,7 @@ export function ModelStatusBanner({
               onClick={() => setDismissedPhase('prompt')}
               className="grid place-items-center size-7 -mr-1.5 -mt-1 rounded-lg text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer shrink-0"
             >
-              <X size={14} />
+              <X size={16} />
             </button>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -511,14 +511,14 @@ export function ModelStatusBanner({
         <div className="card flex items-start gap-2.5 px-3.5 py-2 shadow-lg min-w-[240px]">
           <Loader2 size={14} className="animate-spin text-primary shrink-0 mt-1" />
           <div className="flex-1 min-w-0">
-            <p className="text-[12px] font-medium">首次使用，正在下载识别模型{percent != null ? ` ${percent}%` : '…'}</p>
+            <p className="text-xs font-medium">首次使用，正在下载识别模型{percent != null ? ` ${percent}%` : '…'}</p>
             <div className="mt-1 h-1 rounded-full bg-surface-3 overflow-hidden">
               <div
-                className={cn('h-full rounded-full bg-primary transition-[width] duration-200', percent == null && 'w-1/3 animate-pulse')}
-                style={percent != null ? { width: `${percent}%` } : undefined}
+                className={cn('h-full origin-left rounded-full bg-primary transition-transform duration-[var(--dur-2)]', percent == null ? 'w-1/3 animate-pulse' : 'w-full')}
+                style={percent != null ? { transform: 'scaleX(' + percent / 100 + ')' } : undefined}
               />
             </div>
-            <p className="text-[10.5px] text-on-surface-2 mt-1">
+            <p className="text-xs text-on-surface-2 mt-1">
               约 120MB，只下载一次 · 可先手写{onNewFormula ? '或' : ''}
               {onNewFormula && (
                 <button type="button" onClick={onNewFormula} className="underline text-primary cursor-pointer ml-0.5">
@@ -534,13 +534,13 @@ export function ModelStatusBanner({
             onClick={() => setDismissedPhase('loading')}
             className="grid place-items-center size-7 -mr-1 -mt-0.5 rounded-lg text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer shrink-0"
           >
-            <X size={14} />
+            <X size={16} />
           </button>
         </div>
       ) : model.phase === 'error' ? (
         <div className="card flex flex-col gap-2 px-4 py-3 shadow-lg max-w-sm">
           <div className="flex items-start justify-between gap-2">
-            <p role="status" className="text-[13px] text-danger">识别模型加载失败，可点「手动输入」离线计算，或换源重试。</p>
+            <p role="status" className="text-caption text-danger">识别模型加载失败，可点「手动输入」离线计算，或换源重试。</p>
             <button
               type="button"
               aria-label="收起模型错误提示"
@@ -548,7 +548,7 @@ export function ModelStatusBanner({
               onClick={() => setDismissedPhase('error')}
               className="grid place-items-center size-7 -mr-1.5 -mt-1 rounded-lg text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer shrink-0"
             >
-              <X size={14} />
+              <X size={16} />
             </button>
           </div>
           <details className="text-xs text-on-surface-2">
@@ -576,7 +576,7 @@ export function ModelStatusBanner({
       ) : (
         <div className="card flex items-center gap-2 px-3 py-1.5 shadow">
           <Loader2 size={13} className="animate-spin text-primary" />
-          <span className="text-[11.5px] text-on-surface-2">识别中…</span>
+          <span className="text-xs text-on-surface-2">识别中…</span>
         </div>
       )}
     </div>

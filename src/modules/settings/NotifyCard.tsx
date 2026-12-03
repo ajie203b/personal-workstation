@@ -129,10 +129,10 @@ export function NotifyCard() {
     <section className="card p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-[14px] font-semibold mb-0.5 inline-flex items-center gap-1.5">
-            {on ? <Bell size={14} /> : <BellOff size={14} />} 到期提醒
+          <h2 className="text-sm font-semibold mb-0.5 inline-flex items-center gap-1.5">
+            {on ? <Bell size={14} /> : <BellOff size={16} />} 到期提醒
           </h2>
-          <p className="text-[12.5px] text-on-surface-2 leading-relaxed">
+          <p className="text-caption text-on-surface-2 leading-relaxed">
             任务设置截止日期后，到期时发系统通知（没填时间默认 09:00）；未完成的任务才会提醒。
           </p>
         </div>
@@ -148,7 +148,7 @@ export function NotifyCard() {
               刷新状态
             </Button>
           </div>
-          <p className="text-[11.5px] text-on-surface-2 leading-relaxed">
+          <p className="text-xs text-on-surface-2 leading-relaxed">
             {perm != null && perm !== 'granted'
               ? '系统通知权限未开启，请到系统设置里允许'
               : pending == null
@@ -167,11 +167,11 @@ export function NotifyCard() {
       )}
 
       <div className="mt-3 pt-3 border-t border-outline/60 flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-[12px] text-on-surface-2">
+        <span className="text-xs text-on-surface-2">
           澎湃 OS / MIUI / 鸿蒙等易受后台限制？查看提醒与小组件保活建议。
         </span>
         <Button size="sm" variant="ghost" onClick={() => setKeepAliveOpen(true)}>
-          <ShieldAlert size={14} /> 保活与磁贴向导
+          <ShieldAlert size={16} /> 保活与磁贴向导
         </Button>
       </div>
 
@@ -181,7 +181,7 @@ export function NotifyCard() {
         title="安卓提醒、小组件与磁贴设置指南"
         description="按以下 4 步配置，避免国产系统后台杀进程导致提醒延迟或桌面小组件停在昨天。"
       >
-        <div className="flex flex-col gap-3 text-[12.5px] leading-relaxed text-on-surface-2">
+        <div className="flex flex-col gap-3 text-caption leading-relaxed text-on-surface-2">
           <ol className="flex flex-col gap-2 list-decimal pl-4">
             <li><b className="text-on-surface">省电策略设为「无限制」</b>：应用详情 → 省电策略 / 电池 → 选择「无限制」，避免熄屏后系统推迟番茄钟与任务闹钟。</li>
             <li><b className="text-on-surface">允许自启动与关联启动</b>：应用详情 → 权限管理 → 开启「自启动」，确保重启手机或跨零点后自动刷新提醒与小组件。</li>
@@ -197,7 +197,7 @@ export function NotifyCard() {
                 void FileExport.openAppSettings?.().catch(() => toast('无法直接跳转，请手动在系统设置中搜索 Kairos'))
               }}
             >
-              <Settings size={14} /> 前往系统应用详情
+              <Settings size={16} /> 前往系统应用详情
             </Button>
           </div>
         </div>
@@ -210,12 +210,12 @@ export function NotifyCard() {
         description="接下来系统会弹一个权限框，请在系统对话框里点「允许」。"
       >
         <div className="flex flex-col gap-3">
-          <ul className="text-[13px] text-on-surface-2 leading-relaxed flex flex-col gap-1.5">
+          <ul className="text-caption text-on-surface-2 leading-relaxed flex flex-col gap-1.5">
             <li>· 只在你设定的截止时间发一条本地通知，提醒哪件事到期了</li>
             <li>· 通知在本机生成，不经过任何服务器，也不含你的任务内容之外的信息</li>
             <li>· 随时可以在这里关掉，关掉后不再发</li>
           </ul>
-          <p className="text-[12px] text-on-surface-2/80">安卓上拒绝过一次就不容易再要回来，所以先在这里说明清楚。</p>
+          <p className="text-xs text-on-surface-2/80">安卓上拒绝过一次就不容易再要回来，所以先在这里说明清楚。</p>
           <div className="flex justify-end gap-2">
             <Button onClick={() => setAskOpen(false)}>以后再说</Button>
             <Button variant="primary" onClick={() => void grant()}>好的，去开启</Button>

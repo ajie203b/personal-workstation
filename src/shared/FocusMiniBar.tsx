@@ -238,15 +238,15 @@ export function FocusMiniBar({ besideAddButton }: { besideAddButton: boolean }) 
       aria-label={`番茄钟剩余 ${mm} 分 ${ss} 秒，点开今日页`}
     >
       <span className={state.phase === 'break' ? 'text-ok' : 'text-primary'}>
-        {state.phase === 'break' ? <Coffee size={15} /> : <Timer size={15} />}
+        {state.phase === 'break' ? <Coffee size={15} /> : <Timer size={16} />}
       </span>
-      <span className="text-[13px] font-semibold tabular-nums">
+      <span className="text-caption font-semibold tabular-nums">
         {String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}
       </span>
-      <span className="text-[12px] text-on-surface-2 truncate flex-1 text-left">
+      <span className="text-xs text-on-surface-2 truncate flex-1 text-left">
         {state.phase === 'break' ? '休息中' : state.taskTitle ? state.taskTitle : '专注中'}
       </span>
-      <span className="text-[11px] text-primary shrink-0">展开</span>
+      <span className="text-xs text-primary shrink-0">展开</span>
     </button>
   )
 }
@@ -268,16 +268,16 @@ export function DesktopFocusPill({ collapsed }: { collapsed: boolean }) {
         title={`${label} · 剩余 ${mm}:${ss}（点击回今日页）`}
         aria-label={`${label}，剩余 ${mm} 分 ${ss} 秒，点击回今日页`}
         className={cn(
-          'w-full flex items-center rounded-[12px] border border-primary/25 bg-primary-soft/80 text-primary hover:bg-primary/15 transition-colors cursor-pointer select-none',
+          'w-full flex items-center rounded-md border border-primary/25 bg-primary-soft/80 text-primary hover:bg-primary/15 transition-colors cursor-pointer select-none',
           collapsed ? 'flex-col justify-center gap-0.5 py-1.5 px-1' : 'justify-center py-1.5 px-1 lg:flex-row lg:justify-start lg:gap-2 lg:px-2.5 lg:py-2',
         )}
       >
         <span className={cn('shrink-0', state.phase === 'break' ? 'text-ok' : 'text-primary')}>
-          {state.phase === 'break' ? <Coffee size={14} /> : <Timer size={14} />}
+          {state.phase === 'break' ? <Coffee size={14} /> : <Timer size={16} />}
         </span>
-        <span className="text-[11.5px] font-bold tabular-nums leading-none">{mm}:{ss}</span>
+        <span className="text-xs font-bold tabular-nums leading-none">{mm}:{ss}</span>
         {!collapsed && (
-          <span className="hidden lg:block text-[11.5px] text-on-surface-2 truncate flex-1 text-left">
+          <span className="hidden lg:block text-xs text-on-surface-2 truncate flex-1 text-left">
             {label}
           </span>
         )}

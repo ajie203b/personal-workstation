@@ -260,7 +260,7 @@
 .spot-ring {
   box-shadow: 0 0 0 3px var(--primary), 0 0 0 9999px color-mix(in srgb, #000 55%, transparent);
   border-radius: 14px;
-  transition: all var(--dur-3) var(--ease-standard);
+  transition: box-shadow var(--dur-3) var(--ease-standard), border-radius var(--dur-3) var(--ease-standard);
 }
 
 /* 引导目标的脉冲圈：把视线拉到高亮的控件上（减弱动效时直接不出现） */

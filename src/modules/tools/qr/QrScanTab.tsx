@@ -26,12 +26,11 @@ import { EmptyState } from '@/shared/ui/EmptyState'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
-import { uid } from '@/lib/id'
 import { openExternal } from '@/lib/links'
 import { isNative, isTauri } from '@/lib/native'
 import { openSavedAction, saveBlob } from '@/lib/saveFile'
-import { addTask } from '@/db/tasks'
-import { db } from '@/db/db'
+import { createTaskFromText } from '@/lib/createTaskFromText'
+import { recordQrHistory } from './qrHistory'
 import { parseQrTemplate } from './qrTemplates'
 import { decodeImageData, fileToImageData } from './qrScan'
 
@@ -89,9 +88,7 @@ export function QrScanTab({
     onSwitchToScan()
     setScanResult(raw)
     setScanError('')
-    void db.qrHistory
-      .add({ id: uid(), action: 'scan', content: raw, createdAt: Date.now() })
-      .catch(() => {})
+    void recordQrHistory({ action: 'scan', content: raw }).catch(() => {})
   }, [onSwitchToScan])
 
   /** 图片来源（相册/拍照/粘贴）统一入口 */
@@ -284,9 +281,9 @@ export function QrScanTab({
 
   const toTask = async (value: string) => {
     try {
-      await addTask({ title: value.slice(0, 40), tier: 'today' })
+      await createTaskFromText(value, { tier: 'today' })
       haptic('success')
-      toast('已转为今日任务')
+      toast('已转为任务')
     } catch {
       toast('转任务失败')
     }
@@ -316,7 +313,7 @@ export function QrScanTab({
 
   return (
     <section className={cn('card p-4 flex flex-col gap-3', !visible && 'hidden')}>
-      <h2 className="text-[13.5px] font-semibold">识别图片中的二维码</h2>
+      <h2 className="text-caption font-semibold">识别图片中的二维码</h2>
       <div className="flex items-center gap-2 flex-wrap">
         {/* 不带 capture：安卓上带 capture 只开相机进不了相册；实时扫码用旁边的摄像头按钮 */}
         <input
@@ -331,7 +328,7 @@ export function QrScanTab({
           }}
         />
         <Button onClick={() => scanInputRef.current?.click()} variant="primary" disabled={decoding} className="h-9 px-4">
-          {decoding ? <Loader2 size={15} className="animate-spin" /> : <ScanLine size={15} />} 从相册选
+          {decoding ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />} 从相册选
         </Button>
         <Button
           onClick={() => (camActive || camStarting ? stopCamera() : void startCamera())}
@@ -339,20 +336,20 @@ export function QrScanTab({
           disabled={decoding}
           className="h-9 px-4"
         >
-          {camStarting ? <Loader2 size={15} className="animate-spin" /> : camActive ? <CameraOff size={15} /> : <Camera size={15} />}
+          {camStarting ? <Loader2 size={16} className="animate-spin" /> : camActive ? <CameraOff size={16} /> : <Camera size={16} />}
           {camStarting ? '取消启动' : camActive ? '停止相机' : '实时扫码'}
         </Button>
         {camActive && (
           <Button onClick={switchCamera} variant="outline" className="h-9 px-3">
-            <RefreshCw size={14} /> {facingMode === 'environment' ? '切前置' : '切后置'}
+            <RefreshCw size={16} /> {facingMode === 'environment' ? '切前置' : '切后置'}
           </Button>
         )}
         {camActive && torchSupported && (
           <Button onClick={() => void toggleTorch()} variant={torchOn ? 'primary' : 'outline'} className="h-9 px-3">
-            {torchOn ? <FlashlightOff size={14} /> : <Flashlight size={14} />} {torchOn ? '关手电' : '手电筒'}
+            {torchOn ? <FlashlightOff size={16} /> : <Flashlight size={16} />} {torchOn ? '关手电' : '手电筒'}
           </Button>
         )}
-        <p className="hidden md:block text-[11.5px] text-on-surface-2 leading-relaxed">
+        <p className="hidden md:block text-xs text-on-surface-2 leading-relaxed">
           也可以直接 Ctrl+V 粘贴图片
         </p>
       </div>
@@ -362,41 +359,41 @@ export function QrScanTab({
         ref={videoRef}
         playsInline
         muted
-        className={cn('w-full rounded-[12px] bg-black aspect-[4/3] object-cover', !camActive && 'hidden')}
+        className={cn('w-full rounded-md bg-black aspect-[4/3] object-cover', !camActive && 'hidden')}
       />
 
       {scanError && (
         <div role="alert" className="card p-3.5 flex items-start gap-2.5 border-danger/25">
           <AlertTriangle size={16} className="text-danger shrink-0 mt-0.5" />
-          <p className="text-[12.5px] leading-relaxed">{scanError}</p>
+          <p className="text-caption leading-relaxed">{scanError}</p>
         </div>
       )}
 
       {scanResult !== null && parsed ? (
-        <section className="rounded-[12px] border border-outline bg-surface-2 p-3.5 flex flex-col gap-3">
+        <section className="rounded-md border border-outline bg-surface-2 p-3.5 flex flex-col gap-3">
           <div className="flex items-start gap-2.5">
-            <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-primary-soft text-primary shrink-0">
+            <span className="grid place-items-center w-8 h-8 rounded-sm bg-primary-soft text-primary shrink-0">
               <HeaderIcon size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-primary">{kindMeta.badge}</p>
+              <p className="text-xs font-medium text-primary">{kindMeta.badge}</p>
 
               {parsed.kind === 'wifi' && (
-                <div className="mt-1.5 flex flex-col gap-1.5 text-[13px]">
-                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-surface px-2.5 py-1.5 border border-outline/60">
+                <div className="mt-1.5 flex flex-col gap-1.5 text-caption">
+                  <div className="flex items-center justify-between gap-2 rounded-sm bg-surface px-2.5 py-1.5 border border-outline/60">
                     <div className="min-w-0">
-                      <span className="text-[11px] text-on-surface-2 block">网络名称（SSID）</span>
+                      <span className="text-xs text-on-surface-2 block">网络名称（SSID）</span>
                       <span className="font-medium break-all select-text">{parsed.fields.ssid || '（空）'}</span>
                     </div>
                     {parsed.fields.ssid && (
                       <Button variant="outline" size="sm" onClick={() => void copyText(parsed.fields.ssid, '已复制 WiFi 名称')}>
-                        <Copy size={13} /> 复制名称
+                        <Copy size={16} /> 复制名称
                       </Button>
                     )}
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-surface px-2.5 py-1.5 border border-outline/60">
+                  <div className="flex items-center justify-between gap-2 rounded-sm bg-surface px-2.5 py-1.5 border border-outline/60">
                     <div className="min-w-0">
-                      <span className="text-[11px] text-on-surface-2 block">
+                      <span className="text-xs text-on-surface-2 block">
                         密码（{parsed.fields.encryption === 'nopass' ? '无密码' : parsed.fields.encryption}）
                       </span>
                       <span className="font-mono break-all select-text">
@@ -405,7 +402,7 @@ export function QrScanTab({
                     </div>
                     {parsed.fields.password && parsed.fields.encryption !== 'nopass' && (
                       <Button variant="primary" size="sm" onClick={() => void copyText(parsed.fields.password!, '已复制 WiFi 密码')}>
-                        <Copy size={13} /> 复制密码
+                        <Copy size={16} /> 复制密码
                       </Button>
                     )}
                   </div>
@@ -413,8 +410,8 @@ export function QrScanTab({
               )}
 
               {parsed.kind === 'vcard' && (
-                <div className="mt-1.5 rounded-[8px] bg-surface p-2.5 border border-outline/60 flex flex-col gap-1 text-[12.5px]">
-                  <p className="text-[14px] font-semibold select-text">{parsed.fields.name || '未命名联系人'}</p>
+                <div className="mt-1.5 rounded-sm bg-surface p-2.5 border border-outline/60 flex flex-col gap-1 text-caption">
+                  <p className="text-sm font-semibold select-text">{parsed.fields.name || '未命名联系人'}</p>
                   {(parsed.fields.title || parsed.fields.org) && (
                     <p className="text-on-surface-2 select-text">
                       {[parsed.fields.org, parsed.fields.title].filter(Boolean).join(' · ')}
@@ -428,7 +425,7 @@ export function QrScanTab({
               )}
 
               {parsed.kind === 'email' && (
-                <div className="mt-1.5 rounded-[8px] bg-surface p-2.5 border border-outline/60 flex flex-col gap-1 text-[12.5px]">
+                <div className="mt-1.5 rounded-sm bg-surface p-2.5 border border-outline/60 flex flex-col gap-1 text-caption">
                   <p className="select-text break-all">收件人：{parsed.fields.to || '（空）'}</p>
                   {parsed.fields.subject && <p className="select-text">主题：{parsed.fields.subject}</p>}
                   {parsed.fields.body && <p className="text-on-surface-2 whitespace-pre-wrap select-text">{parsed.fields.body}</p>}
@@ -436,14 +433,14 @@ export function QrScanTab({
               )}
 
               {parsed.kind === 'sms' && (
-                <div className="mt-1.5 rounded-[8px] bg-surface p-2.5 border border-outline/60 flex flex-col gap-1 text-[12.5px]">
+                <div className="mt-1.5 rounded-sm bg-surface p-2.5 border border-outline/60 flex flex-col gap-1 text-caption">
                   <p className="select-text">号码：{parsed.fields.phone || '（空）'}</p>
                   {parsed.fields.message && <p className="text-on-surface-2 whitespace-pre-wrap select-text">{parsed.fields.message}</p>}
                 </div>
               )}
 
               {(parsed.kind === 'url' || parsed.kind === 'text') && (
-                <p className="text-[13.5px] leading-relaxed break-all select-text mt-0.5">{scanResult}</p>
+                <p className="text-caption leading-relaxed break-all select-text mt-0.5">{scanResult}</p>
               )}
             </div>
           </div>
@@ -452,14 +449,14 @@ export function QrScanTab({
             {parsed.kind === 'url' && (
               <>
                 <Button onClick={() => openExternal(parsed.fields.url)} variant="primary" size="sm">
-                  <ExternalLink size={14} /> 打开链接
+                  <ExternalLink size={16} /> 打开链接
                 </Button>
                 <Button
                   onClick={() => navigate(`/tools/article?url=${encodeURIComponent(parsed.fields.url)}`)}
                   variant="outline"
                   size="sm"
                 >
-                  <BookmarkPlus size={14} /> 离线抓文章
+                  <BookmarkPlus size={16} /> 离线抓文章
                 </Button>
               </>
             )}
@@ -467,11 +464,11 @@ export function QrScanTab({
             {parsed.kind === 'vcard' && (
               <>
                 <Button onClick={() => void exportVcf(scanResult, parsed.fields.name)} variant="primary" size="sm">
-                  <Download size={14} /> 导出 .vcf
+                  <Download size={16} /> 导出 .vcf
                 </Button>
                 {parsed.fields.phone && (
                   <Button onClick={() => launchScheme(`tel:${parsed.fields.phone}`)} variant="outline" size="sm">
-                    <Phone size={14} /> 拨打电话
+                    <Phone size={16} /> 拨打电话
                   </Button>
                 )}
               </>
@@ -479,7 +476,7 @@ export function QrScanTab({
 
             {parsed.kind === 'email' && (
               <Button onClick={() => launchScheme(scanResult)} variant="primary" size="sm">
-                <Mail size={14} /> 唤起邮件
+                <Mail size={16} /> 唤起邮件
               </Button>
             )}
 
@@ -493,12 +490,12 @@ export function QrScanTab({
                 variant="primary"
                 size="sm"
               >
-                <MessageSquare size={14} /> 发送短信
+                <MessageSquare size={16} /> 发送短信
               </Button>
             )}
 
             <Button onClick={() => void copyText(scanResult)} variant="outline" size="sm">
-              <Copy size={14} /> {parsed.kind === 'wifi' || parsed.kind === 'vcard' ? '复制原文' : '复制'}
+              <Copy size={16} /> {parsed.kind === 'wifi' || parsed.kind === 'vcard' ? '复制原文' : '复制'}
             </Button>
 
             {parsed.kind !== 'url' && (
@@ -515,7 +512,7 @@ export function QrScanTab({
                 variant="outline"
                 size="sm"
               >
-                <ListTodo size={14} /> 转任务
+                <ListTodo size={16} /> 转任务
               </Button>
             )}
           </div>

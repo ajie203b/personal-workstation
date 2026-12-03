@@ -3,7 +3,7 @@ import { CircleArrowRight, AlertTriangle, CalendarClock, Archive, ArrowLeftRight
 import type { Task } from '@/db/db'
 import { sortTasks, updateTask } from '@/db/tasks'
 import { Button } from '@/shared/ui/Button'
-import { daysFromToday } from '@/lib/date'
+import { daysFromToday, fmtDue } from '@/lib/date'
 import { cn } from '@/lib/cn'
 
 interface Props {
@@ -31,7 +31,7 @@ const QUADS: QuadMeta[] = [
 function classify(task: Task): Quadrant {
   const important = task.priority <= 1 // P0/P1
   const due = task.due ?? ''
-  const urgent = due ? daysFromToday(due) <= 7 : false // 含逾期
+  const urgent = due ? daysFromToday(due) <= (important ? 7 : 1) : false
   if (important && urgent) return 'q1'
   if (important && !urgent) return 'q2'
   if (!important && urgent) return 'q3'
@@ -57,7 +57,7 @@ export function QuadrantView({ tasks, onOpenTask }: Props) {
           <div className="flex items-center gap-2.5">
             <span
               aria-hidden
-              className="grid place-items-center size-7 rounded-[9px] shrink-0"
+              className="grid place-items-center size-7 rounded-sm shrink-0"
               style={{
                 background: `color-mix(in srgb, ${q.color} 14%, transparent)`,
                 color: q.color,
@@ -65,15 +65,15 @@ export function QuadrantView({ tasks, onOpenTask }: Props) {
             >
               <q.icon size={15} />
             </span>
-            <span className="text-[14px] font-semibold tracking-[-0.01em]">{q.label}</span>
-            <span className="text-[11.5px] text-on-surface-2">{q.desc}</span>
-            <span className="ml-auto inline-flex items-center justify-center h-5 min-w-5 px-1.5 rounded-full bg-surface-3/90 text-[11px] font-semibold text-on-surface-2 tabular-nums">
+            <span className="text-sm font-semibold tracking-[-0.01em]">{q.label}</span>
+            <span className="text-xs text-on-surface-2">{q.desc}</span>
+            <span className="ml-auto inline-flex items-center justify-center h-5 min-w-5 px-1.5 rounded-full bg-surface-3/90 text-xs font-semibold text-on-surface-2 tabular-nums">
               {quadrants[q.key].length}
             </span>
           </div>
           <div className="flex flex-col gap-2 flex-1">
             {quadrants[q.key].length === 0 && (
-              <p className="text-[12px] text-on-surface-2/85 py-6 text-center rounded-[12px] border border-dashed border-outline/80 bg-surface-2/40">
+              <p className="text-xs text-on-surface-2/85 py-6 text-center rounded-md border border-dashed border-outline/80 bg-surface-2/40">
                 暂无任务，用上方输入框或右下角加号添加
               </p>
             )}
@@ -89,39 +89,39 @@ export function QuadrantView({ tasks, onOpenTask }: Props) {
 
 function TaskQuadItem({ task, onOpen }: { task: Task; onOpen: (id: string) => void }) {
   const quad = classify(task)
-  const overdue = task.due ? daysFromToday(task.due) < 0 : false
+  const due = task.due ? fmtDue(task.due, task.dueTime) : null
   return (
     <div
       onClick={() => onOpen(task.id)}
-      className="px-3 py-2.5 rounded-[12px] bg-surface-2/70 border border-outline/65 cursor-pointer hover:bg-surface hover:border-primary/40 hover:shadow-sm transition-[background-color,border-color,box-shadow] select-none"
+      className="px-3 py-2.5 rounded-md bg-surface-2/70 border border-outline/65 cursor-pointer hover:bg-surface hover:border-primary/40 hover:shadow-sm transition-[background-color,border-color,box-shadow] select-none"
     >
       <div className="flex items-start gap-2">
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0 mt-1.5"
           style={{ background: task.priority === 0 ? 'var(--p0)' : task.priority === 1 ? 'var(--p1)' : task.priority === 2 ? 'var(--p2)' : 'var(--p3)' }}
         />
-        <span className={cn('flex-1 text-[13px] leading-snug', task.status === 'done' && 'line-through text-on-surface-2')}>
+        <span className={cn('flex-1 text-caption leading-snug', task.status === 'done' && 'line-through text-on-surface-2')}>
           {task.title}
         </span>
         {/* 手动改判：点击移动到下一象限 */}
         <Button
           variant="ghost"
           size="icon"
-          aria-label={`移动象限（当前${quad}）`}
+          aria-label={`切换重要程度（当前${QUADS.find(q => q.key === quad)?.label}）`}
           title="切换重要程度（移至对应象限）"
           onClick={(e) => {
             e.stopPropagation()
             const nextPriority: Record<Quadrant, 0 | 1 | 2 | 3> = { q1: 2, q2: 2, q3: 1, q4: 1 }
             void updateTask(task.id, { priority: nextPriority[quad] })
           }}
-          className="touch-target w-7 h-7 rounded-[7px] shrink-0 mt-0.5"
+          className="touch-target w-7 h-7 rounded-xs shrink-0 mt-0.5"
         >
-          <ArrowLeftRight size={13} />
+          <ArrowLeftRight size={16} />
         </Button>
       </div>
-      {task.due && (
-        <span className={cn('text-[10.5px] mt-0.5 inline-block', overdue ? 'text-danger font-medium' : 'text-on-surface-2')}>
-          {task.due}
+      {due && (
+        <span className={cn('text-xs mt-0.5 inline-block', due.overdue ? 'text-danger font-medium' : 'text-on-surface-2')}>
+          {due.text}
         </span>
       )}
     </div>

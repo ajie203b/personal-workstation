@@ -28,6 +28,25 @@ export interface ImportResult {
   duplicated: boolean
 }
 
+export type ImportProgress =
+  | { phase: 'reading'; ratio: number }
+  | { phase: 'checking' | 'saving' }
+
+function readImportFile(file: File, onProgress?: (progress: ImportProgress) => void): Promise<ArrayBuffer> {
+  if (!onProgress || typeof FileReader === 'undefined') return file.arrayBuffer()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onprogress = ({ loaded, total }) => {
+      if (total > 0) onProgress({ phase: 'reading', ratio: loaded / total })
+    }
+    reader.onload = () => resolve(reader.result as ArrayBuffer)
+    reader.onerror = () => reject(reader.error)
+    reader.onabort = () => reject(new DOMException('已取消读取文件', 'AbortError'))
+    onProgress({ phase: 'reading', ratio: 0 })
+    reader.readAsArrayBuffer(file)
+  })
+}
+
 async function isImportedWebpage(blob: Blob): Promise<boolean> {
   const mime = blob.type.split(';')[0].trim().toLowerCase()
   if (mime === 'text/html') return true
@@ -50,8 +69,9 @@ export async function repairHtmlKind(doc: Pick<Doc, 'id' | 'hash' | 'kind'>, blo
 }
 
 /** 导入文档：内容去重（同 hash 复用），文件本体存 blobs；异步建全文索引 */
-export async function importDoc(file: File): Promise<ImportResult> {
-  const buf = await file.arrayBuffer()
+export async function importDoc(file: File, onProgress?: (progress: ImportProgress) => void): Promise<ImportResult> {
+  const buf = await readImportFile(file, onProgress)
+  onProgress?.({ phase: 'checking' })
   const hash = await hashBuffer(buf)
   const existing = await db.docs.where('hash').equals(hash).first()
   const markdownFile = /\.(md|markdown)$/i.test(file.name)
@@ -77,6 +97,7 @@ export async function importDoc(file: File): Promise<ImportResult> {
   const blob = file.slice(0, file.size, markdownFile ? 'text/markdown' : file.type || 'application/octet-stream')
   let inserted: Doc = doc
   let duplicated = false
+  onProgress?.({ phase: 'saving' })
   await db.transaction('rw', db.docs, db.blobs, async () => {
     // 事务内复检（防并发导入同文件产生双行）
     const recheck = await db.docs.where('hash').equals(hash).first()

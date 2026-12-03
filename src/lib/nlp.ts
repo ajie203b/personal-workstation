@@ -1,4 +1,4 @@
-import { addDaysStr, CN_NUM, fmtDue, nextWeekday, parseDateStr, todayStr, toDateStr } from './date'
+import { addDaysStr, CN_NUM, fmtDue, fmtStartAt, nextWeekday, parseDateStr, todayStr, toDateStr } from './date'
 import { repeatLabel, type RepeatKind } from './repeat'
 
 export type Priority = 0 | 1 | 2 | 3
@@ -48,7 +48,7 @@ const PERIOD_HOUR: Record<string, number> = {
 /** 中文优先的自然语言解析：「明天14:00 交报告 P1 #工作」 */
 export function parseQuickAdd(raw: string): ParsedTask {
   const p: ParsedTask = { title: '', tags: [], guesses: [] }
-  let s = ` ${raw.trim().replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))} `
+  let s = ` ${raw.trim().replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10)).replace(/(\d)\s*月\s*(\d{1,2})\s*([日号])/g, '$1月$2$3')} `
   const now = new Date()
   const nowMin = now.getHours() * 60 + now.getMinutes()
   /** 只写时间不写日期时，解析结果落到今天还是明天 */
@@ -296,9 +296,11 @@ export function parseQuickAdd(raw: string): ParsedTask {
   // 一句里写了多个时间点（「8点、21点」）就按字面取，不把已过的那个推到现在之后：
   // 「明天 8点、21点 巡检」里的 8 点指的是明天，推成今晚 20:00 就错了
   const hasDate = !!p.due || /今天|今日|明天|明日|后天|天[后後]|周[一二三四五六日天]|月.+[日号]|\d{1,4}[-/.]\d{1,2}|月[底末初]|周末|(?:周|星期|礼拜|个月|半年|一年)后/.test(s)
+  const wakeUp = foundClocks.length === 1 && /^\s*(?:起床|起身|晨起)(?:\s|$)/.test(s)
   for (const tm of foundClocks) {
     const mm = tm.minute
-    const clock = resolveClock(tm.hour, mm, tm.period, nowMin, Boolean(p.repeat) || foundClocks.length > 1 || hasDate || tm.literal)
+    const period = tm.period ?? (wakeUp && !tm.literal && tm.hour < 12 ? '清晨' : undefined)
+    const clock = resolveClock(tm.hour, mm, period, nowMin, Boolean(p.repeat) || foundClocks.length > 1 || hasDate || tm.literal)
     clocks.push(`${pad2(clock.hour)}:${pad2(mm)}`)
     if (clocks.length === 1) dayOffset = clock.dayOffset
     timeFromClock = true
@@ -696,6 +698,7 @@ export function inferTier(parsed: ParsedTask, fallback: 'today' | 'upcoming' | '
 /** 供预览展示（v3.1：把次数、多个打卡时间、预计用时也带出来，猜出来的标注「猜」） */
 export function parseSummary(parsed: ParsedTask): string[] {
   const out: string[] = []
+  if (parsed.startAt != null) out.push(`开始 ${fmtStartAt(parsed.startAt)}`)
   const guessed = (tag: string) => parsed.guesses.includes(tag)
   if (parsed.due) {
     const clock = parsed.dueTime && parsed.repeatTimes?.length && parsed.repeatTimes.length > 1

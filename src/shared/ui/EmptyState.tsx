@@ -31,15 +31,21 @@ export function EmptyState({ icon: Icon, title, hint, children, compact, dense, 
     )}
     >
       <div className={cn(
-        'empty-icon bg-surface border border-outline shadow-[var(--elev-card)] grid place-items-center mx-auto',
-        small ? 'w-12 h-12 rounded-[15px] mb-2.5 md:mb-4' : 'w-15 h-15 rounded-[18px] mb-4',
+        'empty-icon relative bg-surface border border-outline shadow-[var(--elev-card)] grid place-items-center mx-auto',
+        small ? 'w-12 h-12 rounded-md mb-2.5 md:mb-4' : 'w-15 h-15 rounded-lg mb-4',
       )}>
-        <Icon size={small ? 20 : 25} strokeWidth={1.6} className="text-primary/80" />
+        <Icon size={small ? 20 : 24} strokeWidth={1.85} className="text-primary" />
+        <span aria-hidden className="absolute -bottom-1.5 inline-flex items-center gap-1 rounded-full bg-surface px-1.5 py-0.5 border border-outline">
+          <span className="size-1 rounded-full bg-[var(--g-blue)]" />
+          <span className="size-1 rounded-full bg-[var(--g-red)]" />
+          <span className="size-1 rounded-full bg-[var(--g-yellow)]" />
+          <span className="size-1 rounded-full bg-[var(--g-green)]" />
+        </span>
       </div>
-      <p className="text-[15px] font-medium">{title}</p>
+      <p className="text-base font-medium">{title}</p>
       {/* dense：手机首屏放不下「图标+标题+说明+按钮+引导+专注控件」，
           说明文字在手机上收起（桌面照常显示），把高度让给下面真正要点的东西 */}
-      {hint && <p className={cn('mt-1.5 max-w-md text-[13px] leading-relaxed text-on-surface-2 text-pretty', dense && !compact && 'hidden md:block')}>{hint}</p>}
+      {hint && <p className={cn('mt-1.5 max-w-md text-caption leading-relaxed text-on-surface-2 text-pretty', dense && !compact && 'hidden md:block')}>{hint}</p>}
       {children && <div className={dense ? 'mt-3 md:mt-4' : 'mt-4'}>{children}</div>}
     </div>
   )

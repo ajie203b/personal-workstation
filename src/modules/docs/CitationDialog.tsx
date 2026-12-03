@@ -38,7 +38,7 @@ export function CitationDialog({ doc, onClose }: { doc: Doc; onClose: () => void
               aria-selected={style === opt.value}
               onClick={() => { setStyle(opt.value); setCopied(false) }}
               className={cn(
-                'h-8 px-2.5 rounded-[9px] text-[12.5px] font-medium transition-colors cursor-pointer',
+                'h-8 px-2.5 rounded-sm text-caption font-medium transition-colors cursor-pointer',
                 style === opt.value
                   ? 'bg-primary text-on-primary'
                   : 'bg-surface-2 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface',
@@ -49,14 +49,14 @@ export function CitationDialog({ doc, onClose }: { doc: Doc; onClose: () => void
           ))}
         </div>
 
-        <pre className="rounded-[12px] border border-outline bg-surface-2 p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-all font-mono text-on-surface select-all max-h-56 overflow-y-auto">
+        <pre className="rounded-md border border-outline bg-surface-2 p-3 text-caption leading-relaxed whitespace-pre-wrap break-all font-mono text-on-surface select-all max-h-56 overflow-y-auto">
           {preview}
         </pre>
 
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>关闭</Button>
           <Button variant="primary" onClick={() => void copy()}>
-            {copied ? <Check size={14} /> : <Copy size={14} />}
+            {copied ? <Check size={14} /> : <Copy size={16} />}
             {copied ? '已复制' : `复制 ${currentLabel}`}
           </Button>
         </div>

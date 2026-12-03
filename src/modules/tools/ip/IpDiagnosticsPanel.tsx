@@ -97,7 +97,7 @@ export function PingPanel({ ip }: { ip: string }) {
     <section aria-labelledby="ip-ping-heading" className={box}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="ip-ping-heading" className="flex items-center gap-2 text-sm font-semibold">
-          <Radar size={17} className="text-primary" aria-hidden /> 全球主要地区延迟
+          <Radar size={16} className="text-primary" aria-hidden /> 全球主要地区延迟
         </h2>
         <Button variant="outline" size="sm" state={busy ? 'loading' : 'idle'} onClick={() => void run()}>
           {results ? '重新测试' : '开始测试'}
@@ -214,7 +214,7 @@ function DetailSections({ result, hidden }: { result: IpDiagnostics; hidden: boo
       <div className="grid gap-3.5 md:grid-cols-2">
         <section aria-labelledby="ip-bgp-heading" className={box}>
           <h2 id="ip-bgp-heading" className="flex items-center gap-2 text-sm font-semibold">
-            <Route size={17} className="text-primary" aria-hidden /> ASN 注册与 BGP 路由
+            <Route size={16} className="text-primary" aria-hidden /> ASN 注册与 BGP 路由
           </h2>
           <dl className="mt-2 divide-y divide-outline/65 text-sm">
             {routingFields.map(([label, value]) => (
@@ -229,7 +229,7 @@ function DetailSections({ result, hidden }: { result: IpDiagnostics; hidden: boo
 
         <section aria-labelledby="ip-host-heading" className={box}>
           <h2 id="ip-host-heading" className="flex items-center gap-2 text-sm font-semibold">
-            <Network size={17} className="text-primary" aria-hidden /> 端口观测与关联域名
+            <Network size={16} className="text-primary" aria-hidden /> 端口观测与关联域名
           </h2>
           <p className="mt-2 text-xs leading-relaxed text-on-surface-2">端口来自 Shodan InternetDB 的历史快照，当前开放状态可能不同。</p>
           {host?.ports.length ? (

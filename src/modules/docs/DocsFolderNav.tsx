@@ -40,7 +40,7 @@ export function FolderChip({
       onClick={onClick}
       className={cn(
         dropId && isOver && 'ring-2 ring-primary bg-primary-soft',
-        'shrink-0 inline-flex items-center gap-1.5 h-[34px] px-3 rounded-full border text-[12px] transition-[background-color,border-color,color,box-shadow] cursor-pointer',
+        'shrink-0 inline-flex items-center gap-1.5 h-[34px] px-3 rounded-full border text-xs transition-[background-color,border-color,color,box-shadow] cursor-pointer',
         active
           ? 'bg-primary-soft border-primary/40 text-primary font-semibold shadow-sm'
           : 'bg-surface/85 border-outline text-on-surface-2 hover:text-on-surface hover:bg-surface',
@@ -97,11 +97,11 @@ export function FolderStripMobile({
         星标 {countLabel(starredCount)}
       </FolderChip>
       {linked && (linked.paths.length > 0 || linked.active) && <DropdownMenu>
-        <DropdownMenuTrigger type="button" aria-current={linked.active ? 'page' : undefined} className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-outline bg-surface/85 px-3 text-[12px] text-on-surface-2 aria-[current=page]:border-primary/40 aria-[current=page]:bg-primary-soft aria-[current=page]:text-primary">
-          <HardDrive size={14} /><span className="max-w-[min(12rem,50vw)] truncate">{linked.active ? fileName(linked.active) : '本地文件夹'}</span><ChevronDown size={12} />
+        <DropdownMenuTrigger type="button" aria-current={linked.active ? 'page' : undefined} className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-outline bg-surface/85 px-3 text-xs text-on-surface-2 aria-[current=page]:border-primary/40 aria-[current=page]:bg-primary-soft aria-[current=page]:text-primary">
+          <HardDrive size={16} /><span className="max-w-[min(12rem,50vw)] truncate">{linked.active ? fileName(linked.active) : '本地文件夹'}</span><ChevronDown size={12} />
         </DropdownMenuTrigger>
         <MenuContent className="max-w-[85vw]">
-          {linked.paths.map(path => <MenuItem key={path} active={linked.active === path} onSelect={() => linked.onPick(path)}><FolderIcon size={15} className="shrink-0" /><span className="truncate" title={path}>{fileName(path)}</span></MenuItem>)}
+          {linked.paths.map(path => <MenuItem key={path} active={linked.active === path} onSelect={() => linked.onPick(path)}><FolderIcon size={16} className="shrink-0" /><span className="truncate" title={path}>{fileName(path)}</span></MenuItem>)}
         </MenuContent>
       </DropdownMenu>}
       {folders.map((f) => (
@@ -174,9 +174,9 @@ export function FolderTree({
         <button
           type="button"
           onClick={onDelete}
-          className="flex items-center gap-2 h-8.5 px-2.5 rounded-[10px] text-[12px] text-on-surface-2 hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"
+          className="flex items-center gap-2 h-8.5 px-2.5 rounded-sm text-xs text-on-surface-2 hover:bg-danger/10 hover:text-danger transition-colors cursor-pointer"
         >
-          <Trash2 size={14} /> 删除当前文件夹
+          <Trash2 size={16} /> 删除当前文件夹
         </button>
       )}
       <div className="mt-1 flex flex-col gap-0.5 border-t border-outline/80 pt-1">
@@ -191,9 +191,9 @@ function LocalFolderBranch({ paths, active, onPick }: LinkedFolderNavigation) {
   const [expanded, setExpanded] = useState(Boolean(active))
   useEffect(() => { if (active) setExpanded(true) }, [active])
   return <div>
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex h-8 w-full items-center gap-2 rounded-lg pl-5 pr-2 text-left text-[13px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface">
-      <HardDrive size={14} className="shrink-0" /><span className="flex-1">本地文件夹</span>
-      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex h-8 w-full items-center gap-2 rounded-lg pl-5 pr-2 text-left text-caption text-on-surface-2 hover:bg-surface-3 hover:text-on-surface">
+      <HardDrive size={16} className="shrink-0" /><span className="flex-1">本地文件夹</span>
+      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={16} />}
     </button>
     {expanded && paths.map(path => <TreeItem key={path} depth={2} active={active === path} onClick={() => onPick(path)} icon={FolderIcon} label={fileName(path)} title={path} />)}
   </div>
@@ -289,7 +289,7 @@ function TreeItem({
       data-doc-drop={dropId}
       style={depth > 0 ? { paddingLeft: `${8 + Math.min(depth, 4) * 12}px` } : undefined}
       className={cn(
-        'group flex items-center gap-1 h-8 px-2 rounded-[8px] text-[13px] transition-colors',
+        'group flex items-center gap-1 h-8 px-2 rounded-sm text-caption transition-colors',
         active ? 'bg-primary-soft text-primary font-medium' : 'text-on-surface-2 hover:bg-surface-3 hover:text-on-surface',
         trash && (active ? 'bg-danger/10 text-danger' : 'hover:bg-danger/10 hover:text-danger'),
         dropId && isOver && (trash ? 'ring-2 ring-danger/60 bg-danger/10' : 'ring-2 ring-primary bg-primary-soft'),
@@ -303,13 +303,13 @@ function TreeItem({
           onClick={(e) => { e.stopPropagation(); onToggleExpand() }}
           className="grid place-items-center w-4 h-4 rounded hover:bg-surface-2 shrink-0 cursor-pointer"
         >
-          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={16} />}
         </button>
       ) : null}
       <button type="button" aria-current={active ? 'page' : undefined} onClick={onClick} className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer h-full">
         <Icon size={14} className="shrink-0" />
         <span title={title} className="truncate flex-1">{label}</span>
-        {count > 0 && <span className="text-[11px] tabular-nums text-on-surface-2">{count}</span>}
+        {count > 0 && <span className="text-xs tabular-nums text-on-surface-2">{count}</span>}
       </button>
       {onCreateChild && (
         <button
@@ -319,7 +319,7 @@ function TreeItem({
           onClick={(e) => { e.stopPropagation(); onCreateChild() }}
           className="grid place-items-center w-5 h-5 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-2 text-on-surface-2 hover:text-on-surface transition-opacity cursor-pointer"
         >
-          <Plus size={12} />
+          <Plus size={16} />
         </button>
       )}
     </div>

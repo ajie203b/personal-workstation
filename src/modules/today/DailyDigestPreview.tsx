@@ -19,7 +19,7 @@ export function DailyDigestPreview({ digest }: { digest: DailyDigest }) {
     { label: '专注时长', value: digest.focusMinutes, unit: '分钟' },
     { label: '阅读批注', value: digest.annotationCount, unit: '条' },
   ]
-  return <article aria-label="日报内容" tabIndex={0} className="min-h-0 overflow-y-auto overscroll-contain rounded-sm px-1 pb-1 text-[15px] leading-7 text-on-surface [overflow-wrap:anywhere] focus-visible:outline-primary">
+  return <article aria-label="日报内容" tabIndex={0} className="min-h-0 overflow-y-auto overscroll-contain rounded-sm px-1 pb-1 text-base leading-7 text-on-surface [overflow-wrap:anywhere] focus-visible:outline-primary">
     <dl className="grid grid-cols-3 divide-x divide-outline rounded-xl bg-surface-2 py-3.5">
       {metrics.map(({ label, value, unit }) => <div key={label} className="min-w-0 px-3 sm:px-5">
         <dt className="text-xs font-medium text-on-surface-2">{label}</dt>
@@ -57,7 +57,7 @@ export function DailyDigestPreview({ digest }: { digest: DailyDigest }) {
               <span className="min-w-0 text-sm font-semibold">{note.title}</span>
               <Link to={note.to} aria-label={`查看《${note.title}》原文`}
                 className="inline-flex items-center gap-0.5 rounded-sm text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-primary">
-                查看原文<ArrowUpRight size={14} aria-hidden />
+                查看原文<ArrowUpRight size={16} aria-hidden />
               </Link>
             </div>}
             <blockquote className="whitespace-pre-wrap">{note.text}</blockquote>
@@ -70,7 +70,7 @@ export function DailyDigestPreview({ digest }: { digest: DailyDigest }) {
       {digest.pendingTasks.length > 0 && <Section title="待推进事项" detail={digest.pendingTasks.length < digest.pendingCount ? `显示前 ${digest.pendingTasks.length} 项，共 ${digest.pendingCount} 项` : undefined}>
         <ul className="space-y-1.5">
           {digest.pendingTasks.map(task => <li key={task.id} className="flex items-start gap-2.5">
-            <Circle size={13} aria-hidden className="mt-2 shrink-0 text-on-surface-2" />
+            <Circle size={16} aria-hidden className="mt-2 shrink-0 text-on-surface-2" />
             <span>{task.title}</span>
           </li>)}
         </ul>

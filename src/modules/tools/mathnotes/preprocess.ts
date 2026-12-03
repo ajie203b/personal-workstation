@@ -1,14 +1,12 @@
 /**
  * 识别前处理（纯 JS，不依赖 canvas，Worker / 单测里都能跑）：
- * 1. 把一个算式块的笔画栅格化成「白底黑字」灰度图：按字高统一缩放
- *    （字高 → RASTER_CHAR_PX），四周留白，笔宽固定，与印刷体训练图的笔画粗细接近；
- * 2. 按 Pix2Text MFR 1.5 的 preprocessor_config.json 送进模型：
- *    DeiTImageProcessor，do_resize 到 384×384（直接拉伸，不保持宽高比、不居中裁剪），
- *    rescale 1/255，normalize mean=std=0.5 → 值域 [-1, 1]，RGB 三通道相同，NCHW。
- *    官方 resample=3（bicubic）；这里缩小用面积平均、放大用双线性，差异只在亚像素级。
+ * 1. 对鼠标/触控原始笔迹做轻度重采样与 Chaikin 平滑，去除鼠标采样稀疏带来的尖锐锯齿；
+ * 2. 按字高统一缩放并自动保比例补白（将极扁算式的宽高比钳制在 maxAspectRatio 以内），
+ *    避免 `12+35=` 等单行短算式在 384×384 拉伸时被纵向拉成细长面条；
+ * 3. 支持不同留白/线宽组合（供低置信度二次重试择优），并提供 RGBA 截图 → 白底黑字灰度图转换（供本地 OCR 公式识别共用）。
  */
 import { boxH, boxW, strokeBox, unionBox, EMPTY_BOX } from './geometry'
-import type { Stroke } from './types'
+import type { InkPoint, Stroke } from './types'
 
 export const MFR_INPUT_SIZE = 384
 /** 栅格化时把字高统一缩放到多少像素 */
@@ -25,33 +23,86 @@ export interface GrayImage {
   height: number
 }
 
+export interface RasterizeOptions {
+  /** 允许的最大宽高比（默认 2.4；低置信度重试可用 1.6 更接近正方形以减少拉伸变形） */
+  maxAspectRatio?: number
+  /** 笔宽倍率（默认 1.0；低置信度重试可略降笔宽防止数字内部空洞糊死） */
+  lineScale?: number
+  /** 留白倍率（默认 1.0） */
+  padScale?: number
+}
+
+/** 鼠标笔迹去锯齿平滑：保留首尾端点，对过长直线段轻微插值后做单轮 1/4-3/4 切角平滑 */
+export function smoothStrokePoints(points: readonly InkPoint[]): InkPoint[] {
+  if (points.length < 3) return [...points]
+  const out: InkPoint[] = [points[0]]
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1]
+    const curr = points[i]
+    const next = points[i + 1]
+    const dPrev = Math.hypot(curr.x - prev.x, curr.y - prev.y)
+    const dNext = Math.hypot(next.x - curr.x, next.y - curr.y)
+    // 跳过极近抖动点，保留明显转角（如数字 1/2/7/+ 的折角）
+    if (dPrev < 0.8 && dNext < 0.8) continue
+    out.push({
+      x: prev.x * 0.2 + curr.x * 0.6 + next.x * 0.2,
+      y: prev.y * 0.2 + curr.y * 0.6 + next.y * 0.2,
+      p: curr.p,
+      t: curr.t,
+    })
+  }
+  out.push(points[points.length - 1])
+  return out
+}
+
 /** 笔画 → 白底黑字灰度图 */
-export function rasterizeStrokes(strokes: Stroke[], charHeight: number): GrayImage {
+export function rasterizeStrokes(strokes: Stroke[], charHeight: number, opts: RasterizeOptions = {}): GrayImage {
   let box = EMPTY_BOX
   for (const s of strokes) if (s.points.length) box = unionBox(box, strokeBox(s))
   if (!Number.isFinite(box.minX)) return { data: new Uint8ClampedArray([255]), width: 1, height: 1 }
 
-  let scale = RASTER_CHAR_PX / Math.max(1, charHeight)
-  const padX = RASTER_CHAR_PX * 0.35
-  const padYBase = RASTER_CHAR_PX * 0.35
+  const maxAspect = Math.max(1.2, opts.maxAspectRatio ?? 2.4)
+  const lineScale = Math.max(0.55, Math.min(1.5, opts.lineScale ?? 1))
+  const padScale = Math.max(0.6, Math.min(2.2, opts.padScale ?? 1))
+
+  // 用较高笔划的中位数防偏小符号（+ / - / =）拉低字高估算，避免数字被放得过大而糊边
+  const strokeHeights = strokes
+    .map((s) => (s.points.length ? boxH(strokeBox(s)) : 0))
+    .filter((v) => v > 4)
+    .sort((a, b) => a - b)
+  const robustCharH = strokeHeights.length >= 3
+    ? Math.max(charHeight, strokeHeights[Math.floor(strokeHeights.length * 0.7)])
+    : charHeight
+
+  let scale = RASTER_CHAR_PX / Math.max(1, robustCharH)
+  const padX = RASTER_CHAR_PX * 0.42 * padScale
+  const padYBase = RASTER_CHAR_PX * 0.42 * padScale
   const contentW = boxW(box) * scale
   const contentH = boxH(box) * scale
-  // 长条单行算式（如 12+34+56=）宽高比极端时，384×384 拉伸会把竖笔压细、横笔拉粗；适当补齐纵向留白
-  const minHeight = Math.min((contentW + padX * 2) * 0.18, RASTER_CHAR_PX * 2.2)
-  const extraPadY = Math.max(0, (minHeight - (contentH + padYBase * 2)) / 2)
+  const baseW = contentW + padX * 2
+  const baseH = contentH + padYBase * 2
+
+  // 关键修复：钳制最大宽高比（如 12+35= 从 5:1 补白到 ≤2.4:1），避免 384×384 拉伸把数字拉成面条
+  const targetMinH = Math.min(baseW / maxAspect, RASTER_CHAR_PX * 5.2)
+  const extraPadY = Math.max(0, (targetMinH - baseH) / 2)
+  const targetMinW = Math.min(baseH * 0.7, RASTER_CHAR_PX * 2.2)
+  const extraPadX = Math.max(0, (targetMinW - baseW) / 2)
+
   const padY = padYBase + extraPadY
-  const rawW = contentW + padX * 2
+  const finalPadX = padX + extraPadX
+  const rawW = contentW + finalPadX * 2
   const rawH = contentH + padY * 2
   const shrink = Math.min(1, MAX_RASTER_SIDE / Math.max(rawW, rawH))
   scale *= shrink
-  const padXS = padX * shrink
+  const padXS = finalPadX * shrink
   const padYS = padY * shrink
   const width = Math.max(8, Math.ceil(boxW(box) * scale + padXS * 2))
   const height = Math.max(8, Math.ceil(boxH(box) * scale + padYS * 2))
+
   // ink 是覆盖率 0~1，最后再转灰度；长算式横向缩小到 384 时略增笔宽，防止细竖笔（1 / + / /）变淡丢失
   const ink = new Float32Array(width * height)
   const downscaleBoost = width > MFR_INPUT_SIZE ? Math.min(1.45, Math.sqrt(width / MFR_INPUT_SIZE)) : 1
-  const r = Math.max(1, (RASTER_LINE_PX * Math.max(0.5, shrink) * downscaleBoost) / 2)
+  const r = Math.max(1, (RASTER_LINE_PX * lineScale * Math.max(0.5, shrink) * downscaleBoost) / 2)
   const tx = (x: number) => (x - box.minX) * scale + padXS
   const ty = (y: number) => (y - box.minY) * scale + padYS
 
@@ -80,7 +131,7 @@ export function rasterizeStrokes(strokes: Stroke[], charHeight: number): GrayIma
   }
 
   for (const s of strokes) {
-    const pts = s.points
+    const pts = smoothStrokePoints(s.points)
     if (!pts.length) continue
     if (pts.length === 1) {
       stampSegment(tx(pts[0].x), ty(pts[0].y), tx(pts[0].x), ty(pts[0].y))
@@ -121,6 +172,46 @@ export function rasterizeStrokes(strokes: Stroke[], charHeight: number): GrayIma
   return { data, width, height }
 }
 
+/**
+ * 任意 RGBA 图像/截图裁剪区域 → 白底黑字灰度图（供本地 OCR 公式识别直接喂给 MFR 模型）。
+ * 自动检测深色背景（边缘像素平均亮度 < 110 时反色）并做适度对比度拉伸与四周白边补齐。
+ */
+export function rgbaToGrayImage(rgba: Uint8ClampedArray, width: number, height: number): GrayImage {
+  if (width <= 0 || height <= 0) return { data: new Uint8ClampedArray([255]), width: 1, height: 1 }
+  const raw = new Uint8ClampedArray(width * height)
+  let borderSum = 0
+  let borderCount = 0
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4
+      const alpha = rgba[idx + 3] / 255
+      const lum = Math.round((0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2]) * alpha + 255 * (1 - alpha))
+      raw[y * width + x] = lum
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+        borderSum += lum
+        borderCount++
+      }
+    }
+  }
+  const darkBg = borderCount > 0 && borderSum / borderCount < 110
+  if (darkBg) {
+    for (let i = 0; i < raw.length; i++) raw[i] = 255 - raw[i]
+  }
+  // 适度补齐白边并控制极端长宽比，避免公式截图直接拉伸失真
+  const padX = Math.max(8, Math.round(height * 0.15))
+  const baseW = width + padX * 2
+  const minH = Math.min(Math.round(baseW / 2.6), height * 3)
+  const padY = Math.max(8, Math.round(height * 0.15), Math.ceil((minH - height) / 2))
+  const outW = width + padX * 2
+  const outH = height + padY * 2
+  const out = new Uint8ClampedArray(outW * outH)
+  out.fill(255)
+  for (let y = 0; y < height; y++) {
+    out.set(raw.subarray(y * width, (y + 1) * width), (y + padY) * outW + padX)
+  }
+  return { data: out, width: outW, height: outH }
+}
+
 /** 灰度图缩放：缩小走面积平均（不丢细笔画），放大走双线性 */
 export function resizeGray(src: GrayImage, dw: number, dh: number): Float32Array {
   const out = new Float32Array(dw * dh)
@@ -131,7 +222,6 @@ export function resizeGray(src: GrayImage, dw: number, dh: number): Float32Array
     for (let x = 0; x < dw; x++) {
       let v: number
       if (sx > 1 || sy > 1) {
-        // 面积平均：源图中 [x*sx, (x+1)*sx) × [y*sy, (y+1)*sy) 的均值（按整像素近似）
         const x0 = Math.floor(x * sx)
         const x1 = Math.max(x0 + 1, Math.min(sw, Math.ceil((x + 1) * sx)))
         const y0 = Math.floor(y * sy)

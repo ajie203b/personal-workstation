@@ -1,17 +1,15 @@
 import {
   IconToolArticle,
-  IconToolArchive,
-  IconToolDownload,
   IconToolIdPhoto,
   IconToolIp,
   IconToolMath,
-  IconToolNovel,
   IconToolOcr,
   IconToolPdf,
   IconToolQr,
   IconToolReport,
   type AppIcon,
 } from '@/shared/icons'
+import { privateTools } from '@private-tools'
 
 export type ToolCategory = 'doc' | 'media' | 'utility'
 
@@ -91,16 +89,6 @@ export const TOOL_CATALOG: ToolEntry[] = [
     keywords: 'ip ipv4 ipv6 asn vpn proxy tor 梯子 公网 节点 出口 纯净度 代理 风险 黑名单',
   },
   {
-    to: '/tools/article',
-    icon: IconToolArticle,
-    title: '文章离线',
-    sub: '网页正文抓取、图片本地化、转文档 / EPUB',
-    badge: 'Markdown / EPUB',
-    category: 'doc',
-    offline: false,
-    keywords: 'article web clipper readability epub markdown 网页 剪藏 文章离线 抓取 微信 CSDN',
-  },
-  {
     to: '/tools/njust-report',
     icon: IconToolReport,
     title: 'NJUST 报告排版',
@@ -110,35 +98,18 @@ export const TOOL_CATALOG: ToolEntry[] = [
     offline: true,
     keywords: 'njust report word docx latex 南理工 课程报告 实验报告 论文排版 公式 三线表',
   },
-  {
-    to: '/tools/fanqie',
-    icon: IconToolNovel,
-    title: '小说下载',
-    sub: '按书名关键词搜书，下载到本地阅读',
-    badge: 'TXT / EPUB',
-    category: 'media',
-    offline: false,
-    keywords: 'novel book epub txt legado 下载 小说 书架 阅读 书源',
-  },
-  {
-    to: '/tools/media',
-    icon: IconToolDownload,
-    title: '无水印下载',
-    sub: '解析公开帖子的原图、动图、视频与正文',
-    badge: '多平台',
-    category: 'media',
-    offline: false,
-    keywords: 'media download video douyin bilibili twitter x telegram youtube tiktok instagram cobalt 无水印 视频 音频 长图 动图 图集 长文 抖音 B站 bv',
-  },
-  {
-    to: '/tools/archive',
-    icon: IconToolArchive,
-    title: '安娜的档案',
-    sub: '内置浏览器找书与 EPUB / PDF 直导入库',
-    badge: '客户端',
-    category: 'doc',
-    offline: false,
-    nativeOnly: true,
-    keywords: 'anna archive ebook epub pdf 安娜的档案 电子书 搜索',
-  },
+  ...(privateTools.enabled
+    ? privateTools.toolEntries
+    : [
+        {
+          to: '/tools/article',
+          icon: IconToolArticle,
+          title: '文章离线',
+          sub: '抓取网页正文与图片，转为 Markdown 或 EPUB',
+          badge: 'MD / EPUB',
+          category: 'doc' as const,
+          offline: false,
+          keywords: 'article epub markdown 网页 剪藏 抓取 微信 CSDN 文章 离线',
+        },
+      ]),
 ]

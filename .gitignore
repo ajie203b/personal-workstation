@@ -37,3 +37,6 @@ keystore.properties
 # 本机安装的 Windows 桌面版与助手附件（不入库）
 Kairos/
 .codex-remote-attachments/
+
+# 可选独立私有工具扩展子模块（含独立 git 仓库，不入公开主仓）
+extensions/private-tools/

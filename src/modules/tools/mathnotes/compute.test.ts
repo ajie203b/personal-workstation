@@ -257,6 +257,11 @@ describe('深度优化：矩阵定界符、不等式、百分号、超越方程�
     expect(tr.latex).toBe('\\begin{pmatrix} 1 & 3 \\\\ 2 & 4 \\end{pmatrix}')
   })
 
+  it('两个 2×2 矩阵显式相乘，在等号后输出完整的矩阵', () => {
+    const result = computeLatex('\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\times\\begin{pmatrix}5&6\\\\7&8\\end{pmatrix}=')
+    expect(result).toMatchObject({ kind: 'inline', latex: '\\begin{pmatrix} 19 & 22 \\\\ 43 & 50 \\end{pmatrix}' })
+  })
+
   it('支持百分号、末尾问号、约等号与常见函数/Unicode 写法', () => {
     expect(computeLatex('20\\%=').latex).toBe('\\frac{1}{5}')
     expect(computeLatex('150\\times 20\\%=').text).toBe('30')

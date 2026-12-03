@@ -1,18 +1,19 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import type { Annotation, AnnotationTextAnchor, DocSettings } from '@/db/db'
 import type { FlowDoc, FlowSegment } from './flowDoc'
 import { saveScrollAndProgress } from '@/db/docs'
 import { handleDocLink } from '@/lib/links'
 import { usePinch } from '@/lib/usePinch'
-import { collectTextAnchors, wrapText } from './reader/textAnchors'
-import { MAX_MATCHES, clearFindMarks, countNormalizedMatches, domFindText, highlightDomMatches, normalizeQuery, normalizeSearchText, setActiveFindMark } from './reader/docFind'
+import { wrapText } from './reader/textAnchors'
+import { clearFindMarks } from './reader/docFind'
 import { offsetIndex, useFlowWindow } from './reader/useFlowWindow'
 import { firstVisibleReadingBlock, viewportBlock } from './reader/viewportBlock'
 import { locateLegacyFlowAnnotations } from './reader/legacyFlowAnchors'
 import { resolveOutlineTargets, type OutlineTarget } from './reader/flowOutline'
+import { FlowImageLightbox, FlowSection, FlowSlideNav } from './reader/FlowSectionView'
+import { useFlowFindHighlights, useFlowLazyImages, useFlowSelection } from './reader/useFlowMediaAndFind'
 
 export interface FlowSelectionInfo {
   text: string
@@ -51,69 +52,7 @@ interface Props {
   onLink?: (href: string) => void
 }
 
-function startsWithTitleHeading(html: string, title: string): boolean {
-  if (!title) return false
-  let body = html.trimStart()
-  // 跳过封面 / 卷扉页外层的 <div class="cover"> 等包装标签后再检视首标题
-  for (let i = 0; i < 4; i++) {
-    body = body.replace(/^(?:<a\b[^>]*>\s*<\/a>\s*)+/i, '')
-    const wrap = /^<(?:div|section|header)\b[^>]*>\s*/i.exec(body)
-    if (!wrap) break
-    body = body.slice(wrap[0].length)
-  }
-  const m = /^<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/i.exec(body)
-  if (!m) return false
-  const plain = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, ' ')
-    .trim()
-  return plain === title.replace(/\s+/g, ' ').trim()
-}
-
-function showsTitle(unit: FlowDoc['unit'], segment: FlowSegment, html: string) {
-  return unit !== 'doc' && segment.title && !startsWithTitleHeading(html, segment.title)
-}
-
 const ignorePrintSection = () => {}
-
-function segmentFindText(unit: FlowDoc['unit'], segment: FlowSegment): string {
-  if (segment.searchText) return segment.searchText()
-  const html = segment.html
-  const title = showsTitle(unit, segment, html) ? segment.title + '\n' : ''
-  if (segment.searchBodyText !== undefined) return title + segment.searchBodyText
-  const template = document.createElement('template')
-  template.innerHTML = html
-  const root = template.ownerDocument.createElement('div')
-  root.append(template.content)
-  return title + domFindText(root)
-}
-
-const FlowSection = memo(function FlowSection({ segment, index, unit, windowed, loading, register }: {
-  segment: FlowSegment
-  index: number
-  unit: FlowDoc['unit']
-  windowed: boolean
-  loading: boolean
-  register: (index: number, el: HTMLElement | null) => void
-}) {
-  const ref = useCallback((el: HTMLElement | null) => register(index, el), [index, register])
-  const html = loading ? '' : segment.html
-  return (
-    <section
-      ref={ref}
-      data-seg={index}
-      data-flow-loading={loading || undefined}
-      data-flow-start-fragment={segment.startFragment}
-      className={cn('flow-doc flow-seg', unit === 'slide' && 'flow-slide-card',
-        index > 0 && !segment.continuation && 'pt-8 border-t border-outline/60',
-        !windowed && index > 0 && (segment.continuation ? 'flow-seg-continuation' : 'mt-10'))}
-    >
-      {showsTitle(unit, segment, html) && <h2 className="flow-seg-title">{segment.title}</h2>}
-      {loading ? <p role="status" className="text-on-surface-2 text-sm">正在加载正文…</p> :
-        <div className="flow-body" dangerouslySetInnerHTML={{ __html: html }} />}
-    </section>
-  )
-})
 
 function progressTarget(offsets: readonly number[], ratio: number): FlowJumpTarget {
   const y = offsets[offsets.length - 1] * Math.min(1, Math.max(0, ratio))
@@ -635,152 +574,36 @@ function FlowReaderSession({ hash, flow, settings, annotations, jump, onSelectio
     }
   }, [annotations, flow, lo, hi, loaded, mappedAnnotations, windowed])
 
-  const onFindStateRef = useRef(onFindState)
-  onFindStateRef.current = onFindState
-  const findMatchRootsRef = useRef<number[]>([])
   const lastFindScrollRef = useRef<{ query: string; active: number } | null>(null)
-  const [findIndex, setFindIndex] = useState<{ query: string; starts: Map<number, number>; roots: number[] } | null>(null)
-  const indexedFind = windowed
-  const currentFindIndex = findIndex?.query === findQuery ? findIndex : null
-  const searchTexts = useRef(new Map<number, string>())
-
-  useEffect(() => {
-    const needle = normalizeQuery(findQuery)
-    if (!indexedFind || !needle) return
-    let alive = true
-    onFindStateRef.current?.({ total: 0, searching: true })
-    void (async () => {
-      const starts = new Map<number, number>()
-      const roots: number[] = []
-      let sliceStart = performance.now()
-      for (let i = 0; i < flow.segments.length && roots.length < MAX_MATCHES; i++) {
-        if (i && (i % 64 === 0 || performance.now() - sliceStart >= 8)) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0))
-          sliceStart = performance.now()
-        }
-        if (!alive) return
-        let text = searchTexts.current.get(i)
-        if (text === undefined) {
-          const entry = flow.segments[i]
-          let segment: FlowSegment
-          try { segment = entry.load ? await entry.load() : entry } catch { continue }
-          if (!alive) return
-          text = normalizeSearchText(segmentFindText(flow.unit, segment))
-          searchTexts.current.set(i, text)
-        }
-        const count = countNormalizedMatches(text, needle)
-        if (count) starts.set(i, roots.length)
-        const limit = Math.min(count, MAX_MATCHES - roots.length)
-        for (let hit = 0; hit < limit; hit++) roots.push(i)
-      }
-      if (!alive) return
-      setFindIndex({ query: findQuery, starts, roots })
-      onFindStateRef.current?.({ total: roots.length, searching: false })
-    })()
-    return () => { alive = false }
-  }, [indexedFind, findQuery, flow])
-
-  useLayoutEffect(() => {
-    const roots = segRefs.current
-    if (indexedFind && normalizeQuery(findQuery)) {
-      if (currentFindIndex) highlightDomMatches(roots, findQuery, currentFindIndex.starts)
-      else clearFindMarks(roots)
-      findMatchRootsRef.current = currentFindIndex?.roots ?? []
-      return
-    }
-    const { total, matchRoots } = highlightDomMatches(roots, findQuery)
-    findMatchRootsRef.current = matchRoots
-    onFindStateRef.current?.({ total, searching: false })
-  }, [findQuery, annotations, flow, lo, hi, loaded, indexedFind, currentFindIndex, mappedAnnotations])
-
-  useEffect(() => {
-    const prose = proseRef.current
-    if (!prose) return
-    if (!normalizeQuery(findQuery)) {
-      lastFindScrollRef.current = null
-      setActiveFindMark(prose, -1)
-      return
-    }
-    const segIdx = findMatchRootsRef.current[findActive]
-    const prev = lastFindScrollRef.current
-    const shouldScroll = !prev || prev.query !== findQuery || prev.active !== findActive
-    const segEl = segIdx != null ? segRefs.current[segIdx] : null
-    const hit = setActiveFindMark(prose, findActive)
-    if (!shouldScroll || segIdx == null) return
-    if (!segEl || segEl.hasAttribute('data-flow-loading')) { reveal(segIdx); return }
-    const container = scrollRef.current
-    if (!hit || !container) return
-    lastFindScrollRef.current = { query: findQuery, active: findActive }
-    if (!windowed) segEl.style.contentVisibility = 'visible'
-    const cRect = container.getBoundingClientRect()
-    const hRect = hit.getBoundingClientRect()
-    const relTop = hRect.top - cRect.top
-    if (relTop < 48 || relTop > container.clientHeight - 64) {
-      const top = container.scrollTop + relTop - container.clientHeight * 0.35
-      container.scrollTo({ top: Math.max(0, top), behavior: windowed ? 'instant' : 'smooth' })
-    }
-    if (segEl) {
-      const t = window.setTimeout(() => segEl.style.removeProperty('content-visibility'), 2000)
-      return () => { window.clearTimeout(t); segEl.style.removeProperty('content-visibility') }
-    }
-  }, [findQuery, findActive, annotations, flow, scrollRef, lo, hi, loaded, currentFindIndex, reveal, windowed, mappedAnnotations])
-
-  useEffect(() => {
-    const root = scrollRef.current
-    const resolve = flow.resolveImage
-    if (!root || !resolve) return
-    const watched = new Map<HTMLImageElement, { path: string; started: boolean }>()
-    const load = async (img: HTMLImageElement) => {
-      const state = watched.get(img)
-      if (!state || state.started) return
-      state.started = true
-      const url = await resolve(state.path)
-      if (watched.get(img) !== state) return
-      if (url) { img.src = url; img.dataset.epubReady = 'true' }
-      else img.remove()
-    }
-    const io = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue
-        io?.unobserve(entry.target)
-        void load(entry.target as HTMLImageElement)
-      }
-    }, { root, rootMargin: '800px 0px' })
-    const remove = (img: HTMLImageElement) => {
-      const state = watched.get(img)
-      if (state?.started) flow.releaseImage?.(state.path)
-      io?.unobserve(img)
-      watched.delete(img)
-    }
-    const sync = () => {
-      for (const img of watched.keys()) if (!root.contains(img)) remove(img)
-      for (const img of root.querySelectorAll<HTMLImageElement>('img[data-epub-src]')) {
-        if (watched.has(img) || !img.dataset.epubSrc) continue
-        watched.set(img, { path: img.dataset.epubSrc, started: false })
-        if (io) io.observe(img)
-        else void load(img)
-      }
-    }
-    const changes = new MutationObserver(sync)
-    changes.observe(root, { childList: true, subtree: true })
-    sync()
-    return () => {
-      changes.disconnect()
-      for (const img of watched.keys()) remove(img)
-      io?.disconnect()
-    }
-  }, [flow, scrollRef])
+  useFlowFindHighlights({
+    flow,
+    windowed,
+    findQuery,
+    findActive,
+    onFindState,
+    annotations,
+    mappedAnnotations,
+    lo,
+    hi,
+    loaded,
+    segRefs,
+    proseRef,
+    scrollRef,
+    lastFindScrollRef,
+    reveal,
+  })
+  useFlowLazyImages(flow, scrollRef)
 
   // 章节闪烁不再重建整棵 DOM，只给目标节点加/摘类，避免打断已加载的图片
   useEffect(() => {
     if (flashSeg == null) return
     const el = segRefs.current[flashSeg]
     if (!el) return
-    el.classList.add('ann-flash', 'rounded-[10px]')
-    const t = window.setTimeout(() => el.classList.remove('ann-flash', 'rounded-[10px]'), 1600)
+    el.classList.add('ann-flash', 'rounded-sm')
+    const t = window.setTimeout(() => el.classList.remove('ann-flash', 'rounded-sm'), 1600)
     return () => {
       window.clearTimeout(t)
-      el.classList.remove('ann-flash', 'rounded-[10px]')
+      el.classList.remove('ann-flash', 'rounded-sm')
     }
   }, [flashSeg, lo, hi])
 
@@ -875,12 +698,12 @@ function FlowReaderSession({ hash, flow, settings, annotations, jump, onSelectio
       container.scrollTo({ top: Math.max(0, top), behavior: 'instant' })
       if (item) directoryJump.current = { anchor: item.anchor, node: target, index: item.segIdx, top: container.scrollTop }
       scheduleReport(true)
-      target.classList.add('ann-flash', 'rounded-[8px]')
-      const t1 = window.setTimeout(() => target.classList.remove('ann-flash', 'rounded-[8px]'), 1600)
+      target.classList.add('ann-flash', 'rounded-sm')
+      const t1 = window.setTimeout(() => target.classList.remove('ann-flash', 'rounded-sm'), 1600)
       const t2 = seg ? window.setTimeout(() => seg.style.removeProperty('content-visibility'), 2000) : 0
       return () => {
         window.clearTimeout(t1)
-        target.classList.remove('ann-flash', 'rounded-[8px]')
+        target.classList.remove('ann-flash', 'rounded-sm')
         if (t2) window.clearTimeout(t2)
         seg?.style.removeProperty('content-visibility')
       }
@@ -922,59 +745,7 @@ function FlowReaderSession({ hash, flow, settings, annotations, jump, onSelectio
     }
   }, [jump, flow, outline, targetsFor, scrollRef, windowed, offsets, reveal, indexAt, savePosition, lo, hi, loaded, mappedAnnotations, legacyAnnotations, scheduleReport])
 
-  // 划词检测（mouse + 移动端 selectionchange/touchend）
-  const checkSelection = useCallback(() => {
-    const sel = window.getSelection()
-    if (!sel || sel.isCollapsed) {
-      onSelection(null)
-      return
-    }
-    const text = sel.toString().trim()
-    if (!text) {
-      onSelection(null)
-      return
-    }
-    const range = sel.getRangeAt(0)
-    const roots = segRefs.current
-    if (!roots.some((root) => root?.contains(range.startContainer)) || !roots.some((root) => root?.contains(range.endContainer))) {
-      onSelection(null)
-      return
-    }
-    const textAnchors = collectTextAnchors(range, roots)
-    if (!textAnchors.length) { onSelection(null); return }
-    const segIdx = textAnchors[0].blockIdx
-    const rect = range.getBoundingClientRect()
-    const below = rect.top < 90
-    onSelection({
-      text,
-      segIdx,
-      textAnchors,
-      segmentedFlow: flow.splitFromSingle ? true : undefined,
-      popover: {
-        left: rect.left + rect.width / 2,
-        y: below ? rect.bottom : rect.top,
-        below,
-      },
-    })
-  }, [onSelection, flow.splitFromSingle])
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const debounced = () => {
-      clearTimeout(timer)
-      timer = setTimeout(checkSelection, 250)
-    }
-    document.addEventListener('selectionchange', debounced)
-    const prose = proseRef.current
-    prose?.addEventListener('mouseup', checkSelection)
-    prose?.addEventListener('touchend', debounced)
-    return () => {
-      clearTimeout(timer)
-      document.removeEventListener('selectionchange', debounced)
-      prose?.removeEventListener('mouseup', checkSelection)
-      prose?.removeEventListener('touchend', debounced)
-    }
-  }, [checkSelection])
+  useFlowSelection({ proseRef, segRefs, splitFromSingle: flow.splitFromSingle, onSelection })
 
   const themeCls = `theme-${settings.theme}`
   const turnSlide = (delta: number) => {
@@ -1055,11 +826,7 @@ function FlowReaderSession({ hash, flow, settings, annotations, jump, onSelectio
       style={{ touchAction: 'pan-x pan-y', overflowAnchor: windowed ? 'none' : undefined }}
       className={cn('h-full overflow-y-auto overscroll-contain', themeCls)}
     >
-      {flow.unit === 'slide' && <nav aria-label="幻灯片翻页" className="sticky top-0 z-10 flex items-center justify-center gap-4 border-b border-outline bg-surface px-3 py-1 print:hidden">
-        <button type="button" className="chrome-button rounded-lg p-2 disabled:opacity-30" disabled={activeSlide <= 0} aria-label="上一片" onClick={() => turnSlide(-1)}><ChevronLeft size={16} /></button>
-        <span className="min-w-14 text-center text-xs tabular-nums" aria-live="polite">{activeSlide + 1} / {flow.segments.length}</span>
-        <button type="button" className="chrome-button rounded-lg p-2 disabled:opacity-30" disabled={activeSlide >= flow.segments.length - 1} aria-label="下一片" onClick={() => turnSlide(1)}><ChevronRight size={16} /></button>
-      </nav>}
+      {flow.unit === 'slide' && <FlowSlideNav activeSlide={activeSlide} total={flow.segments.length} onTurn={turnSlide} />}
       <div
         ref={setProseNode}
         className="reader-prose mx-auto py-8 md:py-12"
@@ -1076,29 +843,7 @@ function FlowReaderSession({ hash, flow, settings, annotations, jump, onSelectio
       </div>
     </div>
 
-    {preview && (
-      <div
-        role="dialog"
-        aria-label="查看大图"
-        onClick={() => setPreview(null)}
-        className="fixed inset-0 z-[70] bg-black/88 flex items-center justify-center p-3 md:p-8"
-        style={{ animation: 'overlay-fade var(--dur-1) var(--ease-standard)' }}
-      >
-        <img
-          src={preview.src}
-          alt={preview.alt}
-          className="max-w-full max-h-full object-contain rounded-[10px] border border-white/15"
-        />
-        <button
-          type="button"
-          aria-label="关闭大图"
-          onClick={() => setPreview(null)}
-          className="absolute top-[calc(env(safe-area-inset-top)+12px)] right-3 grid place-items-center w-10 h-10 rounded-full bg-white/12 text-white hover:bg-white/20 transition-colors cursor-pointer"
-        >
-          <X size={19} />
-        </button>
-      </div>
-    )}
+    {preview && <FlowImageLightbox preview={preview} onClose={() => setPreview(null)} />}
     </>
   )
 }

@@ -52,7 +52,7 @@ export function LinkedLocalFolder({ directory, query, onSelect }: { directory: s
   return <section className="card min-w-0 p-3 sm:p-4" aria-label="本地文件夹文档" data-main-start tabIndex={-1}>
     <div className="flex items-center justify-between gap-3 border-b border-outline pb-3">
       <div className="min-w-0">
-        <h2 className="truncate text-[15px] font-semibold" title={fileName(directory)}>{fileName(directory)}</h2>
+        <h2 className="truncate text-base font-semibold" title={fileName(directory)}>{fileName(directory)}</h2>
         <p className="mt-1 truncate text-xs text-on-surface-2" title={directory}>{directory.replace(/^\\\\\?\\/, '')}</p>
       </div>
       <button type="button" disabled={busy} title="解除关联，保留磁盘原件" className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-on-surface-2 hover:bg-surface-3 hover:text-on-surface" onClick={() => void changeLink(false)}><Unlink size={13} />解除关联</button>

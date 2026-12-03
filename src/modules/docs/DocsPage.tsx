@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { CheckSquare, FolderInput, FolderOpen, FolderPlus, Highlighter, Import, LayoutGrid, MoreHorizontal, PenLine, Plus, Quote, Search, Settings2, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
+import { CheckSquare, FolderOpen, FolderPlus, Import, MoreHorizontal, PenLine, Plus, Search, Settings2, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { localMarkdown } from '@/lib/localMarkdown'
 import { isTauri } from '@/lib/native'
 import { IconDocs } from '@/shared/icons'
-import { DOC_KIND_LABEL, type Annotation, type Doc, type DocKind, type DocReadStatus, type Folder } from '@/db/db'
-import { deleteDoc, getDocBlob, importDoc, restoreDoc, updateDocMeta } from '@/db/docs'
-import { annotationAnchor } from '@/lib/docLocator'
+import { type Annotation, type Doc, type DocKind, type DocReadStatus, type Folder } from '@/db/db'
+import { deleteDoc, getDocBlob, importDoc, restoreDoc, updateDocMeta, type ImportProgress } from '@/db/docs'
 import { readDocumentText } from '@/lib/readDocumentText'
 import { shareMarkdown } from '@/lib/shareDoc'
 import { createFolder, deleteFolder, setDocFolder } from '@/db/folders'
@@ -28,11 +27,12 @@ import { DocCard, ImportingCard } from './DocsCards'
 import { DocsGrid } from './DocsGrid'
 import { DocsTable } from './DocsTable'
 import { DocsDialogs, type FolderDialogState } from './DocsDialogs'
+import { DocsAnnotationHits, DocsBatchBar, DocsBatchDialogs, DocsFilterControls } from './DocsOverlays'
 import { CitationDialog } from './CitationDialog'
 import { LinkedLocalFolder } from './LinkedLocalFolder'
 import { formatCitation } from './citation'
-import { Dialog, Sheet } from '@/shared/ui/Sheet'
-import { SelectMenu } from '@/shared/ui/SelectMenu'
+import { searchExcerpt } from './searchExcerpt'
+import { Sheet } from '@/shared/ui/Sheet'
 import { DropdownMenu, DropdownMenuTrigger, MenuContent, MenuItem, MenuSeparator } from '@/shared/ui/Menu'
 import {
   STARRED_VIEW,
@@ -180,8 +180,7 @@ export function DocsPage() {
           if (acc > idx) { seg = i + 1; break }
         }
       }
-      const start = Math.max(0, idx - 24)
-      const snippet = (start > 0 ? '…' : '') + r.text.slice(start, idx + kw.length + 56).replace(/\s+/g, ' ') + '…'
+      const snippet = searchExcerpt(r.text, r.kind, idx, kw)
       map[r.hash] = { count, snippet, seg }
     })
     return map
@@ -364,7 +363,7 @@ export function DocsPage() {
   const { state: importState, run: runImport } = useAsyncButton({ successHoldMs: 900 })
 
   /** 正在导入的文件：卡片先出现，进度在卡片上走（大 PDF 算指纹要好几百毫秒） */
-  const [pending, setPending] = useState<{ id: string; name: string; at: number }[]>([])
+  const [pending, setPending] = useState<{ id: string; name: string; progress?: ImportProgress }[]>([])
 
   const onImport = async (files: FileList | null) => {
     if (!files?.length) return
@@ -372,7 +371,7 @@ export function DocsPage() {
     let dup = 0
     let failed = 0
     const list = Array.from(files)
-    const jobs = list.map((f, i) => ({ id: `${Date.now()}-${i}`, name: f.name, at: Date.now() }))
+    const jobs = list.map((f, i) => ({ id: Date.now() + '-' + i, name: f.name }))
     setPending(jobs)
     const targetFolderId = activeFolder && folders.some((f) => f.id === activeFolder) ? activeFolder : undefined
     try {
@@ -380,7 +379,9 @@ export function DocsPage() {
         for (const [i, file] of list.entries()) {
           const jobId = jobs[i].id
           try {
-            const r = await importDoc(file)
+            const r = await importDoc(file, progress => {
+              setPending(items => items.map(item => item.id === jobId ? { ...item, progress } : item))
+            })
             if (targetFolderId && !r.duplicated) await setDocFolder(r.doc.id, targetFolderId)
             else if (activeFolder === STARRED_VIEW && !r.duplicated) await updateDocMeta(r.doc.id, { starred: true })
             if (r.duplicated) dup++
@@ -413,92 +414,34 @@ export function DocsPage() {
   const hasOptions = kindFilter !== 'all' || statusFilter !== 'all' || !!tagFilter || sortBy !== 'recent'
   const requestFolderDelete = () => setFolderToDelete(folders.find((f) => f.id === activeFolder) ?? null)
 
-  const filterGroups = [
-    { label: '格式', value: kindFilter, change: (value: string) => setKindFilter(value as DocKind | 'all'), options: [
-      { value: 'all', label: '全部格式' },
-      ...Object.entries(DOC_KIND_LABEL).map(([value, label]) => ({ value, label })),
-    ] },
-    { label: '阅读状态', value: statusFilter, change: (value: string) => setStatusFilter(value as DocReadStatus | 'all'), options: [
-      { value: 'all', label: '全部状态' }, { value: 'unread', label: '未读' },
-      { value: 'reading', label: '在读' }, { value: 'done', label: '已读' },
-    ] },
-    ...(allTags.length ? [{ label: '标签', value: tagFilter, change: setTagFilter, options: [
-      { value: '', label: '全部标签' }, ...allTags.map(value => ({ value, label: `#${value}` })),
-    ] }] : []),
-    { label: '排序', value: sortBy, change: (value: string) => setSortBy(value as DocSortKey), options: [
-      { value: 'recent', label: '最近打开' }, { value: 'added', label: '添加时间' },
-      { value: 'title', label: '标题 A-Z' }, { value: 'progress', label: '阅读进度' },
-      { value: 'annotations', label: '批注最多' },
-    ] },
-  ]
-
   const filters = (compact: boolean) => (
-    <div className={compact ? 'grid gap-4' : 'flex flex-wrap items-center gap-2'}>
-      {filterGroups.map(({ label, value, change, options }) => compact ? (
-        <fieldset key={label} className="min-w-0">
-          <legend className="mb-2 text-[13px] font-medium text-on-surface-2">{label}</legend>
-          <div className="flex flex-wrap gap-2">
-            {options.map((option) => (
-              <label key={option.value} className="min-w-0 max-w-full cursor-pointer">
-                <input type="radio" className="peer sr-only" name={`doc-filter-${label}`}
-                  value={option.value} checked={value === option.value} onChange={() => change(option.value)} />
-                <span className="flex items-center min-h-11 min-w-11 px-3 rounded-full bg-surface-2 text-on-surface-2 text-[13px] break-all peer-checked:bg-primary-soft peer-checked:text-primary peer-checked:font-semibold peer-focus-visible:ring-2 peer-focus-visible:ring-primary">
-                  {option.label}
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      ) : (
-        <SelectMenu key={label} ariaLabel={label} title={label} value={value} onChange={change} options={options} />
-      ))}
-      {(hasOptions || (!compact && hasFilters)) && (
-        <button
-          type="button"
-          onClick={() => { setKindFilter('all'); setStatusFilter('all'); setTagFilter(''); setSortBy('recent'); if (!compact) setKeyword('') }}
-          className="h-11 md:h-9 justify-self-start px-3 rounded-lg text-[13px] text-primary hover:bg-primary-soft cursor-pointer"
-        >
-          重置筛选
-        </button>
-      )}
-      <div className={compact ? 'hidden' : 'ml-auto flex items-center gap-2'}>
-        {!compact && visibleDocs.length > 0 && (
-          <button
-            type="button"
-            onClick={toggleSelectMode}
-            className={cn(
-              'h-9 px-2.5 rounded-[9px] border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
-              selectMode
-                ? 'border-primary/50 bg-primary-soft text-primary'
-                : 'border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface',
-            )}
-          >
-            <CheckSquare size={14} />
-            {selectMode ? '退出批量' : '批量管理'}
-          </button>
-        )}
-        {!compact && desktop && <div className="inline-flex rounded-[9px] border border-outline bg-surface-2 p-0.5" role="group" aria-label="视图切换">
-          <button
-            type="button"
-            aria-label="卡片视图"
-            title="卡片视图"
-            onClick={() => switchViewMode('grid')}
-            className={`grid place-items-center w-7 h-7 rounded-[7px] cursor-pointer ${viewMode === 'grid' ? 'bg-primary-soft text-primary' : 'text-on-surface-2 hover:text-on-surface'}`}
-          >
-            <LayoutGrid size={14} />
-          </button>
-          <button
-            type="button"
-            aria-label="文献表格视图"
-            title="文献表格视图"
-            onClick={() => switchViewMode('table')}
-            className={`grid place-items-center w-7 h-7 rounded-[7px] cursor-pointer ${viewMode === 'table' ? 'bg-primary-soft text-primary' : 'text-on-surface-2 hover:text-on-surface'}`}
-          >
-            <Table2 size={14} />
-          </button>
-        </div>}
-      </div>
-    </div>
+    <DocsFilterControls
+      compact={compact}
+      desktop={desktop}
+      kindFilter={kindFilter}
+      onKindChange={setKindFilter}
+      statusFilter={statusFilter}
+      onStatusChange={setStatusFilter}
+      tagFilter={tagFilter}
+      onTagChange={setTagFilter}
+      allTags={allTags}
+      sortBy={sortBy}
+      onSortChange={setSortBy}
+      hasOptions={hasOptions}
+      hasFilters={hasFilters}
+      onReset={(clearKeyword) => {
+        setKindFilter('all')
+        setStatusFilter('all')
+        setTagFilter('')
+        setSortBy('recent')
+        if (clearKeyword) setKeyword('')
+      }}
+      visibleCount={visibleDocs.length}
+      selectMode={selectMode}
+      onToggleSelectMode={toggleSelectMode}
+      viewMode={viewMode}
+      onSwitchViewMode={switchViewMode}
+    />
   )
 
   const moveToTrash = async (doc: Doc) => {
@@ -527,16 +470,16 @@ export function DocsPage() {
     }}>
     <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-3.5 pb-28 pt-3 md:gap-4 md:px-6 md:pt-4 lg:pb-14 xl:px-8 cascade">
       <div className="hidden grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 lg:grid">
-        <h1 className="whitespace-nowrap text-[28px] font-semibold leading-tight tracking-tight">文档工作站</h1>
+        <h1 className="whitespace-nowrap text-3xl font-semibold leading-tight tracking-tight">文档工作站</h1>
         <div className="relative flex w-full min-w-0 max-w-72 items-center justify-self-end">
-          <Search size={14.5} className="pointer-events-none absolute left-3 text-on-surface-2/75" aria-hidden />
+          <Search size={16} className="pointer-events-none absolute left-3 text-on-surface-2/80" aria-hidden />
           <input
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             placeholder={activeLocal ? '搜索文件名…' : '搜索标题、作者、标签、批注或全文…'}
             aria-label="搜索文档"
             className={cn(
-              'h-9 w-full min-w-0 pl-9 rounded-[12px] bg-surface border border-outline shadow-[var(--elev-card)] text-[13px] outline-none transition-colors focus:border-primary/60',
+              'h-9 w-full min-w-0 pl-9 rounded-md bg-surface border border-outline shadow-[var(--elev-card)] text-caption outline-none transition-colors focus:border-primary/60',
               keyword ? 'pr-8' : 'pr-3.5',
             )}
           />
@@ -547,33 +490,33 @@ export function DocsPage() {
               onClick={() => setKeyword('')}
               className="absolute right-2 grid place-items-center size-5 rounded-full text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
             >
-              <X size={12.5} />
+              <X size={16} />
             </button>
           )}
         </div>
         <div className="flex items-center gap-1 whitespace-nowrap xl:gap-2">
-          {nativeDesktop && <Button size="sm" onClick={() => navigate('/local-markdown')}><FolderOpen size={15} /> 本地文档</Button>}
+          {nativeDesktop && <Button size="sm" onClick={() => navigate('/local-markdown')}><FolderOpen size={16} /> 本地文档</Button>}
           <Button size="sm" onClick={() => navigate('/docs/new')}>
-            <PenLine size={15} /> 写文档
+            <PenLine size={16} /> 写文档
           </Button>
           <Button variant="primary" size="sm" state={importState} onClick={() => fileRef.current?.click()}>
-            <Import size={15} /> 导入
+            <Import size={16} /> 导入
           </Button>
         </div>
       </div>
 
       {/* 平板（md..lg 无顶栏时）显示页面标题；手机端已统一由 TopBar 显示「文档工作站」 */}
-      <h1 className="hidden md:block lg:hidden text-[24px] font-bold leading-tight tracking-tight">文档工作站</h1>
+      <h1 className="hidden md:block lg:hidden text-2xl font-bold leading-tight tracking-tight">文档工作站</h1>
       <div className="lg:hidden flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
-          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2/75" aria-hidden />
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2/75" aria-hidden />
           <input
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             placeholder={activeLocal ? '搜索文件名…' : '搜索标题、批注或全文…'}
             aria-label="搜索文档"
             className={cn(
-              'w-full h-10 pl-9 rounded-[13px] bg-surface/95 border border-outline shadow-[var(--elev-card)] text-[14px] outline-none focus:border-primary/60',
+              'w-full h-10 pl-9 rounded-md bg-surface/95 border border-outline shadow-[var(--elev-card)] text-sm outline-none focus:border-primary/60',
               keyword ? 'pr-9' : 'pr-3',
             )}
           />
@@ -584,21 +527,21 @@ export function DocsPage() {
               onClick={() => setKeyword('')}
               className="absolute right-2 top-1/2 -translate-y-1/2 grid place-items-center size-6 rounded-full text-on-surface-2 hover:bg-surface-3 hover:text-on-surface cursor-pointer"
             >
-              <X size={13.5} />
+              <X size={16} />
             </button>
           )}
         </div>
         {!inTrash && !activeLocal && (
           <button type="button" aria-label="筛选文档" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}
-            className="relative grid place-items-center shrink-0 size-10 rounded-[12px] border border-outline bg-surface/95 shadow-[var(--elev-card)] text-on-surface cursor-pointer">
+            className="relative grid place-items-center shrink-0 size-10 rounded-md border border-outline bg-surface/95 shadow-[var(--elev-card)] text-on-surface cursor-pointer">
             <SlidersHorizontal size={16} />
             {hasOptions && <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />}
           </button>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" aria-label="更多文档操作" className="grid place-items-center shrink-0 size-10 rounded-[12px] border border-outline bg-surface/95 shadow-[var(--elev-card)] text-on-surface-2 hover:text-on-surface cursor-pointer">
-              <MoreHorizontal size={18} />
+            <button type="button" aria-label="更多文档操作" className="grid place-items-center shrink-0 size-10 rounded-md border border-outline bg-surface/95 shadow-[var(--elev-card)] text-on-surface-2 hover:text-on-surface cursor-pointer">
+              <MoreHorizontal size={20} />
             </button>
           </DropdownMenuTrigger>
           <MenuContent>
@@ -646,68 +589,26 @@ export function DocsPage() {
           {desktop && docs.length > 0 && filters(false)}
 
           {selectMode && (
-            <div className="card px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-primary/35 bg-primary-soft/20">
-              <span className="text-[12.5px] font-medium tabular-nums">
-                已选 {selectedDocs.length} / {visibleDocs.length} 篇
-              </span>
-              <button
-                type="button"
-                onClick={toggleSelectAllVisible}
-                className="h-7 px-2 rounded-lg text-[12px] text-primary hover:bg-primary-soft cursor-pointer"
-              >
-                {visibleDocs.length > 0 && visibleDocs.every((d) => selectedIds.has(d.id)) ? '取消全选' : '全选当前'}
-              </button>
-              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                <Button size="sm" variant="outline" disabled={!selectedDocs.length} onClick={() => setBatchMoveOpen(true)}>
-                  <FolderInput size={13} /> 移动
-                </Button>
-                <Button size="sm" variant="outline" disabled={!selectedDocs.length} onClick={() => setBatchTagOpen(true)}>
-                  <Tag size={13} /> 加标签
-                </Button>
-                <Button size="sm" variant="outline" disabled={!selectedDocs.length} onClick={() => void runBatchCopyCitations('gbt7714')}>
-                  <Quote size={13} /> 复制国标引文
-                </Button>
-                <Button size="sm" variant="outline" disabled={!selectedDocs.length} onClick={() => void runBatchCopyCitations('bibtex')}>
-                  BibTeX
-                </Button>
-                <Button size="sm" variant="destructive" disabled={!selectedDocs.length} onClick={() => void runBatchTrash()}>
-                  <Trash2 size={13} /> 回收站
-                </Button>
-                <Button size="sm" variant="ghost" onClick={toggleSelectMode}>完成</Button>
-              </div>
-            </div>
+            <DocsBatchBar
+              selectedCount={selectedDocs.length}
+              visibleCount={visibleDocs.length}
+              allSelected={visibleDocs.length > 0 && visibleDocs.every((d) => selectedIds.has(d.id))}
+              onToggleSelectAll={toggleSelectAllVisible}
+              onOpenMove={() => setBatchMoveOpen(true)}
+              onOpenTag={() => setBatchTagOpen(true)}
+              onCopyCitation={(style) => void runBatchCopyCitations(style)}
+              onTrash={() => void runBatchTrash()}
+              onExit={toggleSelectMode}
+            />
           )}
 
           {annotationHits.length > 0 && (
-            <div className="card p-3.5 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-on-surface">
-                  <Highlighter size={14} className="text-primary" /> 命中的批注与评论（{annotationHits.length}）
-                </span>
-                <span className="text-[11px] text-on-surface-2">点击直达原文高亮处</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {annotationHits.slice(0, 6).map(({ doc, ann }) => (
-                  <button
-                    key={ann.id}
-                    type="button"
-                    onClick={() => navigate(docPath({ docId: doc.id, anchor: annotationAnchor(doc, ann) }, ann.id))}
-                    className="text-left rounded-[11px] border border-outline/80 bg-surface-2/80 hover:border-primary/45 px-3 py-2 transition-colors cursor-pointer"
-                  >
-                    <p className="text-[11.5px] font-medium text-primary truncate">{doc.title}</p>
-                    <p className="text-[12.5px] text-on-surface line-clamp-2 mt-0.5 leading-snug">{ann.text}</p>
-                    {ann.comment && (
-                      <p className="text-[11.5px] text-on-surface-2 line-clamp-1 mt-0.5">评论：{ann.comment}</p>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <DocsAnnotationHits hits={annotationHits} onNavigate={navigate} />
           )}
 
           {pending.length > 0 && (
             <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
-              {pending.map((p) => <ImportingCard key={p.id} name={p.name} at={p.at} />)}
+              {pending.map((p) => <ImportingCard key={p.id} name={p.name} progress={p.progress} />)}
             </div>
           )}
 
@@ -723,11 +624,11 @@ export function DocsPage() {
               hint="导入 PDF、EPUB、Word、PPT、Markdown、TXT 或单文件 HTML。HTML 可以播放动画和运行交互演示。"
             >
               <div className="flex gap-2 justify-center">
-                <Button variant="primary" size="sm" className="rounded-[9px]" onClick={() => navigate('/docs/new')}>
-                  <PenLine size={15} /> 写文档
+                <Button variant="primary" size="sm" className="rounded-sm" onClick={() => navigate('/docs/new')}>
+                  <PenLine size={16} /> 写文档
                 </Button>
-                <Button variant="outline" size="sm" className="rounded-[9px]" onClick={() => fileRef.current?.click()}>
-                  <Import size={15} /> 选择文件
+                <Button variant="outline" size="sm" className="rounded-sm" onClick={() => fileRef.current?.click()}>
+                  <Import size={16} /> 选择文件
                 </Button>
               </div>
             </EmptyState>
@@ -748,7 +649,7 @@ export function DocsPage() {
                   ? desktop ? '把文档拖进此文件夹，或在这里直接导入。' : '选择要放入此文件夹的文件。'
                   : activeFolder === STARRED_VIEW ? '给文档加星标后，会在这里显示。' : undefined}
               >
-                {isUserFolder && <Button variant="primary" size="sm" state={importState} onClick={() => fileRef.current?.click()}><Import size={15} />导入到此文件夹</Button>}
+                {isUserFolder && <Button variant="primary" size="sm" state={importState} onClick={() => fileRef.current?.click()}><Import size={16} />导入到此文件夹</Button>}
               </EmptyState>
             )
           ) : desktop && viewMode === 'table' ? (
@@ -800,10 +701,11 @@ export function DocsPage() {
                     onOpen={() =>
                       morphOpen(
                         () => document.getElementById(`doc-${d.id}`),
-                        () => navigate(hit ? docHitPath(d, hit.seg, query.trim()) : d.kind === 'md' ? `/docs/edit/${d.id}` : docPath({ docId: d.id })),
+                        () => navigate(hit ? docHitPath(d, hit.seg, query.trim()) : docPath({ docId: d.id })),
                       )
                     }
                     onRead={() => navigate(docPath({ docId: d.id }))}
+                    onEdit={d.kind === 'md' ? () => navigate(`/docs/edit/${d.id}`) : undefined}
                     onToggleStar={() => toggleStar(d)}
                     onEditMeta={() => setMetaDoc(d)}
                     onOpenCitation={() => setCitationDoc(d)}
@@ -819,49 +721,18 @@ export function DocsPage() {
         </div>
       </div>
 
-      <Dialog open={batchMoveOpen} onOpenChange={setBatchMoveOpen} title={`移动 ${selectedDocs.length} 篇文档到文件夹`}>
-        <div className="flex flex-col gap-1.5 max-h-[50dvh] overflow-y-auto">
-          <button
-            type="button"
-            onClick={() => void runBatchMove(undefined, '未分类')}
-            className="text-left px-3 py-2.5 rounded-[10px] bg-surface-2 hover:bg-surface-3 text-[13px] cursor-pointer"
-          >
-            未分类
-          </button>
-          {folders.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => void runBatchMove(f.id, f.name)}
-              className="text-left px-3 py-2.5 rounded-[10px] bg-surface-2 hover:bg-surface-3 text-[13px] cursor-pointer"
-            >
-              {f.name}
-            </button>
-          ))}
-        </div>
-      </Dialog>
-
-      <Dialog open={batchTagOpen} onOpenChange={setBatchTagOpen} title={`为 ${selectedDocs.length} 篇文档添加标签`}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void runBatchAddTag()
-          }}
-          className="flex flex-col gap-3"
-        >
-          <input
-            value={batchTagInput}
-            onChange={(e) => setBatchTagInput(e.target.value)}
-            placeholder="输入标签名（多个可用空格或逗号分隔）"
-            className="w-full h-10 px-3 rounded-[10px] bg-surface-2 border border-outline text-[13.5px] outline-none focus:border-primary/60"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => setBatchTagOpen(false)}>取消</Button>
-            <Button type="submit" variant="primary" disabled={!batchTagInput.trim()}>添加标签</Button>
-          </div>
-        </form>
-      </Dialog>
+      <DocsBatchDialogs
+        selectedCount={selectedDocs.length}
+        folders={folders}
+        batchMoveOpen={batchMoveOpen}
+        onBatchMoveOpenChange={setBatchMoveOpen}
+        onRunBatchMove={(fid, label) => void runBatchMove(fid, label)}
+        batchTagOpen={batchTagOpen}
+        onBatchTagOpenChange={setBatchTagOpen}
+        batchTagInput={batchTagInput}
+        onBatchTagInputChange={setBatchTagInput}
+        onRunBatchAddTag={() => void runBatchAddTag()}
+      />
 
       <Sheet open={filtersOpen} onOpenChange={setFiltersOpen} title="筛选文档" compact>
         {filters(true)}

@@ -3,7 +3,6 @@ import { db, type Task } from '@/db/db'
 import { useUi } from '@/stores/ui'
 import { registerUndo } from '@/lib/undo'
 import { isFutureTask, todayStr } from '@/lib/date'
-import { burstFromTask } from '@/lib/celebrate'
 import { disintegrate } from '@/lib/disintegrate'
 
 /**
@@ -39,8 +38,6 @@ export async function toggleTaskWithUndo(task: Task): Promise<void> {
     await toggleDone(task)
     return
   }
-  // 从勾选圈原位撒花；等数据落库后卡片就要移除了，必须先把坐标取走
-  burstFromTask(task.id)
   const spawned = await toggleDone(task)
   let used = false
   const undoOnce = () => {
@@ -71,8 +68,6 @@ export async function checkInWithUndo(task: Task): Promise<void> {
   }
   const progress = checkinProgress(task)
   const before = progress.count
-  // 只有打满归档的那一次才撒花；中途 +1 用勾选圈自己的按压反馈
-  if (before + 1 >= progress.total) burstFromTask(task.id)
   const result = await checkInTask(task)
   if (!result.completed) {
     useUi.getState().toast(`已打卡 ${result.count}/${result.total}`)

@@ -103,11 +103,11 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
         style={placement === 'center' ? { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' } : { right: 12, top: 'calc(env(safe-area-inset-top, 0px) + 60px)' }}
       >
         <div className="flex items-center justify-between">
-          <Dialog.Title className="text-[14px] font-semibold">排版设置</Dialog.Title>
+          <Dialog.Title className="text-sm font-semibold">排版设置</Dialog.Title>
           <Dialog.Close aria-label="关闭排版设置" className="grid place-items-center w-8 h-8 rounded-lg text-on-surface-2 hover:bg-surface-3 cursor-pointer"><X size={16} /></Dialog.Close>
         </div>
         <div>
-          <p className="text-[12px] font-medium text-on-surface-2 mb-1.5">阅读主题</p>
+          <p className="text-xs font-medium text-on-surface-2 mb-1.5">阅读主题</p>
           <Segmented
             size="sm"
             value={settings.theme}
@@ -129,9 +129,9 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
               onPlus={() => updateSettings({ zoom: Math.min(3, Math.round(((settings.zoom ?? 1) + 0.1) * 10) / 10) })}
             />
             <div className="hidden md:block">
-              <p className="text-[12px] font-medium text-on-surface-2 mb-1.5 flex items-center justify-between">
+              <p className="text-xs font-medium text-on-surface-2 mb-1.5 flex items-center justify-between">
                 <span>页面排版</span>
-                <span className="text-[10.5px] font-normal">宽屏 ≥960px 生效</span>
+                <span className="text-xs font-normal">宽屏 ≥960px 生效</span>
               </p>
               <Segmented
                 size="sm"
@@ -144,7 +144,7 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
               />
             </div>
             <div>
-              <p className="text-[12px] font-medium text-on-surface-2 mb-1.5">白边裁切</p>
+              <p className="text-xs font-medium text-on-surface-2 mb-1.5">白边裁切</p>
               <Segmented
                 size="sm"
                 value={settings.pdfTrimMargins ? 'trim' : 'normal'}
@@ -165,8 +165,8 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
         {/* 手机端固定按屏幕宽度排版，宽度滑块只在桌面出现 */}
         <div className="hidden md:block">
           <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[12px] font-medium text-on-surface-2">正文宽度</span>
-            <span className="text-[12px] font-medium text-on-surface tabular-nums">{widthDraft}%</span>
+            <span className="text-xs font-medium text-on-surface-2">正文宽度</span>
+            <span className="text-xs font-medium text-on-surface tabular-nums">{widthDraft}%</span>
           </div>
           <div className="grid grid-cols-4 gap-1 mb-2" role="group" aria-label="正文宽度预设">
             {WIDTH_PRESETS.map((preset) => {
@@ -177,7 +177,7 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
                   type="button"
                   onClick={() => commitWidth(preset.value)}
                   aria-pressed={active}
-                  className={`h-7 rounded-[8px] text-[11.5px] font-medium transition-colors cursor-pointer ${
+                  className={`h-7 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-primary-soft text-primary'
                       : 'bg-surface-2 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface'
@@ -205,14 +205,14 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
             className="reader-range w-full cursor-pointer"
             style={{ ['--range-pct' as string]: `${((widthDraft - 50) / 50) * 100}%` } as React.CSSProperties}
           />
-          <div className="flex justify-between text-[10.5px] text-on-surface-2 mt-0.5">
+          <div className="flex justify-between text-xs text-on-surface-2 mt-0.5">
             <span>窄</span>
             <span>拖动实时预览</span>
             <span>宽</span>
           </div>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] text-on-surface-2">
+          <p className="text-xs text-on-surface-2">
             <span className="md:hidden">手机端按屏幕宽度排版</span>
             <span className="hidden md:inline">排版按文档记忆，栏宽按设备记忆</span>
           </p>
@@ -223,7 +223,7 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
               window.clearTimeout(leadingTimer.current)
               onResetLayout()
             }}
-            className="shrink-0 text-[11px] font-medium text-primary hover:underline cursor-pointer"
+            className="shrink-0 text-xs font-medium text-primary hover:underline cursor-pointer"
           >
             重置布局
           </button>

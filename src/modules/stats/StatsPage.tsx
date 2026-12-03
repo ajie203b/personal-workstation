@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CheckCircle2, Flame, Highlighter, Timer, X } from 'lucide-react'
 import { db } from '@/db/db'
@@ -52,7 +52,7 @@ export function StatsPage() {
   return (
     <div>
       <div className="mx-auto w-full max-w-7xl px-3.5 md:px-8 pt-3 md:pt-4">
-        <h1 className="hidden md:block mb-4 text-[28px] font-semibold leading-tight tracking-tight">统计</h1>
+        <h1 className="hidden md:block mb-4 text-3xl font-semibold leading-tight tracking-tight">统计</h1>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Segmented
             ariaLabel="统计页面切换"
@@ -142,13 +142,13 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
   const heatMonths = useMemo(() => {
     const months: { month: number; start: number; span: number }[] = []
     weeks.forEach((col, start) => {
-      const month = col[0].date.getMonth()
+      const month = (col.find(day => day.key === todayKey) ?? col.find(day => day.date.getDate() === 1) ?? col[0]).date.getMonth()
       const previous = months.at(-1)
       if (previous?.month === month) previous.span++
       else months.push({ month, start, span: 1 })
     })
     return months
-  }, [weeks])
+  }, [weeks, todayKey])
 
   // 本周 vs 上周 / 本月 vs 上月：同期公平对比（已过 N 天 vs 上期前 N 天，避免周一/月初误判断崖下跌）
   const { compare, compareCaption } = useMemo(() => {
@@ -234,8 +234,8 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
 
   return (
     <div className="mx-auto w-full max-w-7xl px-3.5 md:px-8 pt-3 md:pt-4 pb-24 md:pb-14 flex flex-col gap-3 md:gap-4 cascade">
-      {/* 概览四卡：手机上一屏四列，不横滑 */}
-      <div className="grid grid-cols-4 gap-2 md:gap-3">
+      {/* 概览四卡：360px 极窄屏自动 2×2 留足呼吸感，≥400px 一屏四列不横滑 */}
+      <div className="grid grid-cols-4 max-[400px]:grid-cols-2 gap-2 md:gap-3">
         <StatCard icon={<CheckCircle2 size={16} />} label="累计完成" shortLabel="完成" value={doneTasks.length} unit="件" />
         <StatCard icon={<Flame size={16} />} label="连续打卡" shortLabel="打卡" value={streak} unit="天" accent="var(--p0)" />
         <StatCard icon={<Timer size={16} />} label="专注总时长" shortLabel="专注" value={Math.round((totalFocus / 60) * 10) / 10} unit="小时" accent="var(--primary)" decimals={1} />
@@ -245,8 +245,8 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
       {/* 热力图：近 13 周固定铺满一屏，今天用双描边点出来 */}
       <div className="card p-3.5 md:p-4">
         <div className="flex items-center gap-3 mb-3">
-          <h2 className="text-[14px] font-semibold whitespace-nowrap">近 13 周</h2>
-          <p className="hidden sm:block text-[10.5px] text-on-surface-2 truncate">颜色越深，当天{METRIC_LABEL[metric] === '专注' ? '专注分钟' : METRIC_LABEL[metric] + '数'}越多</p>
+          <h2 className="text-sm font-semibold whitespace-nowrap">近 13 周</h2>
+          <p className="hidden sm:block text-xs text-on-surface-2 truncate">颜色越深，当天{METRIC_LABEL[metric] === '专注' ? '专注分钟' : METRIC_LABEL[metric] + '数'}越多</p>
           <div className="ml-auto shrink-0">
             <Segmented
               ariaLabel="热力图指标"
@@ -270,7 +270,7 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
               <span
                 key={start}
                 className={cn(
-                  'flex h-4 whitespace-nowrap text-[11px] leading-4 text-on-surface-2 select-none',
+                  'flex h-4 whitespace-nowrap text-xs leading-4 text-on-surface-2 select-none',
                   i === 0 ? 'justify-start' : i === heatMonths.length - 1 ? 'justify-end' : 'justify-center',
                 )}
                 style={{ gridColumn: `${start + 2} / span ${span}`, gridRow: 1 }}
@@ -280,7 +280,7 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
             ))}
             {heatRows.map((row, ri) => (
               <Fragment key={ri}>
-                <span className="flex items-center justify-end pr-0.5 text-[11px] leading-none text-on-surface-2 select-none">
+                <span className="flex items-center justify-end pr-0.5 text-xs leading-none text-on-surface-2 select-none">
                   {['一', '二', '三', '四', '五', '六', '日'][ri]}
                 </span>
                 {row.map((cell) => {
@@ -298,7 +298,7 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
                       aria-label={`${isToday ? '今天，' : ''}${fmtListDate(cell.key)}，${cell.count} ${unitText}`}
                       aria-pressed={isSelected}
                       className={cn(
-                        'aspect-square min-w-0 rounded-[3px] transition-[background,box-shadow,transform] duration-200',
+                        'aspect-square min-w-0 rounded-xs transition-[background,box-shadow,transform] duration-[var(--dur-2)]',
                         !isFuture && 'cursor-pointer hover:scale-110',
                       )}
                       style={{
@@ -323,11 +323,11 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
             ))}
           </div>
         </div>
-        <div className="mx-auto mt-2.5 flex max-w-[360px] flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-on-surface-2">
+        <div className="mx-auto mt-2.5 flex max-w-[360px] flex-wrap items-center gap-x-3 gap-y-1 text-xs text-on-surface-2">
           <span className="inline-flex items-center gap-1.5">
             <span
               aria-hidden
-              className="inline-block w-2.5 h-2.5 rounded-[2px]"
+              className="inline-block w-2.5 h-2.5 rounded-xs"
               style={{ background: 'var(--primary-soft)', boxShadow: '0 0 0 1px var(--surface), 0 0 0 2px var(--primary)' }}
             />
             今天（点任意格子看当日明细）
@@ -338,7 +338,7 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
               <span
                 key={p}
                 aria-hidden
-                className="inline-block w-2.5 h-2.5 rounded-[2px]"
+                className="inline-block w-2.5 h-2.5 rounded-xs"
                 style={{ background: p === 0 ? 'var(--surface-3)' : `color-mix(in srgb, var(--primary) ${20 + p * 80}%, transparent)` }}
               />
             ))}
@@ -346,9 +346,9 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
           </span>
         </div>
         {dayDetail && (
-          <div className="mt-3 rounded-[13px] border border-outline/80 bg-surface-2/85 p-3 flex flex-col gap-2">
+          <div className="mt-3 rounded-md border border-outline/80 bg-surface-2/85 p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+              <div className="flex flex-wrap items-center gap-2 text-caption">
                 <span className="font-semibold text-on-surface">{fmtListDate(dayDetail.day)} 明细</span>
                 <span className="text-on-surface-2 tabular-nums">
                   完成 {dayDetail.tasks.length} 项 · 专注 {dayDetail.focusMinutes} 分钟 · 批注 {dayDetail.notesCount} 条
@@ -360,11 +360,11 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
                 onClick={() => setSelectedDay(null)}
                 className="grid place-items-center size-6 rounded-md text-on-surface-2 hover:bg-surface-3 cursor-pointer"
               >
-                <X size={13} />
+                <X size={16} />
               </button>
             </div>
             {dayDetail.tasks.length > 0 ? (
-              <ul className="flex flex-col gap-1 text-[12px] text-on-surface-2">
+              <ul className="flex flex-col gap-1 text-xs text-on-surface-2">
                 {dayDetail.tasks.slice(0, 8).map((t) => (
                   <li key={t.id} className="flex items-center gap-1.5 truncate">
                     <CheckCircle2 size={12} className="text-ok shrink-0" />
@@ -372,11 +372,11 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
                   </li>
                 ))}
                 {dayDetail.tasks.length > 8 && (
-                  <li className="text-[11px] text-on-surface-2/80">另有 {dayDetail.tasks.length - 8} 项已完成任务…</li>
+                  <li className="text-xs text-on-surface-2/80">另有 {dayDetail.tasks.length - 8} 项已完成任务…</li>
                 )}
               </ul>
             ) : (
-              <p className="text-[12px] text-on-surface-2/80">当天没有已完成的任务记录。</p>
+              <p className="text-xs text-on-surface-2/80">当天没有已完成的任务记录。</p>
             )}
           </div>
         )}
@@ -385,20 +385,20 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
       {/* 对比卡：周 / 月由顶部开关决定。切范围时柱子就地变形（改高度做过渡），不重挂重画 */}
       <div className="card p-4">
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <h2 className="text-[14px] font-semibold">{range === 'week' ? '本周 vs 上周' : '本月 vs 上月'}</h2>
-          <p className="ml-auto text-[11px] text-on-surface-2">{compareCaption}</p>
+          <h2 className="text-sm font-semibold">{range === 'week' ? '本周 vs 上周' : '本月 vs 上月'}</h2>
+          <p className="ml-auto text-xs text-on-surface-2">{compareCaption}</p>
         </div>
         <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
           {compare.map(({ metric: m, current, previous }, i) => {
             const delta = current - previous
             const focusMode = m === 'focus'
             return (
-              <div key={m} className="flex flex-col rounded-[16px] bg-surface-2/75 border border-outline/75 px-2.5 sm:px-3.5 py-3.5 text-center transition-colors hover:border-primary/25">
-                <p className="text-[11.5px] sm:text-[12px] font-medium text-on-surface-2">{METRIC_LABEL[m]}{focusMode ? '（分钟）' : ''}</p>
-                <p className="text-[22px] sm:text-[24px] font-bold tracking-[-0.02em] tabular-nums mt-1 leading-tight">{current}</p>
+              <div key={m} className="flex flex-col rounded-md bg-surface-2/75 border border-outline/75 px-2.5 sm:px-3.5 py-3.5 text-center transition-colors hover:border-primary/25">
+                <p className="text-xs sm:text-xs font-medium text-on-surface-2">{METRIC_LABEL[m]}{focusMode ? '（分钟）' : ''}</p>
+                <p className="text-2xl sm:text-2xl font-bold tracking-[-0.02em] tabular-nums mt-1 leading-tight">{current}</p>
                 <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
                   <span className={cn(
-                    'inline-flex items-center rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums leading-none',
+                    'inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums leading-none',
                     delta > 0
                       ? 'bg-ok/12 text-ok'
                       : delta < 0
@@ -407,7 +407,7 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
                   )}>
                     {delta > 0 ? `↑ +${delta}` : delta < 0 ? `↓ ${delta}` : '持平'}
                   </span>
-                  <span className="text-[10.5px] text-on-surface-2 tabular-nums">上期 {previous}</span>
+                  <span className="text-xs text-on-surface-2 tabular-nums">上期 {previous}</span>
                 </div>
                 {/* 两根柱子：本期高亮、上期弱化，入场时从 0 长到各自高度；
                     两边都是 0 时不画柱子，免得空轨道看着像「已经满了」 */}
@@ -418,7 +418,7 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
                       <CompareBar value={previous} max={Math.max(current, previous, 1)} delay={i * 60 + 90} muted />
                     </>
                   ) : (
-                    <span className="text-[11px] text-on-surface-2 self-center">暂无数据</span>
+                    <span className="text-xs text-on-surface-2 self-center">暂无数据</span>
                   )}
                 </div>
               </div>
@@ -432,21 +432,21 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* 标签分布 */}
         <div className="card p-4">
-          <h2 className="text-[14px] font-semibold mb-3">常做领域（按完成任务标签）</h2>
+          <h2 className="text-sm font-semibold mb-3">常做领域（按完成任务标签）</h2>
           {tagRank.length === 0 ? (
-            <p className="text-[12px] text-on-surface-2/70 py-4 text-center">完成的任务还没有标签</p>
+            <p className="text-xs text-on-surface-2/70 py-4 text-center">完成的任务还没有标签</p>
           ) : (
             <div className="flex flex-col gap-2">
               {tagRank.map(([tag, n]) => (
                 <div key={tag} className="flex items-center gap-2">
-                  <span className="text-[12px] text-on-surface-2 w-20 truncate">#{tag}</span>
+                  <span className="text-xs text-on-surface-2 w-20 truncate">#{tag}</span>
                   <span className="flex-1 h-2 rounded-full bg-surface-3 overflow-hidden">
                     <span
                       className="block h-full rounded-full bg-primary"
                       style={{ width: `${(n / tagRank[0][1]) * 100}%` }}
                     />
                   </span>
-                  <span className="text-[12px] tabular-nums text-on-surface-2">{n}</span>
+                  <span className="text-xs tabular-nums text-on-surface-2">{n}</span>
                 </div>
               ))}
             </div>
@@ -455,22 +455,25 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
 
         {/* 专注排行 */}
         <div className="card p-4">
-          <h2 className="text-[14px] font-semibold mb-3">专注最多的任务</h2>
+          <h2 className="text-sm font-semibold mb-3">专注最多的任务</h2>
           {focusRank.rows.length === 0 && focusRank.orphan === 0 ? (
-            <p className="text-[12px] text-on-surface-2/70 py-4 text-center">还没有专注记录，去今日页开一个番茄钟</p>
+            <div className="flex flex-col items-center gap-2 py-4 text-sm">
+              <p className="text-on-surface-2">还没有专注记录</p>
+              <Link to="/today?focus=1" className="inline-flex min-h-11 items-center rounded-lg bg-primary-soft px-3 font-medium text-primary">开始第一个番茄钟</Link>
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               {focusRank.rows.map((r) => (
                 <div key={r.id} className="flex items-center gap-2">
-                  <span className="flex-1 text-[13px] truncate">{r.title}</span>
-                  <span className="text-[12px] tabular-nums text-on-surface-2">{r.minutes} 分钟</span>
+                  <span className="flex-1 text-caption truncate">{r.title}</span>
+                  <span className="text-xs tabular-nums text-on-surface-2">{r.minutes} 分钟</span>
                 </div>
               ))}
               {focusRank.rows.length === 0 && focusRank.orphan > 0 && (
-                <p className="text-[12px] text-on-surface-2">未绑定任务共 {focusRank.orphan} 分钟</p>
+                <p className="text-xs text-on-surface-2">未绑定任务共 {focusRank.orphan} 分钟</p>
               )}
               {focusRank.rows.length > 0 && focusRank.orphan > 0 && (
-                <p className="text-[11px] text-on-surface-2/70">另有未绑定任务的专注 {focusRank.orphan} 分钟</p>
+                <p className="text-xs text-on-surface-2/70">另有未绑定任务的专注 {focusRank.orphan} 分钟</p>
               )}
             </div>
           )}
@@ -515,9 +518,9 @@ function StatCard({ icon, label, shortLabel, value, unit, accent, decimals = 0 }
   const shown = useCountUp(value, decimals)
   return (
     <div className="card card-hover p-2.5 md:p-4 flex flex-col gap-1.5 md:gap-2 h-full min-w-0">
-      <span className="inline-flex items-center gap-1.5 md:gap-2 min-w-0 text-[10.5px] md:text-[12.5px] leading-tight text-on-surface-2">
+      <span className="inline-flex items-center gap-1.5 md:gap-2 min-w-0 text-xs md:text-caption leading-tight text-on-surface-2">
         <span
-          className="grid place-items-center size-6 md:size-7 rounded-[9px] bg-primary-soft/80 text-primary shrink-0 [&_svg]:size-3 md:[&_svg]:size-4"
+          className="grid place-items-center size-6 md:size-7 rounded-sm bg-primary-soft/80 text-primary shrink-0 [&_svg]:size-3 md:[&_svg]:size-4"
           style={accent ? { color: accent, background: `color-mix(in srgb, ${accent} 14%, transparent)` } : undefined}
         >
           {icon}
@@ -525,9 +528,9 @@ function StatCard({ icon, label, shortLabel, value, unit, accent, decimals = 0 }
         <span className="md:hidden truncate">{shortLabel}</span>
         <span className="hidden md:inline truncate">{label}</span>
       </span>
-      <span className="text-[18px] sm:text-[22px] md:text-[26px] font-bold tracking-[-0.025em] tabular-nums leading-none whitespace-nowrap">
+      <span className="text-lg sm:text-2xl md:text-2xl font-bold tracking-[-0.025em] tabular-nums leading-none whitespace-nowrap">
         {shown}
-        <span className="text-[10px] md:text-[12px] font-normal text-on-surface-2 ml-1">{unit}</span>
+        <span className="text-xs md:text-xs font-normal text-on-surface-2 ml-1">{unit}</span>
       </span>
     </div>
   )
@@ -610,9 +613,9 @@ function FocusTrend({ range, dayCounts }: { range: 'week' | 'month'; dayCounts: 
   return (
     <div className="card p-4">
       <div className="flex items-baseline gap-2 mb-2">
-        <h2 className="text-[14px] font-semibold">每日专注</h2>
-        <span className="text-[11px] text-on-surface-2">近 {n} 天 · 共 {total} 分钟</span>
-        <span className="ml-auto text-[12px] tabular-nums text-on-surface-2">
+        <h2 className="text-sm font-semibold">每日专注</h2>
+        <span className="text-xs text-on-surface-2">近 {n} 天 · 共 {total} 分钟</span>
+        <span className="ml-auto text-xs tabular-nums text-on-surface-2">
           {shown.label} · <b className="text-on-surface font-semibold">{shown.v}</b> 分钟
         </span>
       </div>

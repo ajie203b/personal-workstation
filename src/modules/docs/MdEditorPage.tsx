@@ -1,73 +1,41 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker, useNavigate, useParams } from 'react-router'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
-// v3 把 BubbleMenu / FloatingMenu 挪到子路径，定位也从 tippy 换成 Floating UI
-import { BubbleMenu } from '@tiptap/react/menus'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
 import { readDocumentText } from '@/lib/readDocumentText'
-import {
-  ArrowLeft, Bold, CheckSquare, Code, Code2, Eye, Focus, Highlighter, ImagePlus,
-  Italic, List, ListOrdered, ListPlus, ListTree, Quote, Redo2, Save, Search, Share2,
-  MoreHorizontal, Sigma, Strikethrough, Table2, Undo2,
-} from 'lucide-react'
+import { ArrowLeft, Eye, Share2 } from 'lucide-react'
 import { db, type Doc } from '@/db/db'
-import { addTask } from '@/db/tasks'
+import { useAnnotations } from '@/db/hooks'
 import { getPosition, repairHtmlKind, saveDocSettings, saveMarkdownDoc } from '@/db/docs'
 import { DEFAULT_SETTINGS } from './reader/useReadingPosition'
 import { shareMarkdown } from '@/lib/shareDoc'
 import { useDocumentPrintTitle } from '@/lib/printDocument'
 import { useUi } from '@/stores/ui'
 import { Button } from '@/shared/ui/Button'
-import { Dialog } from '@/shared/ui/Sheet'
 import { fileToDataUrl } from '@/lib/image'
 import { cn } from '@/lib/cn'
 import { guardNavigation, registerUnsavedGuard } from '@/lib/unsavedGuard'
 import { EditorFindExtension } from './editor/editorFind'
+import { ReaderHighlights } from './editor/readerHighlights'
+import { OrderedListEditing } from './editor/orderedListEditing'
 import { EditorFindReplaceBar } from './editor/EditorFindReplaceBar'
 import { EditorFocusExtension } from './editor/editorFocus'
+import { MdEditorBubbleMenu, MdEditorToolbar, MdLeaveConfirmDialog } from './editor/MdEditorChrome'
 import { MdOutlinePanel } from './editor/MdOutlinePanel'
 import { InlineMath, MathBlock, MermaidCodeBlock } from './editor/mdMath'
 import { MD_TABLE_EXTENSIONS, isCursorInTable } from './editor/mdTable'
 import { SlashCommandMenu, detectSlashTrigger, type SlashTriggerState } from './editor/SlashCommandMenu'
-import { SelectMenu } from '@/shared/ui/SelectMenu'
 import { executeSlashCommand, scrollEditorToHeading } from './editor/typoraCommands'
 import { useEditorFindReplace } from './editor/useEditorFindReplace'
-import { HL_COLORS, HighlightMark, type HlColor } from './mdHighlight'
+import { HighlightMark } from './mdHighlight'
 import { MarkdownWordCount } from './MarkdownWordCount'
 import { clearMdDraft, mdDraftKey, readMdDraft, writeMdDraft, type MdDraft } from './mdDraft'
 
 function formatDraftTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-const TOOLBAR_BTN = 'grid place-items-center shrink-0 w-11 h-11 md:w-7 md:h-7 rounded-[10px] md:rounded-[7px] text-on-surface-2 hover:bg-surface-3 transition-colors cursor-pointer'
-const TOOLBAR_ON = 'bg-primary-soft text-primary'
-const HL_LABEL: Record<HlColor, string> = { yellow: '黄色', green: '绿色', blue: '蓝色', red: '红色' }
-
-function ToolBtn({ label, active, onClick, className, children }: {
-  label: string
-  active?: boolean
-  onClick: () => void
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      data-tip={label}
-      className={cn(TOOLBAR_BTN, 'tip', active && TOOLBAR_ON, className)}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  )
 }
 
 /** 检测 TipTap 富文本模式无法无损往返的 Markdown/内联 HTML 语法 */
@@ -87,6 +55,7 @@ export function MdEditorPage() {
   const navigate = useNavigate()
   const toast = useUi((s) => s.toast)
   const [existing, setExisting] = useState<Doc | null>(null)
+  const readerAnnotations = useAnnotations(existing?.hash)
   const [title, setTitle] = useState('')
   useDocumentPrintTitle(title || existing?.title)
   const [ready, setReady] = useState(false)
@@ -246,6 +215,8 @@ export function MdEditorPage() {
       InlineMath,
       MathBlock,
       EditorFindExtension,
+      ReaderHighlights,
+      OrderedListEditing,
       EditorFocusExtension.configure({ scrollRef: bodyScrollRef }),
       // 图片走 data URL 存进正文：本地优先、导出/同步都自带，不依赖图床
       Image.configure({ inline: false, allowBase64: true }),
@@ -332,6 +303,11 @@ export function MdEditorPage() {
       setDirty(false)
     }
   }, [ready, editor, contentSeed])
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || sourceMode) return
+    editor.commands.setReaderHighlights(readerAnnotations)
+  }, [editor, ready, contentSeed, readerAnnotations, sourceMode])
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
@@ -574,7 +550,7 @@ export function MdEditorPage() {
         <button
           aria-label="返回文档库"
           onClick={() => guardNavigation(() => navigate('/docs'))}
-          className="grid place-items-center w-10 h-10 rounded-[12px] text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
+          className="grid place-items-center w-10 h-10 rounded-md text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
         >
           <ArrowLeft size={19} />
         </button>
@@ -582,10 +558,10 @@ export function MdEditorPage() {
           value={title}
           onChange={(e) => { editSeqRef.current += 1; dirtyRef.current = true; titleRef.current = e.target.value; setTitle(e.target.value); setDirty(true) }}
           placeholder="文档标题"
-          className="flex-1 min-w-0 bg-transparent outline-none text-[15px] font-semibold"
+          className="flex-1 min-w-0 bg-transparent outline-none text-base font-semibold"
         />
         <span
-          className={cn('text-[11px] sm:text-[11.5px] tabular-nums shrink-0', dirty ? 'text-p1' : 'text-on-surface-2')}
+          className={cn('text-xs sm:text-xs tabular-nums shrink-0', dirty ? 'text-p1' : 'text-on-surface-2')}
           aria-live="polite"
         >
           {saving ? '保存中…' : saveFailed ? '保存失败' : dirty ? '已编辑' : existing ? '已保存' : '新文档'}
@@ -604,7 +580,7 @@ export function MdEditorPage() {
             })()
           }}
         >
-          <Eye size={14} /> <span className="hidden sm:inline">阅读</span>
+          <Eye size={16} /> <span className="hidden sm:inline">阅读</span>
         </Button>
         <Button
           size="sm"
@@ -615,7 +591,7 @@ export function MdEditorPage() {
             void shareMarkdown(title, md).then((msg) => { if (msg) toast(msg) }).catch(() => toast('分享失败，请重试'))
           }}
         >
-          <Share2 size={14} /> <span className="hidden sm:inline">分享</span>
+          <Share2 size={16} /> <span className="hidden sm:inline">分享</span>
         </Button>
       </header>
 
@@ -623,7 +599,7 @@ export function MdEditorPage() {
       {ready && lossyNotice && sourceMode && (
         <div
           role="status"
-          className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-6 py-2 bg-surface-2 border-b border-outline/70 text-[12px] text-on-surface-2"
+          className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-6 py-2 bg-surface-2 border-b border-outline/70 text-xs text-on-surface-2"
         >
           <span className="flex-1 min-w-0">
             检测到内联 HTML / 脚注 / 引用链接等语法，已自动以源码模式打开以保留原格式（未编辑不会覆盖原文件）。
@@ -639,7 +615,7 @@ export function MdEditorPage() {
       {ready && draftCandidate && (
         <div
           role="status"
-          className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-6 py-2 bg-primary-soft/60 border-b border-outline/70 text-[12.5px]"
+          className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-6 py-2 bg-primary-soft/60 border-b border-outline/70 text-caption"
         >
           <span className="text-on-surface flex-1 min-w-0 truncate">
             发现 {formatDraftTime(draftCandidate.savedAt)} 的未保存本地草稿
@@ -654,143 +630,37 @@ export function MdEditorPage() {
 
       {/* 工具栏 */}
       {editor && (
-        <div className="max-md:order-last shrink-0 flex flex-col bg-surface border-outline/60 max-md:border-t md:border-b" role="toolbar" aria-label="文档编辑工具">
-          <div className="flex items-center gap-0.5 px-3 py-1 md:px-4 md:py-1 overflow-x-auto lg:overflow-visible lg:justify-center md:w-full">
-            {!sourceMode && (
-              <>
-                <ToolBtn label="撤销" onClick={() => editor.chain().focus().undo().run()}><Undo2 size={14} /></ToolBtn>
-                <ToolBtn label="重做" className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().redo().run()}><Redo2 size={14} /></ToolBtn>
-                <span aria-hidden className="hidden md:block w-px h-3.5 bg-outline/60 mx-1 shrink-0" />
-                <SelectMenu ariaLabel="段落格式" title="段落格式"
-                  value={marks?.heading ?? 'paragraph'}
-                  options={[{ value: 'paragraph', label: '正文' }, ...[1, 2, 3, 4, 5, 6].map(level => ({ value: String(level), label: `${level} 级标题` }))]}
-                  triggerClassName="h-11 md:h-7 shrink-0 border-transparent bg-transparent px-2 md:px-1.5 md:text-[12px] md:rounded-[7px]"
-                  onChange={(value) => {
-                    const chain = editor.chain().focus()
-                    if (value === 'paragraph') chain.setParagraph().run()
-                    else chain.setHeading({ level: Number(value) as 1 | 2 | 3 | 4 | 5 | 6 }).run()
-                  }}
-                />
-                <ToolBtn label="加粗" active={marks?.bold} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={14} /></ToolBtn>
-                <ToolBtn label="斜体" active={marks?.italic} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={14} /></ToolBtn>
-                <ToolBtn label="删除线" active={marks?.strike} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={14} /></ToolBtn>
-                <ToolBtn label="高亮（黄色）" active={marks?.highlight} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().toggleMark('hl', { color: 'yellow' }).run()}><Highlighter size={14} /></ToolBtn>
-                <span aria-hidden className="hidden md:block w-px h-3.5 bg-outline/60 mx-1 shrink-0" />
-                <ToolBtn label="无序列表" active={marks?.bulletList} onClick={() => editor.chain().focus().toggleBulletList().run()}><List size={14} /></ToolBtn>
-                <ToolBtn label="有序列表" active={marks?.orderedList} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().toggleOrderedList().run()}><ListOrdered size={14} /></ToolBtn>
-                <ToolBtn label="待办清单" active={marks?.taskList} onClick={() => editor.chain().focus().toggleTaskList().run()}><CheckSquare size={14} /></ToolBtn>
-                <ToolBtn label="引用" active={marks?.blockquote} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().toggleBlockquote().run()}><Quote size={14} /></ToolBtn>
-                <ToolBtn label="代码块" active={marks?.codeBlock} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().toggleCodeBlock().run()}><Code size={14} /></ToolBtn>
-                <ToolBtn label="插入表格 (3×3)" active={marks?.inTable} className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().insertGfmTable({ rows: 3, cols: 3 }).run()}><Table2 size={14} /></ToolBtn>
-                <ToolBtn label="行内公式 ($...$)" className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().insertInlineMath('').run()}><span className="text-[12px] font-mono font-semibold">$</span></ToolBtn>
-                <ToolBtn label="公式块 ($$...$$)" className={cn(!moreTools && 'max-md:hidden')} onClick={() => editor.chain().focus().insertMathBlock('').run()}><Sigma size={14} /></ToolBtn>
-                <ToolBtn label="插入图片（也可直接粘贴或拖入）" className={cn(!moreTools && 'max-md:hidden')} onClick={() => imageInputRef.current?.click()}><ImagePlus size={14} /></ToolBtn>
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files?.length) void insertImages(Array.from(e.target.files))
-                    e.target.value = ''
-                  }}
-                />
-                <span aria-hidden className="hidden md:block w-px h-3.5 bg-outline/60 mx-1 shrink-0" />
-              </>
-            )}
-            {!sourceMode && (
-              <button type="button" aria-label="更多编辑工具" aria-expanded={moreTools} onMouseDown={(e) => e.preventDefault()} onClick={() => setMoreTools((value) => !value)} className={cn(TOOLBAR_BTN, 'md:hidden', moreTools && TOOLBAR_ON)}>
-                <MoreHorizontal size={19} />
-              </button>
-            )}
-            <div className={cn('items-center gap-0.5 shrink-0', (moreTools || sourceMode) ? 'flex' : 'hidden md:flex')}>
-              {saveFailed && <ToolBtn label="重试保存" onClick={() => void save()}><Save size={14} /></ToolBtn>}
-
-              <ToolBtn label="查找与替换 (Ctrl+F / Ctrl+H)" active={findReplace.open} onClick={() => findReplace.openFind(true)}>
-                <Search size={14} />
-              </ToolBtn>
-              <ToolBtn label={outlineOpen ? '收起实时大纲' : '展开实时大纲'} active={outlineOpen} onClick={() => setOutlineOpen((v) => !v)}>
-                <ListTree size={14} />
-              </ToolBtn>
-              {!sourceMode && (
-                <>
-                  <ToolBtn label={focusMode ? '关闭专注模式' : '专注模式（突出当前段）'} active={focusMode} onClick={() => setFocusMode((v) => !v)}>
-                    <Focus size={14} />
-                  </ToolBtn>
-                  <button
-                    type="button"
-                    aria-label={typewriterMode ? '关闭打字机居中' : '打字机模式（光标行居中）'}
-                    title="打字机模式（光标保持在屏幕中部）"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setTypewriterMode((v) => !v)}
-                    className={cn(
-                      'h-11 md:h-7 px-2 md:px-1.5 rounded-[8px] md:rounded-[7px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                      typewriterMode ? 'bg-primary-soft text-primary' : 'text-on-surface-2 hover:bg-surface-3 hover:text-on-surface',
-                    )}
-                  >
-                    打字机
-                  </button>
-                </>
-              )}
-              <ToolBtn label="切换源码模式" active={sourceMode} onClick={toggleSourceMode}>
-                <Code2 size={14} />
-              </ToolBtn>
-              <div className="hidden md:block">
-                <SelectMenu
-                  ariaLabel="编辑区宽度"
-                  title="编辑区版心宽度"
-                  value={
-                    editorWidthPct <= 68 ? '62'
-                    : editorWidthPct <= 86 ? '80'
-                    : editorWidthPct < 98 ? '92'
-                    : '100'
-                  }
-                  options={[
-                    { value: '62', label: '窄栏 62%' },
-                    { value: '80', label: '标准 80%' },
-                    { value: '92', label: '宽敞 92%' },
-                    { value: '100', label: '铺满 100%' },
-                  ]}
-                  triggerClassName="h-7 shrink-0 border-transparent bg-transparent px-1.5 text-[12px] rounded-[7px]"
-                  onChange={(v) => {
-                    const pct = Number(v)
-                    setEditorWidthPct(pct)
-                    try { localStorage.setItem('ws-md-editor-width', String(pct)) } catch { /* ignore */ }
-                    if (existing?.hash) {
-                      void getPosition(existing.hash).then((pos) => {
-                        const base = pos?.settings ?? DEFAULT_SETTINGS
-                        return saveDocSettings(existing.hash, { ...base, widthPct: pct })
-                      })
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {!sourceMode && marks?.inTable && (
-            <div
-              role="group"
-              aria-label="表格操作"
-              className="flex items-center gap-1 px-3 py-1 border-t border-outline/40 bg-surface-2/50 text-xs overflow-x-auto md:w-full md:justify-center"
-              onMouseDown={(e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
-            >
-              {([
-                ['退出表格', 'exitGfmTable'],
-                ['上方插行', 'addTableRowBefore'], ['下方插行', 'addTableRowAfter'], ['删除行', 'deleteTableRow'],
-                ['左侧插列', 'addTableColumnBefore'], ['右侧插列', 'addTableColumnAfter'], ['删除列', 'deleteTableColumn'],
-                ['删除表格', 'deleteGfmTable'],
-              ] as const).map(([label, command]) => (
-                <button key={command} type="button" onClick={() => editor.chain().focus()[command]().run()}
-                  className={cn('h-11 min-w-11 md:h-7 md:min-w-0 shrink-0 whitespace-nowrap px-2 rounded-lg cursor-pointer hover:bg-surface-3',
-                    command === 'deleteGfmTable' && 'text-danger hover:bg-danger/10')}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <MdEditorToolbar
+          editor={editor}
+          marks={marks}
+          sourceMode={sourceMode}
+          moreTools={moreTools}
+          onToggleMoreTools={() => setMoreTools((value) => !value)}
+          saveFailed={saveFailed}
+          onSave={() => void save()}
+          findOpen={findReplace.open}
+          onOpenFind={() => findReplace.openFind(true)}
+          outlineOpen={outlineOpen}
+          onToggleOutline={() => setOutlineOpen((v) => !v)}
+          focusMode={focusMode}
+          onToggleFocus={() => setFocusMode((v) => !v)}
+          typewriterMode={typewriterMode}
+          onToggleTypewriter={() => setTypewriterMode((v) => !v)}
+          onToggleSourceMode={toggleSourceMode}
+          editorWidthPct={editorWidthPct}
+          onChangeWidthPct={(pct) => {
+            setEditorWidthPct(pct)
+            try { localStorage.setItem('ws-md-editor-width', String(pct)) } catch { /* ignore */ }
+            if (existing?.hash) {
+              void getPosition(existing.hash).then((pos) => {
+                const base = pos?.settings ?? DEFAULT_SETTINGS
+                return saveDocSettings(existing.hash, { ...base, widthPct: pct })
+              })
+            }
+          }}
+          imageInputRef={imageInputRef}
+          onInsertImages={(files) => void insertImages(files)}
+        />
       )}
 
       <EditorFindReplaceBar
@@ -814,51 +684,7 @@ export function MdEditorPage() {
       />
 
       {/* 选中文字后的浮条：四色高亮 + 转任务 */}
-      {editor && !sourceMode && (
-        <BubbleMenu
-          editor={editor}
-          options={{ placement: 'top', offset: 8 }}
-          shouldShow={({ state }) => {
-            const { from, to } = state.selection
-            return from !== to && state.doc.textBetween(from, to, '\n').trim().length > 0
-          }}
-        >
-          <div className="pop flex items-center gap-1 p-1.5" style={{ animation: 'scale-in var(--dur-1) var(--ease-emph)' }}>
-            {HL_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={`高亮：${HL_LABEL[c]}`}
-                title={`高亮：${HL_LABEL[c]}`}
-                data-tip={`${HL_LABEL[c]}高亮`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => editor.chain().focus().toggleMark('hl', { color: c }).run()}
-                className={`tip w-7 h-7 rounded-full hl-${c} border border-outline/60 hover:scale-110 transition-transform cursor-pointer`}
-              />
-            ))}
-            <span className="w-px h-5 bg-outline mx-1" />
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                const { from, to } = editor.state.selection
-                const text = editor.state.doc.textBetween(from, to, '\n').trim()
-                if (!text) return
-                const taskTitle = text.split('\n')[0].slice(0, 60)
-                void addTask({
-                  title: taskTitle,
-                  tier: 'anytime',
-                  tags: ['文档'],
-                  notes: `来自文档《${title.trim() || '无标题文档'}》：\n${text}`,
-                }).then(() => toast('已转为任务'))
-              }}
-              className="inline-flex items-center gap-1.5 h-7 px-2 rounded-lg text-[12px] text-primary hover:bg-primary-soft cursor-pointer"
-            >
-              <ListPlus size={14} /> 转任务
-            </button>
-          </div>
-        </BubbleMenu>
-      )}
+      {editor && !sourceMode && <MdEditorBubbleMenu editor={editor} title={title} toast={toast} />}
 
       {/* 编辑区：可选实时大纲 + 全屏书写 */}
       <div className="flex-1 flex min-h-0">
@@ -905,7 +731,7 @@ export function MdEditorPage() {
                   aria-label="Markdown 源码编辑器"
                   placeholder="在此直接编辑 Markdown 源码…"
                   spellCheck={false}
-                  className="w-full min-h-[65dvh] bg-transparent font-mono text-[13.5px] leading-[1.75] text-on-surface outline-none resize-none"
+                  className="w-full min-h-[65dvh] bg-transparent font-mono text-caption leading-[1.75] text-on-surface outline-none resize-none"
                 />
               ) : (
                 <>
@@ -922,56 +748,30 @@ export function MdEditorPage() {
                 </>
               )
             ) : (
-              <p className="text-[13px] text-on-surface-2">载入中…</p>
+              <p className="text-caption text-on-surface-2">载入中…</p>
             )}
           </div>
         </div>
       </div>
       <MarkdownWordCount markdown={countMarkdown} />
 
-      <Dialog
+      <MdLeaveConfirmDialog
         open={leaveOpen}
-        onOpenChange={(open) => {
-          if (!open) closeLeave()
+        saving={saving}
+        onClose={closeLeave}
+        onDiscard={() => {
+          clearMdDraft(draftKey)
+          dirtyRef.current = false
+          setDirty(false)
+          proceedLeave()
         }}
-        title="有未保存的修改"
-        description="离开当前文档前，是否先保存你的更改？"
-      >
-        <div className="flex flex-wrap justify-end gap-2 mt-4">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={closeLeave}
-          >
-            继续编辑
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => {
-              clearMdDraft(draftKey)
-              dirtyRef.current = false
-              setDirty(false)
-              proceedLeave()
-            }}
-          >
-            放弃修改
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={saving}
-            onClick={() => {
-              void (async () => {
-                const ok = await save({ navigateOnCreate: false })
-                if (ok && !dirtyRef.current) proceedLeave()
-              })()
-            }}
-          >
-            {saving ? '保存中…' : '保存并离开'}
-          </Button>
-        </div>
-      </Dialog>
+        onSaveAndLeave={() => {
+          void (async () => {
+            const ok = await save({ navigateOnCreate: false })
+            if (ok && !dirtyRef.current) proceedLeave()
+          })()
+        }}
+      />
     </div>
   )
 }

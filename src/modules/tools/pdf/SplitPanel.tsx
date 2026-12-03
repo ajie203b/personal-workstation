@@ -91,13 +91,13 @@ export function SplitPanel() {
       desc="页码表达式支持 1-3、5、8-（到末页）、-4（从头开始）；结果去重保序，越界会报错。"
     >
       {file ? (
-        <div className="flex items-center gap-2 rounded-[12px] border border-outline bg-surface-2 px-3 py-2">
-          <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-primary-soft text-primary shrink-0">
+        <div className="flex items-center gap-2 rounded-md border border-outline bg-surface-2 px-3 py-2">
+          <span className="grid place-items-center w-8 h-8 rounded-sm bg-primary-soft text-primary shrink-0">
             <FileText size={15} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] leading-5 truncate">{file.name}</p>
-            <p className="text-[11px] text-on-surface-2">{total ? `共 ${total} 页` : '读取页数中…'}</p>
+            <p className="text-caption leading-5 truncate">{file.name}</p>
+            <p className="text-xs text-on-surface-2">{total ? `共 ${total} 页` : '读取页数中…'}</p>
           </div>
           <Button variant="ghost" size="icon" onClick={() => setFile(null)} aria-label="移除">
             <X size={16} />
@@ -140,7 +140,7 @@ export function SplitPanel() {
           />
         </Field>
       )}
-      <p className="text-[11px] text-on-surface-2 leading-relaxed">
+      <p className="text-xs text-on-surface-2 leading-relaxed">
         {mode === 'extract' && '把选中的页合成一份新 PDF。'}
         {mode === 'groups' && '分号分段，每段出一份 PDF；多份结果打包 zip。'}
         {mode === 'per-page' && '按固定页数切开；多份结果打包 zip。'}

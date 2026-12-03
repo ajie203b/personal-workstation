@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
+  CalendarPlus,
   Camera,
   ClipboardCopy,
   Copy,
   FilePlus2,
   FileText,
+  Globe,
   ImagePlus,
   ListTodo,
   Loader2,
+  Mail,
+  Phone,
   RefreshCw,
   Search,
+  Sigma,
   X,
 } from 'lucide-react'
 import { IconToolOcr } from '@/shared/icons'
@@ -22,8 +27,9 @@ import { Segmented } from '@/shared/ui/Segmented'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
+import { openExternal } from '@/lib/links'
 import { importDoc } from '@/db/docs'
-import { addTask } from '@/db/tasks'
+import { createTaskFromText } from '@/lib/createTaskFromText'
 import {
   LOW_CONFIDENCE,
   formatOcrLines,
@@ -33,6 +39,9 @@ import {
 import type { OcrLine, OcrProgress } from './ocrEngine'
 import { recognizePixelsOnSharedWorker } from './ocrClient'
 import { takePendingOcrFiles } from './ocrHandoff'
+import { extractOcrEntities, splitOcrEntitySegments, type OcrEntityKind } from './ocrEntities'
+
+const LazyMathView = lazy(() => import('../mathnotes/MathView').then((m) => ({ default: m.MathView })))
 
 /** 送进 Worker 的像素与尺寸 */
 interface RgbaImage {
@@ -139,17 +148,17 @@ function OcrProgressBar({
         label={label}
       />
       <div className="flex items-center gap-3">
-        <Loader2 size={15} className="animate-spin text-primary shrink-0" />
+        <Loader2 size={16} className="animate-spin text-primary shrink-0" />
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-[13px] font-medium">{label}…</p>
-            <p className="text-[11.5px] text-on-surface-2 tabular-nums">
+            <p className="text-caption font-medium">{label}…</p>
+            <p className="text-xs text-on-surface-2 tabular-nums">
               {progress.ratio < 0 ? '下载中' : `${percent}%`}
             </p>
           </div>
         </div>
         <Button onClick={onCancel} variant="outline" size="sm" className="h-8 px-3 shrink-0">
-          <X size={14} /> 取消
+          <X size={16} /> 取消
         </Button>
       </div>
     </section>
@@ -179,6 +188,11 @@ export function OcrPage() {
   const [queuePos, setQueuePos] = useState<{ current: number; total: number } | null>(null)
   const [error, setError] = useState('')
   const [savingTask, setSavingTask] = useState(false)
+  const [resultView, setResultView] = useState<'edit' | 'live'>('edit')
+  const [formulaBusy, setFormulaBusy] = useState(false)
+  const [formulaStatus, setFormulaStatus] = useState('')
+  const [formulaLatex, setFormulaLatex] = useState('')
+  const [formulaError, setFormulaError] = useState('')
 
   const saveDocBtn = useAsyncButton({ successHoldMs: 900 })
 
@@ -382,13 +396,11 @@ export function OcrPage() {
     }
   }
 
-  /** 转任务：标题取前 30 字 */
   const doAddTask = async () => {
     if (!text.trim() || savingTask) return
     setSavingTask(true)
     try {
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 30)
-      await addTask({ title, tier: 'today', notes: text })
+      await createTaskFromText(text, { tier: 'today', notes: text })
       toast('已转为任务')
     } catch (e) {
       toast(e instanceof Error ? e.message : '转任务失败')
@@ -396,6 +408,134 @@ export function OcrPage() {
       setSavingTask(false)
     }
   }
+
+  /** 实况文本实体点击处理：点日期直连 NLP 建任务，点电话/邮箱复制，点链接打开 */
+  const onEntityClick = async (kind: OcrEntityKind, value: string) => {
+    if (kind === 'date') {
+      if (savingTask) return
+      setSavingTask(true)
+      try {
+        const headline = text
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line.length >= 2 && !line.includes(value))
+          ?? text.split(/\r?\n/).find((line) => line.includes(value))
+          ?? ''
+        const combined = headline.includes(value) ? headline : `${value} ${headline}`.trim()
+        await createTaskFromText(combined, { tier: 'today', notes: text })
+        toast(`已按「${value}」创建任务`)
+      } catch {
+        toast('创建任务失败')
+      } finally {
+        setSavingTask(false)
+      }
+      return
+    }
+    if (kind === 'url') {
+      openExternal(value)
+      return
+    }
+    try {
+      await copyText(value)
+      toast(kind === 'phone' ? `已复制号码：${value}` : `已复制邮箱：${value}`)
+    } catch {
+      toast('复制失败')
+    }
+  }
+
+  /** 复用手写计算的公式识别引擎（Pix2Text MFR 1.5 / 可选云端增强）识别当前整图或选中框中的数学公式 */
+  const doRecognizeFormula = async () => {
+    const page = pages[activePageIdx]
+    if (!page || formulaBusy) return
+    setFormulaBusy(true)
+    setFormulaError('')
+    setFormulaStatus('正在准备公式识别引擎…')
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image()
+        el.onload = () => resolve(el)
+        el.onerror = () => reject(new Error('无法读取当前图片'))
+        el.src = page.objectUrl
+      })
+      let sx = 0
+      let sy = 0
+      let sw = img.naturalWidth
+      let sh = img.naturalHeight
+      const selected = selectedBoxIdx != null ? page.lines[selectedBoxIdx] : undefined
+      if (selected && page.width > 0 && page.height > 0) {
+        const scaleX = img.naturalWidth / page.width
+        const scaleY = img.naturalHeight / page.height
+        const xs = selected.box.map((p) => p.x * scaleX)
+        const ys = selected.box.map((p) => p.y * scaleY)
+        const pad = 12
+        sx = Math.max(0, Math.floor(Math.min(...xs) - pad))
+        sy = Math.max(0, Math.floor(Math.min(...ys) - pad))
+        sw = Math.max(8, Math.min(img.naturalWidth - sx, Math.ceil(Math.max(...xs) + pad) - sx))
+        sh = Math.max(8, Math.min(img.naturalHeight - sy, Math.ceil(Math.max(...ys) + pad) - sy))
+      }
+      const canvas = document.createElement('canvas')
+      const maxDim = 960
+      const ratio = Math.min(1, maxDim / Math.max(sw, sh))
+      canvas.width = Math.max(8, Math.round(sw * ratio))
+      canvas.height = Math.max(8, Math.round(sh * ratio))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('画布上下文不可用')
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+
+      const [{ rgbaToGrayImage }, { acquireSharedMathEngine, releaseSharedMathEngine }, { isRemoteFormulaReady, loadRemoteFormulaConfig, recognizeFormulaRemotely }] =
+        await Promise.all([
+          import('../mathnotes/preprocess'),
+          import('../mathnotes/mathEngine'),
+          import('../mathnotes/remoteFormula'),
+        ])
+      const gray = rgbaToGrayImage(imageData.data, imageData.width, imageData.height)
+      const remoteCfg = loadRemoteFormulaConfig()
+      let latex = ''
+
+      if (remoteCfg.mode === 'cloud' && isRemoteFormulaReady(remoteCfg)) {
+        setFormulaStatus('正在云端识别数学公式…')
+        try {
+          const remoteOut = await recognizeFormulaRemotely(gray, remoteCfg)
+          latex = remoteOut.latex
+        } catch {
+          // 云端失败自动回退本地共享引擎
+        }
+      }
+
+      if (!latex) {
+        const engine = acquireSharedMathEngine()
+        try {
+          setFormulaStatus('正在本地识别数学公式…')
+          const out = await engine.recognizeImage(gray, (r, file) => {
+            if (r >= 0) setFormulaStatus(`下载公式模型 ${file ? `(${file})` : ''} ${Math.round(r * 100)}%`)
+          })
+          latex = out.latex
+          if (remoteCfg.mode === 'hybrid' && isRemoteFormulaReady(remoteCfg) && (out.confidence < 0.72 || !latex.trim())) {
+            setFormulaStatus('本地置信度偏低，正在云端增强…')
+            try {
+              const enhanced = await recognizeFormulaRemotely(gray, remoteCfg)
+              if (enhanced.latex.trim()) latex = enhanced.latex
+            } catch { /* 保留本地识别结果 */ }
+          }
+        } finally {
+          releaseSharedMathEngine()
+        }
+      }
+
+      if (!latex.trim()) throw new Error('未在所选区域识别到有效数学公式')
+      setFormulaLatex(latex.trim())
+      toast('公式识别完成')
+    } catch (e) {
+      setFormulaError(e instanceof Error ? e.message : '公式识别失败')
+    } finally {
+      setFormulaBusy(false)
+      setFormulaStatus('')
+    }
+  }
+
+  const entities = useMemo(() => extractOcrEntities(text), [text])
+  const liveSegments = useMemo(() => (resultView === 'live' ? splitOcrEntitySegments(text) : []), [resultView, text])
 
   const clearAll = () => {
     cancelActiveRun()
@@ -407,6 +547,9 @@ export function OcrPage() {
     setSearchQuery('')
     setSelectedBoxIdx(null)
     setAppendNext(false)
+    setFormulaLatex('')
+    setFormulaError('')
+    setResultView('edit')
   }
 
   const activePage = pages[activePageIdx] ?? pages[pages.length - 1] ?? null
@@ -427,8 +570,8 @@ export function OcrPage() {
       <header className="flex items-start gap-3.5">
         <ToolIconTile icon={IconToolOcr} />
         <div className="min-w-0">
-          <h1 className="hidden md:block text-[24px] font-bold tracking-[-0.02em] leading-7">本地 OCR</h1>
-          <p className="text-[12.5px] text-on-surface-2 mt-0.5 leading-relaxed">
+          <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">本地 OCR</h1>
+          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">
             拍照 / 截图取文字，支持分栏与表格排版、多图连续识别追加，点框复制、存为文档
           </p>
         </div>
@@ -475,33 +618,33 @@ export function OcrPage() {
             }}
           />
           <Button onClick={() => fileInputRef.current?.click()} variant="primary" className="h-9 px-4" disabled={Boolean(progress)}>
-            <ImagePlus size={15} /> 相册（可多选）
+            <ImagePlus size={16} /> 相册（可多选）
           </Button>
           <Button onClick={() => cameraInputRef.current?.click()} className="h-9 px-4" disabled={Boolean(progress)}>
-            <Camera size={15} /> 拍照
+            <Camera size={16} /> 拍照
           </Button>
           {pages.length > 0 && (
             <>
               <Button onClick={() => appendInputRef.current?.click()} variant="outline" className="h-9 px-3" disabled={Boolean(progress)}>
-                <FilePlus2 size={15} /> 追加图片继续识别
+                <FilePlus2 size={16} /> 追加图片继续识别
               </Button>
               <button
                 type="button"
                 aria-pressed={appendNext}
                 onClick={() => setAppendNext((v) => !v)}
                 className={cn(
-                  'h-9 px-3 rounded-[10px] border text-[12px] cursor-pointer transition-colors',
+                  'h-9 px-3 rounded-sm border text-xs cursor-pointer transition-colors',
                   appendNext ? 'border-primary bg-primary-soft text-primary' : 'border-outline text-on-surface-2',
                 )}
               >
                 粘贴/拍照追加：{appendNext ? '开' : '关'}
               </button>
               <Button onClick={clearAll} variant="ghost" className="h-9 px-3">
-                <X size={15} /> 清除
+                <X size={16} /> 清除
               </Button>
             </>
           )}
-          <p className="hidden md:block text-[11.5px] text-on-surface-2 leading-relaxed">也可以直接 Ctrl+V 粘贴截图</p>
+          <p className="hidden md:block text-xs text-on-surface-2 leading-relaxed">也可以直接 Ctrl+V 粘贴截图</p>
         </div>
       </section>
 
@@ -510,8 +653,8 @@ export function OcrPage() {
       {error && (
         <section className="card p-4 border-danger/40 flex items-center justify-between gap-3 flex-wrap">
           <div className="min-w-0 flex-1">
-            <p role="alert" className="text-[13px] text-danger leading-relaxed">{error}</p>
-            <p className="text-[11.5px] text-on-surface-2 mt-1 leading-relaxed">
+            <p role="alert" className="text-caption text-danger leading-relaxed">{error}</p>
+            <p className="text-xs text-on-surface-2 mt-1 leading-relaxed">
               请检查网络连接或图片是否完整，异常模型缓存会自动清理重拉。
             </p>
           </div>
@@ -526,7 +669,7 @@ export function OcrPage() {
               }}
               className="shrink-0"
             >
-              <RefreshCw size={14} /> 重试识别
+              <RefreshCw size={16} /> 重试识别
             </Button>
           )}
         </section>
@@ -549,7 +692,7 @@ export function OcrPage() {
                       setSelectedBoxIdx(null)
                     }}
                     className={cn(
-                      'shrink-0 h-7 px-2.5 rounded-[8px] border text-[11.5px] cursor-pointer transition-colors',
+                      'shrink-0 h-7 px-2.5 rounded-sm border text-xs cursor-pointer transition-colors',
                       idx === activePageIdx
                         ? 'border-primary bg-primary-soft text-primary font-medium'
                         : 'border-outline bg-surface-2 text-on-surface-2',
@@ -563,24 +706,24 @@ export function OcrPage() {
 
             {activeLines.length > 0 && (
               <div className="relative">
-                <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
+                <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索本图文字，高亮定位框…"
                   aria-label="搜索识别结果"
-                  className="w-full h-8 rounded-[9px] border border-outline bg-surface-2 pl-8 pr-20 text-[12px] outline-none focus:border-primary/60"
+                  className="w-full h-8 rounded-sm border border-outline bg-surface-2 pl-8 pr-20 text-xs outline-none focus:border-primary/60"
                 />
                 {needle && (
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-primary font-medium tabular-nums">
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-primary font-medium tabular-nums">
                     命中 {matchCount} 处
                   </span>
                 )}
               </div>
             )}
 
-            <div className="relative rounded-[10px] overflow-hidden bg-surface-2">
+            <div className="relative rounded-sm overflow-hidden bg-surface-2">
               <img src={activePage.objectUrl} alt="待识别图片" className="block w-full h-auto select-none" draggable={false} />
               {activeLines.length > 0 && (
                 <svg
@@ -615,7 +758,7 @@ export function OcrPage() {
                         strokeWidth={isMatch || isActive ? 3 : 2}
                         strokeLinejoin="round"
                         opacity={isDimmed ? 0.25 : 1}
-                        className="cursor-pointer outline-none transition-[fill,opacity,stroke-width] duration-150 hover:opacity-100 focus-visible:stroke-[3]"
+                        className="cursor-pointer outline-none transition-[fill,opacity,stroke-width] duration-[var(--dur-1)] hover:opacity-100 focus-visible:stroke-[3]"
                         onClick={() => void onBoxClick(line, i)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -631,52 +774,176 @@ export function OcrPage() {
                 </svg>
               )}
             </div>
-            <p className="text-[11px] text-on-surface-2 leading-relaxed px-1">
-              {activeLines.length > 0 ? (
-                <>
-                  点击或键盘聚焦识别框回车复制该行；黄色为低置信度（&lt; 0.75）建议核对
-                  {lowConfidence > 0 && <span className="text-amber-600 dark:text-amber-400"> · {lowConfidence} 行偏低</span>}
-                </>
-              ) : (
-                '识别完成后，文本框会叠加在图上'
-              )}
-            </p>
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+              <p className="text-xs text-on-surface-2 leading-relaxed px-1 min-w-0 flex-1">
+                {activeLines.length > 0 ? (
+                  <>
+                    点框复制该行，或选中公式行后识别 LaTeX；黄色为低置信度（&lt; 0.75）
+                    {lowConfidence > 0 && <span className="text-amber-600 dark:text-amber-400"> · {lowConfidence} 行偏低</span>}
+                  </>
+                ) : (
+                  '识别完成后，文本框会叠加在图上'
+                )}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={formulaBusy || Boolean(progress)}
+                onClick={() => void doRecognizeFormula()}
+                className="shrink-0"
+              >
+                {formulaBusy ? <Loader2 size={16} className="animate-spin" /> : <Sigma size={16} />}
+                {selectedBoxIdx != null ? '识别选中框公式' : '识别整图公式'}
+              </Button>
+            </div>
+            {formulaStatus && <p className="text-xs text-primary px-1">{formulaStatus}</p>}
+            {formulaError && <p role="alert" className="text-xs text-danger px-1">{formulaError}</p>}
+            {formulaLatex && (
+              <div className="rounded-sm border border-primary/25 bg-primary-soft/25 p-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-primary">公式识别结果（共享手写计算引擎）</span>
+                  <button
+                    type="button"
+                    aria-label="关闭公式结果"
+                    onClick={() => setFormulaLatex('')}
+                    className="text-on-surface-2 hover:text-on-surface cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="rounded-sm bg-surface px-3 py-2 overflow-x-auto text-center">
+                  <Suspense fallback={<code className="text-xs font-mono">{formulaLatex}</code>}>
+                    <LazyMathView latex={formulaLatex} display />
+                  </Suspense>
+                </div>
+                <code className="text-xs font-mono text-on-surface-2 break-all select-all">{formulaLatex}</code>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copyText(formulaLatex).then(() => toast('已复制 LaTeX')).catch(() => toast('复制失败'))}
+                  >
+                    <Copy size={16} /> 复制 LaTeX
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      manualEditedRef.current = true
+                      setText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n$$\n${formulaLatex}\n$$` : `$$\n${formulaLatex}\n$$`))
+                      toast('已将公式插入识别正文')
+                    }}
+                  >
+                    插入正文
+                  </Button>
+                </div>
+              </div>
+            )}
           </section>
 
-          {/* 全文编辑 + 排版模式 + 出口 */}
+          {/* 全文编辑 + 排版模式 + 实况文本实体 + 出口 */}
           <section className="card p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
-                <h2 className="text-[13.5px] font-semibold">识别结果</h2>
+                <h2 className="text-caption font-semibold">识别结果</h2>
                 {totalLinesCount > 0 && (
-                  <span className="text-[11px] text-on-surface-2 tabular-nums">
+                  <span className="text-xs text-on-surface-2 tabular-nums">
                     {pages.length > 1 ? `${pages.length} 张 · ` : ''}{totalLinesCount} 行
                   </span>
                 )}
               </div>
-              <Segmented<OcrFormatMode>
-                size="sm"
-                ariaLabel="识别结果排版模式"
-                value={formatMode}
-                onChange={onChangeFormatMode}
-                options={FORMAT_OPTIONS}
-              />
+              <div className="flex items-center gap-2 flex-wrap">
+                {entities.length > 0 && (
+                  <Segmented<'edit' | 'live'>
+                    size="sm"
+                    ariaLabel="文本视图切换"
+                    value={resultView}
+                    onChange={setResultView}
+                    options={[
+                      { value: 'edit', label: '编辑' },
+                      { value: 'live', label: '实况高亮' },
+                    ]}
+                  />
+                )}
+                <Segmented<OcrFormatMode>
+                  size="sm"
+                  ariaLabel="识别结果排版模式"
+                  value={formatMode}
+                  onChange={onChangeFormatMode}
+                  options={FORMAT_OPTIONS}
+                />
+              </div>
             </div>
 
-            <textarea
-              value={text}
-              onChange={(e) => {
-                manualEditedRef.current = true
-                setText(e.target.value)
-              }}
-              rows={14}
-              aria-label="识别结果文本编辑器"
-              placeholder={progress ? '识别中…' : '识别出的文字会出现在这里，可直接编辑'}
-              className="w-full rounded-[12px] border border-outline bg-surface-2 px-3 py-2.5 text-[13px] leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[220px]"
-            />
+            {entities.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" aria-label="识别出的可操作信息">
+                {entities.map((ent) => {
+                  const Icon = ent.kind === 'date' ? CalendarPlus : ent.kind === 'phone' ? Phone : ent.kind === 'email' ? Mail : Globe
+                  const hint = ent.kind === 'date' ? `按「${ent.text}」创建任务` : ent.kind === 'url' ? `打开 ${ent.text}` : `复制 ${ent.text}`
+                  return (
+                    <button
+                      key={`${ent.kind}:${ent.text}`}
+                      type="button"
+                      title={hint}
+                      onClick={() => void onEntityClick(ent.kind, ent.text)}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors cursor-pointer max-w-full',
+                        ent.kind === 'date'
+                          ? 'border-primary/30 bg-primary-soft/60 text-primary hover:bg-primary-soft'
+                          : 'border-outline bg-surface-2 text-on-surface hover:border-primary/40',
+                      )}
+                    >
+                      <Icon size={12} className="shrink-0" aria-hidden />
+                      <span className="truncate">{ent.text}</span>
+                      {ent.kind === 'date' && <span className="text-xs opacity-80 shrink-0">· 建任务</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {resultView === 'live' && entities.length > 0 ? (
+              <div
+                aria-label="实况文本高亮视图"
+                className="w-full rounded-md border border-outline bg-surface-2 px-3 py-2.5 text-caption leading-relaxed min-h-[220px] whitespace-pre-wrap break-words"
+              >
+                {liveSegments.map((seg, idx) =>
+                  seg.kind === 'text' ? (
+                    <span key={idx}>{seg.text}</span>
+                  ) : (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => void onEntityClick(seg.kind, seg.text)}
+                      title={seg.kind === 'date' ? '点击按此时间创建任务' : seg.kind === 'url' ? '点击打开链接' : '点击复制'}
+                      className={cn(
+                        'inline rounded px-1 py-0.5 mx-0.5 underline decoration-dotted underline-offset-2 cursor-pointer transition-colors',
+                        seg.kind === 'date'
+                          ? 'bg-primary-soft/75 text-primary hover:bg-primary-soft font-medium'
+                          : 'bg-surface-3/80 text-on-surface hover:text-primary',
+                      )}
+                    >
+                      {seg.text}
+                    </button>
+                  ),
+                )}
+              </div>
+            ) : (
+              <textarea
+                value={text}
+                onChange={(e) => {
+                  manualEditedRef.current = true
+                  setText(e.target.value)
+                }}
+                rows={14}
+                aria-label="识别结果文本编辑器"
+                placeholder={progress ? '识别中…' : '识别出的文字会出现在这里，可直接编辑'}
+                className="w-full rounded-md border border-outline bg-surface-2 px-3 py-2.5 text-caption leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[220px]"
+              />
+            )}
             <div className="flex items-center gap-2 flex-wrap">
               <Button onClick={() => void doCopyAll()} disabled={!text.trim()} variant="outline" className="h-9 px-4">
-                <Copy size={15} /> 复制全文
+                <Copy size={16} /> 复制全文
               </Button>
               <Button
                 state={saveDocBtn.state}
@@ -685,13 +952,13 @@ export function OcrPage() {
                 variant="primary"
                 className="h-9 px-4"
               >
-                <FileText size={15} /> 存为 MD 文档
+                <FileText size={16} /> 存为 MD 文档
               </Button>
               <Button onClick={() => void doAddTask()} disabled={!text.trim() || savingTask || saveDocBtn.state === 'loading'} variant="outline" className="h-9 px-4">
-                {savingTask ? <Loader2 size={15} className="animate-spin" /> : <ListTodo size={15} />} 转任务
+                {savingTask ? <Loader2 size={16} className="animate-spin" /> : <ListTodo size={16} />} 转任务
               </Button>
             </div>
-            <p className="text-[11px] text-on-surface-2 leading-relaxed">
+            <p className="text-xs text-on-surface-2 leading-relaxed">
               「智能排版」自动分栏并合并自然段折行；「Markdown 表格」对齐多列成表；「转任务」把前 30 字作标题、全文写入备注。
             </p>
           </section>
@@ -707,7 +974,7 @@ export function OcrPage() {
         )
       )}
 
-      <p className="text-[11px] text-on-surface-2 leading-relaxed px-1">
+      <p className="text-xs text-on-surface-2 leading-relaxed px-1">
         识别在本地完成，图片不上传。首次使用需下载模型（约 16MB，缓存在本机），之后离线可用。
       </p>
     </div>

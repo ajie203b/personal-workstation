@@ -22,7 +22,7 @@ export function PdfPageNavigator({ center, numPages, spreadActive = false, curre
     : center >= numPages
 
   return (
-    <div className="pdf-floating-pill absolute bottom-3 left-3 z-10 flex items-center gap-0.5 min-h-11 px-1.5 rounded-full bg-surface border border-outline shadow-sm text-[12px] text-on-surface-2">
+    <div className="pdf-floating-pill absolute bottom-3 left-3 z-10 flex items-center gap-0.5 min-h-11 px-1.5 rounded-full bg-surface border border-outline shadow-sm text-xs text-on-surface-2">
       <button
         type="button"
         aria-label="上一页"
@@ -70,7 +70,7 @@ export function PdfPageNavigator({ center, numPages, spreadActive = false, curre
         onClick={() => scrollToPdfPage(nextTarget)}
         className="grid place-items-center size-11 rounded-full hover:bg-surface-3 disabled:opacity-35 cursor-pointer disabled:cursor-default"
       >
-        <ChevronRight size={14} />
+        <ChevronRight size={16} />
       </button>
     </div>
   )

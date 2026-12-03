@@ -119,4 +119,42 @@ describe('NJUST Word 生成', () => {
     const header = headerName ? await zip2.file(headerName)!.async('string') : ''
     expect(header).toContain('实验报告')
   })
+
+  it('复杂原稿开启自动编号时不叠加旧编号且表题/图题只出现一次', async () => {
+    const blocks: Block[] = [
+      { type: 'heading', level: 1, text: '一、引言' },
+      { type: 'heading', level: 2, text: '1.1 研究背景' },
+      { type: 'heading', level: 3, text: '1.1.1 关键问题' },
+      { type: 'paragraph', inlines: [{ type: 'text', text: '实验对比如下。' }] },
+      {
+        type: 'table',
+        headers: [[{ type: 'text', text: '算法' }], [{ type: 'text', text: '精度' }]],
+        rows: [[[{ type: 'text', text: 'A' }], [{ type: 'text', text: '92%' }]]],
+        caption: '表 1 两种算法对比',
+      },
+      {
+        type: 'image',
+        src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        alt: '收敛曲线',
+        caption: '图 1-1 收敛曲线',
+      },
+    ]
+    const { blob, warnings } = await buildReport({
+      meta,
+      blocks,
+      options: { cover: false, reviewBox: false, headerFooter: false, autoNumberHeadings: true },
+    })
+    expect(warnings).toEqual([])
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const doc = await zip.file('word/document.xml')!.async('string')
+    // 不出现重复编号叠加
+    expect(doc).not.toContain('一、一、')
+    expect(doc).not.toContain('1.1 1.1')
+    expect(doc).not.toContain('1.1.1 1.1.1')
+    // 表题与图题各自只出现一次且去掉了旧序号前缀
+    expect(doc.match(/两种算法对比/g)).toHaveLength(1)
+    expect(doc.match(/收敛曲线/g)).toHaveLength(1)
+    expect(doc).not.toContain('表 1 两种算法对比')
+    expect(doc).not.toContain('图 1-1 收敛曲线')
+  })
 })

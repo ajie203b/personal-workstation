@@ -1,130 +1,88 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router'
-import { ArrowUpRight, RotateCcw } from 'lucide-react'
+import { useMemo, type DragEvent } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { ArrowUpRight } from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { arraySwap, rectSwappingStrategy } from '@dnd-kit/sortable'
 import { db } from '@/db/db'
 import { IntelligenceCard } from '@/modules/intelligence/IntelligenceCard'
-import { useFanqie } from '@/stores/fanqie'
+import { privateTools } from '@private-tools'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { isNative, isTauri } from '@/lib/native'
-import { DragSort, DragSortItem } from '@/shared/ui/DragSort'
-import { Segmented } from '@/shared/ui/Segmented'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
-import { TOOL_CATALOG, type ToolCategory, type ToolEntry } from './toolCatalog'
-import { orderTools } from './toolOrder'
+import { TOOL_CATALOG, type ToolEntry } from './toolCatalog'
+import { orderTools, TOOL_VISITS_KEY } from './toolOrder'
+import { fileToolFor, stageToolFiles, type FileTool } from './toolFileDrop'
+import { setPendingOcrFiles } from './ocr/ocrHandoff'
 
-type FilterCategory = 'all' | ToolCategory
-
-const CATEGORY_OPTIONS: { value: FilterCategory; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'doc', label: '文档' },
-  { value: 'media', label: '媒体' },
-  { value: 'utility', label: '效率' },
-]
+const DROP_TARGETS: Partial<Record<string, FileTool>> = {
+  '/tools/pdf': 'pdf', '/tools/ocr': 'ocr', '/tools/idphoto': 'idphoto',
+}
 
 export function ToolsPage() {
-  const localBooks = useLiveQuery(() => db.fanqieBooks.count(), []) ?? 0
-  const job = useFanqie((s) => s.job)
-  const savedOrder = useLiveQuery(() => db.settings.get('toolOrder'), [])
-  // 拖拽落位先改本地顺序，再后台落库：否则会先弹回旧位置、等 liveQuery 回来才跳过去
-  const [localOrder, setLocalOrder] = useState<string[] | null>(null)
-  const [category, setCategory] = useState<FilterCategory>('all')
+  const privateBadges = privateTools.useToolBadges()
+  const savedVisits = useLiveQuery(() => db.settings.get(TOOL_VISITS_KEY), [])
+  const navigate = useNavigate()
   const nativeClient = isNative() || isTauri()
 
-  const orderedAll = useMemo(
-    () => orderTools(TOOL_CATALOG, localOrder ?? savedOrder?.value),
-    [localOrder, savedOrder?.value],
-  )
-  const tools = useMemo(
-    () => (category === 'all' ? orderedAll : orderedAll.filter((t) => t.category === category)),
-    [orderedAll, category],
-  )
+  const tools = useMemo(() => orderTools(TOOL_CATALOG, savedVisits?.value), [savedVisits?.value])
 
-  useEffect(() => {
-    if (!localOrder) return
-    const saved = Array.isArray(savedOrder?.value) ? (savedOrder.value as string[]) : null
-    if (saved && saved.length === localOrder.length && saved.every((id, i) => id === localOrder[i])) {
-      setLocalOrder(null)
+  const allowDrop = (event: DragEvent) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  const dropFiles = (event: DragEvent, target?: FileTool) => {
+    const files = Array.from(event.dataTransfer.files)
+    if (!files.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    const tool = fileToolFor(files, target)
+    if (!tool) {
+      useUi.getState().toast(target === 'idphoto' ? '证件照一次接收一张图片' : '请拖入同一类型的 PDF 或图片')
+      return
     }
-  }, [savedOrder, localOrder])
-
-  const hasSavedOrder = Boolean(
-    localOrder || (Array.isArray(savedOrder?.value) && savedOrder.value.length > 0),
-  )
-
-  const moveTool = (active: string, over: string) => {
-    const ids = orderedAll.map((t) => t.to)
-    const from = ids.indexOf(active)
-    const to = ids.indexOf(over)
-    if (from < 0 || to < 0) return
-    const next = arraySwap(ids, from, to)
-    setLocalOrder(next)
-    void db.settings.put({ key: 'toolOrder', value: next }).catch(() => {
-      setLocalOrder(null)
-      useUi.getState().toast('排序保存失败，请重试')
-    })
+    if (tool === 'ocr') setPendingOcrFiles(files)
+    else stageToolFiles(tool, files)
+    navigate(tool === 'pdf' ? '/tools/pdf?tool=merge' : `/tools/${tool}`)
   }
-
-  const resetOrder = () => {
-    setLocalOrder(null)
-    void db.settings.delete('toolOrder')
-      .then(() => useUi.getState().toast('已恢复默认排序'))
-      .catch(() => useUi.getState().toast('重置排序失败，请重试'))
-  }
-
-  const fanqieBadge = job?.phase === 'running'
-    ? `下载中 ${job.done}/${job.total}`
-    : job?.phase === 'paused'
-      ? '已暂停'
-      : job?.phase === 'error'
-        ? '下载中断'
-        : localBooks > 0
-          ? `本地 ${localBooks} 本`
-          : undefined
 
   const statusBadgeFor = (t: ToolEntry): { text: string; tone: string } | undefined => {
-    if (t.to === '/tools/fanqie' && fanqieBadge) {
-      const tone = job?.phase === 'error'
-        ? 'bg-danger/12 text-danger'
-        : job?.phase === 'running'
-          ? 'bg-primary-soft text-primary'
-          : 'bg-surface-3/90 text-on-surface-2'
-      return { text: fanqieBadge, tone }
-    }
+    const customBadge = privateBadges[t.to]
+    if (customBadge) return customBadge
     if (t.nativeOnly && !nativeClient) {
       return { text: '仅客户端', tone: 'bg-surface-3/90 text-on-surface-2' }
     }
   }
 
-  const toolCard = (t: ToolEntry, overlay = false) => {
+  const toolCard = (t: ToolEntry) => {
     const badge = statusBadgeFor(t)
     return (
       <Link
         to={t.to}
+        key={t.to}
         draggable={false}
-        tabIndex={overlay ? -1 : undefined}
+        onDrop={DROP_TARGETS[t.to] ? (event) => dropFiles(event, DROP_TARGETS[t.to]) : undefined}
         aria-label={t.title}
         className={cn(
           'tool-list-card flex h-full w-full select-none',
-          'flex-row items-center gap-3 px-3.5 py-3 rounded-[14px] min-h-[68px]',
+          'flex-row items-center gap-3 px-3.5 py-3 rounded-md min-h-[68px]',
           'sm:gap-3.5 sm:px-4 sm:py-3.5 sm:min-h-[82px]',
         )}
       >
         <ToolIconTile icon={t.icon} size="md" />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-[14.5px] font-semibold tracking-[-0.01em] leading-snug text-on-surface">
+            <span className="text-sm font-semibold tracking-[-0.01em] leading-snug text-on-surface">
               {t.title}
             </span>
             {badge && (
-              <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium leading-none', badge.tone)}>
+              <span className={cn('inline-flex rounded-full px-2 py-0.5 text-xs font-medium leading-none', badge.tone)}>
                 {badge.text}
               </span>
             )}
           </span>
-          <span className="mt-0.5 block text-[12px] sm:text-[12.5px] leading-[1.4] text-on-surface-2 line-clamp-2">
+          <span className="mt-0.5 block text-xs sm:text-caption leading-[1.4] text-on-surface-2 line-clamp-2">
             {t.sub}
           </span>
         </span>
@@ -142,63 +100,12 @@ export function ToolsPage() {
       {/* 排行榜独立于目录的分类与排序。 */}
       <IntelligenceCard />
 
-      <section aria-labelledby="tool-directory-heading" data-tool-directory="true" className="flex flex-col gap-3 md:gap-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-baseline gap-2">
-            <h2 id="tool-directory-heading" className="text-[19px] md:text-[22px] font-bold tracking-[-0.025em] leading-tight">
-              小工具
-            </h2>
-            <span className="inline-flex items-center justify-center h-5 min-w-5 px-1.5 rounded-full bg-surface-3/90 text-[11px] font-semibold tabular-nums text-on-surface-2">
-              {tools.length}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              size="sm"
-              touchSized
-              className="tool-category-filter"
-              ariaLabel="按分类筛选工具"
-              value={category}
-              onChange={setCategory}
-              options={CATEGORY_OPTIONS}
-            />
-            <div className="flex items-center gap-2 text-[12px] text-on-surface-2">
-              {hasSavedOrder && (
-                <button
-                  type="button"
-                  onClick={resetOrder}
-                  className="inline-flex min-h-11 items-center gap-1 px-3 rounded-full text-primary bg-primary-soft/60 hover:bg-primary-soft transition-colors cursor-pointer"
-                >
-                  <RotateCcw size={11} aria-hidden /> 重置排序
-                </button>
-              )}
-              <span className="any-pointer-coarse:hidden">拖动排序</span>
-              <span className="hidden any-pointer-coarse:inline">长按拖动排序</span>
-            </div>
-          </div>
+      <section aria-labelledby="tool-directory-heading" data-tool-directory="true" onDragOver={allowDrop} onDrop={dropFiles} className="flex flex-col gap-3 md:gap-3.5">
+        <h2 id="tool-directory-heading" className="text-xl font-bold leading-tight">小工具</h2>
+        <p className="hidden md:block text-sm text-on-surface-2">拖入 PDF 或图片可直接处理。把单张图片拖到证件照卡片可开始制作。</p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 sm:gap-2.5">
+          {tools.map(toolCard)}
         </div>
-
-        <DragSort
-          ids={tools.map((t) => t.to)}
-          strategy={rectSwappingStrategy}
-          onMove={moveTool}
-          renderOverlay={(id) => {
-            const tool = tools.find((t) => t.to === id)
-            return tool ? (
-              <div aria-hidden="true" className="h-full overflow-hidden rounded-[14px] shadow-xl ring-1 ring-primary/25">
-                {toolCard(tool, true)}
-              </div>
-            ) : null
-          }}
-        >
-          <div key={category} className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 sm:gap-2.5 cascade">
-            {tools.map((t) => (
-              <DragSortItem key={t.to} id={t.to} label={t.title} className="w-full min-w-0">
-                {toolCard(t)}
-              </DragSortItem>
-            ))}
-          </div>
-        </DragSort>
       </section>
     </div>
   )

@@ -31,7 +31,7 @@ export function JellySwitch({ checked, onChange, label, className }: Props) {
       aria-label={label}
       onClick={click}
       className={cn(
-        'relative w-11 h-6 rounded-full shrink-0 cursor-pointer transition-colors duration-200 ease-standard',
+        'relative w-11 h-6 rounded-full shrink-0 cursor-pointer transition-colors duration-[var(--dur-2)] ease-standard',
         checked ? 'bg-primary' : 'bg-surface-3 border border-outline',
         className,
       )}

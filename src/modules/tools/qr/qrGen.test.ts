@@ -71,6 +71,24 @@ describe('buildQrOptions', () => {
     expect(g?.colorStops?.[1]?.color).not.toBe('#2C55B8')
   })
 
+  it('支持自定义 Logo 尺寸与描边留白，并按导出像素等比缩放与边界钳制', () => {
+    const custom = buildQrOptions(
+      'hello',
+      { ...baseStyle, logo: 'data:image/png;base64,xxxx', logoSize: 0.26, logoMargin: 8 },
+      1040,
+    )
+    expect(custom.imageOptions?.imageSize).toBeCloseTo(0.26, 5)
+    expect(custom.imageOptions?.margin).toBe(32)
+
+    const clamped = buildQrOptions(
+      'hello',
+      { ...baseStyle, logo: 'data:image/png;base64,xxxx', logoSize: 0.9, logoMargin: 99 },
+      260,
+    )
+    expect(clamped.imageOptions?.imageSize).toBeLessThanOrEqual(0.28)
+    expect(clamped.imageOptions?.margin).toBeLessThanOrEqual(16)
+  })
+
   it('内容经 UTF-8 预编码后进 data', () => {
     const o = buildQrOptions('中文', baseStyle, 280)
     expect(o.data).toBe(toQrByteString('中文'))

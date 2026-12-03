@@ -134,9 +134,9 @@ function AppUpdateDialog() {
       title={`发现新版本 v${update.version}`}
       description={`当前版本 v${update.currentVersion}${sizeText}`}
     >
-      <div className="rounded-[10px] bg-surface-2 p-3 max-h-[40dvh] overflow-y-auto">
-        <p className="text-[12px] font-medium text-on-surface-2 mb-1.5">更新说明</p>
-        <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+      <div className="rounded-sm bg-surface-2 p-3 max-h-[40dvh] overflow-y-auto">
+        <p className="text-xs font-medium text-on-surface-2 mb-1.5">更新说明</p>
+        <p className="text-caption leading-relaxed whitespace-pre-wrap break-words">
           {notes || '本次更新没有附带说明，可在发布页查看详情。'}
         </p>
       </div>
@@ -144,20 +144,20 @@ function AppUpdateDialog() {
       {phase.kind === 'working' && <ProgressBar progress={phase.progress} />}
 
       {phase.kind === 'need-permission' && (
-        <p className="mt-3 text-[12.5px] leading-relaxed text-on-surface-2">
+        <p className="mt-3 text-caption leading-relaxed text-on-surface-2">
           需要允许 Kairos「安装未知应用」。已打开系统设置，开启后返回这里会自动继续；没有反应的话点「继续安装」。
         </p>
       )}
       {phase.kind === 'installer-started' && (
-        <p className="mt-3 text-[12.5px] leading-relaxed text-primary">
+        <p className="mt-3 text-caption leading-relaxed text-primary">
           已打开系统安装器，按提示点「更新 / 安装」即可，数据会保留。
         </p>
       )}
       {phase.kind === 'restarting' && (
-        <p className="mt-3 text-[12.5px] leading-relaxed text-primary">正在安装，完成后会自动重新打开 Kairos…</p>
+        <p className="mt-3 text-caption leading-relaxed text-primary">正在安装，完成后会自动重新打开 Kairos…</p>
       )}
       {phase.kind === 'error' && (
-        <p className="mt-3 text-[12.5px] leading-relaxed text-danger break-words">更新失败：{phase.message}</p>
+        <p className="mt-3 text-caption leading-relaxed text-danger break-words">更新失败：{phase.message}</p>
       )}
 
       <div className="mt-4 flex items-center justify-end gap-2 flex-wrap">
@@ -173,13 +173,13 @@ function AppUpdateDialog() {
         )}
         {phase.kind === 'need-permission' ? (
           <Button size="sm" variant="primary" onClick={() => void start()}>
-            <RotateCw size={14} /> 继续安装
+            <RotateCw size={16} /> 继续安装
           </Button>
         ) : phase.kind === 'installer-started' ? (
           <>
             <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>关闭</Button>
             <Button size="sm" variant="primary" onClick={() => void start()}>
-              <RotateCw size={14} /> 重新打开安装器
+              <RotateCw size={16} /> 重新打开安装器
             </Button>
           </>
         ) : (
@@ -214,12 +214,12 @@ function ProgressBar({ progress }: { progress: InstallProgress | null }) {
           <div className="top-progress-indeterminate h-full w-2/5 rounded-full bg-primary" />
         ) : (
           <div
-            className="h-full w-full origin-left bg-primary transition-transform duration-200 ease-out"
+            className="h-full w-full origin-left bg-primary transition-transform duration-[var(--dur-2)] ease-out"
             style={{ transform: `scaleX(${clamped})` }}
           />
         )}
       </div>
-      <p className="mt-1.5 text-[11.5px] text-on-surface-2 tabular-nums">{label}</p>
+      <p className="mt-1.5 text-xs text-on-surface-2 tabular-nums">{label}</p>
     </div>
   )
 }
@@ -259,9 +259,9 @@ export function AppUpdateCard() {
   return (
     <section className="card relative overflow-hidden p-4">
       <TopProgressLine active={state === 'loading'} label="正在检查软件更新" />
-      <h2 className="text-[14px] font-semibold mb-1.5">软件更新</h2>
+      <h2 className="text-sm font-semibold mb-1.5">软件更新</h2>
       <div className="flex items-center gap-3 flex-wrap">
-        <span className="text-[13px] text-on-surface-2">
+        <span className="text-caption text-on-surface-2">
           当前版本 v{getCurrentAppVersion()} · {platform === 'desktop' ? 'Windows 桌面版' : '安卓 App'}
         </span>
         <Button size="sm" variant="outline" state={state} onClick={() => void doCheck()}>
@@ -270,22 +270,22 @@ export function AppUpdateCard() {
       </div>
 
       {result?.status === 'latest' && (
-        <p className="mt-3 text-[13px] text-on-surface-2">已是最新版（v{result.currentVersion}）</p>
+        <p className="mt-3 text-caption text-on-surface-2">已是最新版（v{result.currentVersion}）</p>
       )}
       {result?.status === 'available' && currentUpdate && (
-        <div className="mt-3 p-3 rounded-[10px] bg-primary-soft flex items-center justify-between gap-2">
-          <p className="text-[13px] font-medium text-primary">发现新版本 v{currentUpdate.version}</p>
+        <div className="mt-3 p-3 rounded-sm bg-primary-soft flex items-center justify-between gap-2">
+          <p className="text-caption font-medium text-primary">发现新版本 v{currentUpdate.version}</p>
           <Button size="sm" variant="primary" onClick={() => setOpen(true)}>查看更新</Button>
         </div>
       )}
       {result?.status === 'error' && (
         <div className="mt-3 flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-[12.5px] text-danger leading-relaxed min-w-0 flex-1">{result.message}</p>
+          <p className="text-caption text-danger leading-relaxed min-w-0 flex-1">{result.message}</p>
           <Button size="sm" variant="ghost" onClick={() => openExternal(RELEASE_PAGE)}>打开发布页</Button>
         </div>
       )}
 
-      <label className="mt-3 flex items-center gap-2 text-[12.5px] text-on-surface-2">
+      <label className="mt-3 flex items-center gap-2 text-caption text-on-surface-2">
         <JellySwitch checked={auto} onChange={toggleAuto} label="启动时自动检查更新" />
         {platform === 'desktop' ? '启动时自动检查更新' : '启动时自动检查更新（每天最多一次）'}
       </label>

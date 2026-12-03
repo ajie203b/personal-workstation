@@ -1,15 +1,48 @@
 fn main() {
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
-            "save_text_file",
-            "save_binary_file",
-            "reveal_saved_file",
-            "local_markdown_pick", "local_markdown_list", "local_markdown_read",
-            "local_markdown_write", "local_markdown_image", "local_document_open_with",
-            "local_markdown_navigate", "local_markdown_linked_folders", "local_markdown_set_linked", "local_markdown_open_linked",
-            "archive_browser", "archive_downloads", "archive_download_read", "archive_download_remove",
-            "archive_download_link", "archive_set_target", "archive_download_save_local", "archive_open_downloads_dir",
+    println!("cargo:rustc-check-cfg=cfg(kairos_private_tools)");
+    println!("cargo:rerun-if-env-changed=KAIROS_PUBLIC_ONLY");
+    let archive_rs = std::path::Path::new("../extensions/private-tools/tauri/archive.rs");
+    let reading_rs = std::path::Path::new("../extensions/private-tools/tauri/reading_source.rs");
+    println!("cargo:rerun-if-changed={}", archive_rs.display());
+    println!("cargo:rerun-if-changed={}", reading_rs.display());
+
+    let public_only = std::env::var("KAIROS_PUBLIC_ONLY").is_ok_and(|v| v == "1");
+    let private_tools = !public_only && archive_rs.exists() && reading_rs.exists();
+    if private_tools {
+        println!("cargo:rustc-cfg=kairos_private_tools");
+    }
+
+    let mut commands = vec![
+        "save_text_file",
+        "save_binary_file",
+        "reveal_saved_file",
+        "local_markdown_pick",
+        "local_markdown_list",
+        "local_markdown_read",
+        "local_markdown_write",
+        "local_markdown_image",
+        "local_document_open_with",
+        "local_markdown_navigate",
+        "local_markdown_linked_folders",
+        "local_markdown_set_linked",
+        "local_markdown_open_linked",
+    ];
+    if private_tools {
+        commands.extend_from_slice(&[
+            "archive_browser",
+            "archive_downloads",
+            "archive_download_read",
+            "archive_download_remove",
+            "archive_download_link",
+            "archive_set_target",
+            "archive_download_save_local",
+            "archive_open_downloads_dir",
             "reading_source_request",
-        ])),
-    ).expect("Kairos 权限清单生成失败");
+        ]);
+    }
+
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&commands)),
+    )
+    .expect("Kairos 权限清单生成失败");
 }

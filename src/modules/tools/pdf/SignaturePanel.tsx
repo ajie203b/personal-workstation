@@ -188,12 +188,12 @@ export function SignaturePanel() {
         <SignaturePad onSave={(d, w, h) => void onSaveSignature(d, w, h)} />
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p className="text-[12px] font-medium text-on-surface-2">签名库</p>
+            <p className="text-xs font-medium text-on-surface-2">签名库</p>
             <input
               ref={uploadRef}
               type="file"
               accept="image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg"
-              className="sr-only"
+              hidden
               onChange={(e) => {
                 const picked = e.target.files?.[0]
                 e.target.value = ''
@@ -206,18 +206,18 @@ export function SignaturePanel() {
               onClick={() => uploadRef.current?.click()}
               className="shrink-0 whitespace-nowrap"
             >
-              <ImagePlus size={14} /> 导入签名 / 公章图
+              <ImagePlus size={16} /> 导入签名 / 公章图
             </Button>
           </div>
           {library.length === 0 ? (
-            <p className="text-[11.5px] text-on-surface-2">还没有签名，先在上面的画板里签一个，或导入 PNG 签名/公章。</p>
+            <p className="text-xs text-on-surface-2">还没有签名，先在上面的画板里签一个，或导入 PNG 签名/公章。</p>
           ) : (
             <ul className="flex flex-wrap gap-2">
               {library.map((row: SignatureRow) => (
                 <li
                   key={row.id}
                   className={cn(
-                    'relative rounded-[10px] border bg-white text-slate-900 p-2 cursor-pointer transition-colors shadow-xs',
+                    'relative rounded-sm border bg-white text-slate-900 p-2 cursor-pointer transition-colors shadow-xs',
                     row.id === activeId ? 'border-primary ring-2 ring-primary/40' : 'border-outline',
                   )}
                   onClick={() => setActiveId(row.id)}
@@ -238,7 +238,7 @@ export function SignaturePanel() {
                       if (activeId === row.id) setActiveId('')
                     }}
                   >
-                    <X size={12} />
+                    <X size={16} />
                   </button>
                 </li>
               ))}
@@ -252,10 +252,10 @@ export function SignaturePanel() {
         desc="选好签名后点页面放置；拖动签名位置或拖右下角缩放，导出时自动处理页面旋转。"
       >
         {file ? (
-          <div className="flex items-center gap-2 rounded-[12px] border border-outline bg-surface-2 px-3 py-2">
+          <div className="flex items-center gap-2 rounded-md border border-outline bg-surface-2 px-3 py-2">
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] leading-5 truncate">{file.name}</p>
-              <p className="text-[11px] text-on-surface-2">
+              <p className="text-caption leading-5 truncate">{file.name}</p>
+              <p className="text-xs text-on-surface-2">
                 {total ? `第 ${pageIndex + 1} / ${total} 页 · 已放置 ${placements.length} 处` : '读取中…'}
               </p>
             </div>
@@ -274,7 +274,7 @@ export function SignaturePanel() {
                 <ChevronLeft size={14} /> 上一页
               </Button>
               <Button size="sm" disabled={pageIndex >= total - 1} onClick={() => setPageIndex((i) => i + 1)}>
-                下一页 <ChevronRight size={14} />
+                下一页 <ChevronRight size={16} />
               </Button>
               <SelectMenu
                 value={String(pageIndex + 1)}
@@ -301,7 +301,7 @@ export function SignaturePanel() {
             {selected && selected.pageIndex === pageIndex && (
               <div className="max-w-xl mx-auto w-full flex flex-col gap-2">
                 <div>
-                  <p className="text-[12px] font-medium text-on-surface-2 mb-1 flex items-center justify-between">
+                  <p className="text-xs font-medium text-on-surface-2 mb-1 flex items-center justify-between">
                     <span>签名大小</span>
                     <span className="text-on-surface tabular-nums">{Math.round(selected.nw * 100)}%</span>
                   </p>
@@ -323,7 +323,7 @@ export function SignaturePanel() {
                 <div className="flex flex-wrap items-center gap-2">
                   {total > 1 && (
                     <Button size="sm" variant="outline" onClick={applySelectedToAllPages}>
-                      <CopyPlus size={13} /> 应用到全部页面
+                      <CopyPlus size={16} /> 应用到全部页面
                     </Button>
                   )}
                   <Button
@@ -334,7 +334,7 @@ export function SignaturePanel() {
                       setSelectedId('')
                     }}
                   >
-                    <Trash2 size={13} /> 移除这枚签名
+                    <Trash2 size={16} /> 移除这枚签名
                   </Button>
                 </div>
               </div>
@@ -426,7 +426,7 @@ function PagePlacer({
   return (
     <div
       ref={wrapRef}
-      className="relative max-w-xl mx-auto w-full select-none rounded-[12px] overflow-hidden border border-outline bg-white"
+      className="relative max-w-xl mx-auto w-full select-none rounded-md overflow-hidden border border-outline bg-white"
       onPointerMove={onPointerMove}
       onPointerUp={() => (dragRef.current = null)}
       onPointerCancel={() => (dragRef.current = null)}
@@ -523,7 +523,7 @@ function PagePlacer({
       })}
 
       {!sig && (
-        <p className="absolute inset-x-0 bottom-0 p-2 text-center text-[11px] text-on-surface-2 bg-surface">
+        <p className="absolute inset-x-0 bottom-0 p-2 text-center text-xs text-on-surface-2 bg-surface">
           先在上面签名并选中，再点页面放置
         </p>
       )}
@@ -688,7 +688,7 @@ function SignaturePad({ onSave }: { onSave: (dataUrl: string, width: number, hei
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="relative rounded-[12px] border border-outline bg-white text-slate-900 overflow-hidden shadow-xs">
+      <div className="relative rounded-md border border-outline bg-white text-slate-900 overflow-hidden shadow-xs">
         <canvas
           ref={canvasRef}
           className="w-full h-[180px] touch-none cursor-crosshair"
@@ -698,7 +698,7 @@ function SignaturePad({ onSave }: { onSave: (dataUrl: string, width: number, hei
           onPointerCancel={onUp}
         />
         <span className="absolute left-3 right-3 bottom-2 border-b border-dashed border-slate-300 pointer-events-none" />
-        <span className="absolute right-3 bottom-2.5 text-[10.5px] text-slate-400 pointer-events-none">签名区</span>
+        <span className="absolute right-3 bottom-2.5 text-xs text-slate-400 pointer-events-none">签名区</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1.5 mr-1" role="group" aria-label="墨水颜色">
@@ -722,16 +722,16 @@ function SignaturePad({ onSave }: { onSave: (dataUrl: string, width: number, hei
           })}
         </div>
         <Button size="sm" variant="outline" onClick={undo} disabled={strokeCount === 0} className="shrink-0 whitespace-nowrap">
-          <Undo2 size={14} /> 撤销
+          <Undo2 size={16} /> 撤销
         </Button>
         <Button size="sm" variant="outline" onClick={clear} disabled={strokeCount === 0} className="shrink-0 whitespace-nowrap">
-          <Eraser size={14} /> 清除
+          <Eraser size={16} /> 清除
         </Button>
         <Button size="sm" variant="primary" onClick={save} className="shrink-0 whitespace-nowrap">
-          <Save size={14} /> 保存签名
+          <Save size={16} /> 保存签名
         </Button>
-        <span className="text-[11px] text-on-surface-2 inline-flex items-center gap-1 w-full sm:w-auto sm:ml-auto">
-          <PenLine size={12} className="shrink-0" /> 快笔画会自动变细，像真笔锋
+        <span className="text-xs text-on-surface-2 inline-flex items-center gap-1 w-full sm:w-auto sm:ml-auto">
+          <PenLine size={16} className="shrink-0" /> 快笔画会自动变细，像真笔锋
         </span>
       </div>
     </div>

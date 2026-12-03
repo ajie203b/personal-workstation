@@ -5,7 +5,7 @@ import { TIERS, TIER_LABEL } from '@/db/db'
 import { sortTasks, updateTask } from '@/db/tasks'
 import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
-import { fmtDate, fmtMonth, isFutureTask, toDateStr } from '@/lib/date'
+import { fmtDate, fmtDue, fmtMonth, isFutureTask, toDateStr } from '@/lib/date'
 import { CheckCircle } from '@/shared/ui/CheckCircle'
 
 interface Props {
@@ -115,22 +115,22 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
           <button aria-label="上个月" onClick={prevMonth} className="grid place-items-center w-8 h-8 rounded-full hover:bg-surface-3 cursor-pointer text-on-surface-2 hover:text-on-surface transition-colors">
             <ChevronLeft size={18} />
           </button>
-          <span className="text-[16px] font-bold tracking-[-0.015em] min-w-[120px] text-center">{monthLabel}</span>
+          <span className="text-base font-bold tracking-[-0.015em] min-w-[120px] text-center">{monthLabel}</span>
           <button aria-label="下个月" onClick={nextMonth} className="grid place-items-center w-8 h-8 rounded-full hover:bg-surface-3 cursor-pointer text-on-surface-2 hover:text-on-surface transition-colors">
-            <ChevronRight size={18} />
+            <ChevronRight size={20} />
           </button>
-          <button onClick={goToday} className="ml-auto text-[12px] font-medium px-3 py-1 rounded-full bg-primary-soft/80 hover:bg-primary-soft text-primary transition-colors cursor-pointer">
+          <button onClick={goToday} className="ml-auto text-xs font-medium px-3 py-1 rounded-full bg-primary-soft/80 hover:bg-primary-soft text-primary transition-colors cursor-pointer">
             今天
           </button>
         </div>
 
         {/* 星期标题 */}
-        <div className="grid grid-cols-7 text-center text-[11px] font-medium text-on-surface-2">
+        <div className="grid grid-cols-7 text-center text-xs font-medium text-on-surface-2">
           {WEEK_LABELS.map((w) => <span key={w} className="py-1">{w}</span>)}
         </div>
 
         {/* 日历网格（接受拖放排期） */}
-        <div className="grid grid-cols-7 gap-px bg-outline/55 rounded-[16px] overflow-hidden border border-outline/70">
+        <div className="grid grid-cols-7 gap-px bg-outline/55 rounded-md overflow-hidden border border-outline/70">
           {grid.map((cell, i) => {
             const key = toDateStr(cell.date)
             const dayTasks = byDate.get(key) ?? []
@@ -150,7 +150,7 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                 )}
               >
                 <span className={cn(
-                  'text-[12px] font-semibold inline-grid place-items-center w-6 h-6 rounded-full tabular-nums',
+                  'text-xs font-semibold inline-grid place-items-center w-6 h-6 rounded-full tabular-nums',
                   isToday ? 'bg-primary-action text-on-primary-action shadow-[0_2px_10px_-2px_var(--primary-glow)]' : '',
                 )}>
                   {cell.date.getDate()}
@@ -166,7 +166,7 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                           style={{ background: t.priority === 0 ? 'var(--p0)' : t.priority === 1 ? 'var(--p1)' : t.priority === 2 ? 'var(--p2)' : 'var(--p3)' }}
                         />
                       ))}
-                      {dayTasks.length > 4 && <span className="text-[8px] text-on-surface-2">+{dayTasks.length - 4}</span>}
+                      {dayTasks.length > 4 && <span className="text-xs text-on-surface-2">+{dayTasks.length - 4}</span>}
                     </div>
                     {/* 大屏：柔和色彩胶囊条 */}
                     <div className="mt-1 hidden sm:flex flex-col gap-0.5 w-full">
@@ -180,7 +180,7 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                           }}
                           onClick={(e) => { e.stopPropagation(); onOpenTask(t.id) }}
                           className={cn(
-                            'text-[10px] leading-[1.35] truncate px-1.5 py-0.5 rounded-[5px] cursor-grab active:cursor-grabbing font-medium',
+                            'text-xs leading-[1.35] truncate px-1.5 py-0.5 rounded-xs cursor-grab active:cursor-grabbing font-medium',
                             t.priority === 0
                               ? 'bg-p0/12 text-p0'
                               : t.priority === 1
@@ -191,7 +191,7 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                           {t.title}
                         </span>
                       ))}
-                      {dayTasks.length > 3 && <span className="text-[9.5px] text-on-surface-2 px-1">+{dayTasks.length - 3}</span>}
+                      {dayTasks.length > 3 && <span className="text-xs text-on-surface-2 px-1">+{dayTasks.length - 3}</span>}
                     </div>
                   </>
                 )}
@@ -203,14 +203,14 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
 
       {/* 议程流 */}
       <div>
-        <h3 className="text-[13px] font-semibold text-on-surface-2 mb-2 px-1">
+        <h3 className="text-caption font-semibold text-on-surface-2 mb-2 px-1">
           {selectedDate ? `${fmtDate(selectedDate)}的任务` : '即将到来'}
         </h3>
         {agenda.length === 0 ? (
           <div className="flex flex-col items-center py-8 text-on-surface-2">
             <Inbox size={24} className="mb-2 opacity-50" />
-            <p className="text-[13px]">没有待办任务</p>
-            <p className="text-[11.5px] mt-1">用上方输入框或右下角加号添加，添加后拖到日期格即可排期</p>
+            <p className="text-caption">没有待办任务</p>
+            <p className="text-xs mt-1">用上方输入框或右下角加号添加，添加后拖到日期格即可排期</p>
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">
@@ -233,18 +233,22 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onOpenTask(t.id) }}
-                    className={cn('block text-left text-[13.5px] truncate w-full cursor-pointer', t.status === 'done' && 'line-through text-on-surface-2')}
+                    className={cn('block text-left text-caption truncate w-full cursor-pointer', t.status === 'done' && 'line-through text-on-surface-2')}
                   >
                     {t.title}
                   </button>
-                  {t.due && <span className="text-[11px] text-on-surface-2">{t.due}</span>}
+                  {t.due && (
+                    <span className={cn('text-xs', fmtDue(t.due, t.dueTime).overdue ? 'text-danger' : 'text-on-surface-2')}>
+                      {fmtDue(t.due, t.dueTime).text}
+                    </span>
+                  )}
                 </span>
                 {t.status !== 'done' && (
                   <CheckCircle checked={false} disabled={isFutureTask(t)} onChange={() => onToggleDone(t)} label="完成任务" />
                 )}
               </div>
             ))}
-            <p className="text-[11px] text-on-surface-2/70 px-1">提示：按住任务拖到上方日期格，可直接改期</p>
+            <p className="text-xs text-on-surface-2/70 px-1">提示：按住任务拖到上方日期格，可直接改期</p>
           </div>
         )}
       </div>
@@ -252,7 +256,7 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
       {/* 未排期池：拖到日历即排期 */}
       {unscheduled.length > 0 && (
         <div>
-          <h3 className="text-[13px] font-semibold text-on-surface-2 mb-2 px-1">未排期（拖到上方日期安排时间）</h3>
+          <h3 className="text-caption font-semibold text-on-surface-2 mb-2 px-1">未排期（拖到上方日期安排时间）</h3>
           <div className="flex flex-wrap gap-1.5">
             {unscheduled.map((t) => (
               <span
@@ -262,10 +266,10 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                   e.dataTransfer.setData('text/task-id', t.id)
                   e.dataTransfer.effectAllowed = 'move'
                 }}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-surface-2 border border-outline text-[12.5px] cursor-grab active:cursor-grabbing select-none hover:border-primary/50 transition-colors"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-surface-2 border border-outline text-caption cursor-grab active:cursor-grabbing select-none hover:border-primary/50 transition-colors"
                 title={`${TIER_LABEL[t.tier as typeof TIERS[number]]} · 拖到日期格排期`}
               >
-                <GripVertical size={12} className="text-on-surface-2/60" />
+                <GripVertical size={16} className="text-on-surface-2/80" />
                 {t.title.slice(0, 18)}
               </span>
             ))}

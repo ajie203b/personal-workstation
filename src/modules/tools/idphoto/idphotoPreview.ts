@@ -11,7 +11,7 @@ export const CHECKERBOARD_STYLE: CSSProperties = {
 }
 
 // 取景预览：裁剪框超出原图时扩展画布，保留完整的裁剪框。
-export function drawFacePreview(canvas: HTMLCanvasElement, image: RgbaImage, crop: CropBox) {
+export function drawFacePreview(canvas: HTMLCanvasElement, image: RgbaImage, crop: CropBox, cutsOffFace = false) {
   const pad = 12
   const minX = Math.min(0, crop.x - pad)
   const minY = Math.min(0, crop.y - pad)
@@ -58,7 +58,7 @@ export function drawFacePreview(canvas: HTMLCanvasElement, image: RgbaImage, cro
   const cw = crop.width * k
   const ch = crop.height * k
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.92)'
+  ctx.strokeStyle = cutsOffFace ? '#ef4444' : 'rgba(255,255,255,0.92)'
   ctx.lineWidth = 2
   ctx.strokeRect(cx, cy, cw, ch)
   ctx.strokeStyle = 'rgba(67,142,219,0.9)'

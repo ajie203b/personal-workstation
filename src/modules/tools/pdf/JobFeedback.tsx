@@ -9,16 +9,16 @@ export function JobFeedback({ busy, progress, error, onCancel }: {
     ? progress.percent / 100
     : null
   return <>
-    {busy && <div className="relative overflow-hidden rounded-[12px] bg-surface-2 p-3 flex flex-col gap-2" role="status">
+    {busy && <div className="relative overflow-hidden rounded-md bg-surface-2 p-3 flex flex-col gap-2" role="status">
       <TopProgressLine active progress={ratio} label="PDF 处理进度" />
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-[12px] tabular-nums">
+        <span className="flex-1 text-xs tabular-nums">
           {progress.label || '准备处理…'}
           {ratio !== null ? ` · ${Math.round(ratio * 100)}%` : ''}
         </span>
         <Button size="sm" onClick={onCancel}>取消处理</Button>
       </div>
     </div>}
-    {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
+    {error && <p role="alert" className="text-xs text-danger break-words">{error}</p>}
   </>
 }

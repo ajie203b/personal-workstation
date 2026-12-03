@@ -22,16 +22,28 @@ export interface QrStyle {
   /** 透明背景（PNG / SVG）；预览仍铺棋盘格提示透明区域 */
   transparentBg?: boolean
   gradient: boolean
-  /** 主色；空字符串 = 跟随当前强调色 --primary */
+  /** 主色；空字符串 = 跟随浅色主题强调色 */
   color: string
   /** 渐变终点色；空字符串 = 从主色自动派生一档亮色 */
   gradientColor: string
   /** 中间 Logo（data URL）；空 = 不加 */
   logo: string | null
+  /** Logo 边长占比（0.12 ~ 0.28，默认 0.20） */
+  logoSize?: number
+  /** Logo 周围留白/描边宽度（以 260px 预览为基准的像素值，0 ~ 16，默认 4） */
+  logoMargin?: number
 }
 
-/** Logo 边长占比上限：0.2 → 面积占比 4%，即使按「面积不超过 20%」的口径也合规 */
-const LOGO_IMAGE_SIZE = 0.2
+/** Logo 边长占比默认值：0.2 → 面积占比 4%，即使按「面积不超过 20%」的口径也合规 */
+export const DEFAULT_LOGO_SIZE = 0.2
+export const MIN_LOGO_SIZE = 0.12
+export const MAX_LOGO_SIZE = 0.28
+export const DEFAULT_LOGO_MARGIN = 4
+export const MAX_LOGO_MARGIN = 16
+
+function clampNum(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v))
+}
 
 /* ---------------- 颜色工具（纯函数） ---------------- */
 
@@ -89,7 +101,7 @@ export function shadeHex(hex: string, amount: number): string {
 
 /** 读当前强调色（--primary）。拿不到时退一个稳的深蓝 */
 export function readPrimaryColor(): string {
-  const v = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim()
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--primary-light').trim()
   return v || '#2C55B8'
 }
 
@@ -122,7 +134,7 @@ export function effectiveErrorCorrection(style: Pick<QrStyle, 'logo' | 'dotType'
 export function buildQrOptions(content: string, style: QrStyle, size: number): Options {
   const base = resolveBaseColor(style)
   // 用户显式选的色原样用（自检会提示扫不出）；自动派生的终点色保底压到可扫亮度
-  const end = style.gradientColor.trim() ? style.gradientColor.trim() : shadeHex(base, 0.22)
+  const end = style.gradientColor.trim() || qrSafeColor(shadeHex(base, 0.22))
   const withLogo = Boolean(style.logo)
   // 圆点型留更宽裕的静区，避免边界码眼与容器边缘贴得太近影响解码
   const quietMargin = Math.max(12, Math.round(size * (style.dotType === 'dots' ? 0.07 : 0.06)))
@@ -155,8 +167,10 @@ export function buildQrOptions(content: string, style: QrStyle, size: number): O
           image: style.logo as string,
           imageOptions: {
             hideBackgroundDots: true,
-            imageSize: LOGO_IMAGE_SIZE,
-            margin: Math.max(2, Math.round(size / 128)),
+            imageSize: clampNum(style.logoSize ?? DEFAULT_LOGO_SIZE, MIN_LOGO_SIZE, MAX_LOGO_SIZE),
+            margin: Math.round(
+              clampNum(style.logoMargin ?? DEFAULT_LOGO_MARGIN, 0, MAX_LOGO_MARGIN) * (size / 260),
+            ),
           },
         }
       : {}),

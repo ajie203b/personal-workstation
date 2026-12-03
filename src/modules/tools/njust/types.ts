@@ -2,7 +2,7 @@
 
 export type Inline =
   | { type: 'text'; text: string; bold?: boolean; italic?: boolean; strike?: boolean; code?: boolean }
-  | { type: 'math'; latex: string }
+  | { type: 'math'; latex: string; omml?: string }
   | { type: 'break' }
 
 export interface ListItem {

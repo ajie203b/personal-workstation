@@ -43,3 +43,10 @@ it('支持等号目标单位换算、复合单位连写及中国市制/常用物
   expect(computeLatex('1MPa→kPa').text).toBe('1000 kPa')
   expect(computeLatex('2.4GHz→MHz').text).toBe('2400 MHz')
 })
+
+it('等号右侧偶发单字母（m/s/g 等）的代数式或手写噪声不误判为单位换算错误', () => {
+  const algebraic = computeLatex('a+b=m')
+  expect(algebraic.kind === 'error' ? algebraic.message : '').not.toContain('单位数值')
+  const noisy = computeLatex('12+?=s')
+  expect(noisy.kind === 'error' ? noisy.message : '').not.toContain('单位数值')
+})

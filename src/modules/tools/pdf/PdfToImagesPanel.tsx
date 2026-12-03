@@ -117,13 +117,13 @@ export function PdfToImagesPanel() {
       progressLabel="PDF 转图片进度"
     >
       {file ? (
-        <div className="flex items-center gap-2 rounded-[12px] border border-outline bg-surface-2 px-3 py-2">
-          <span className="grid place-items-center w-8 h-8 rounded-[9px] bg-primary-soft text-primary shrink-0">
+        <div className="flex items-center gap-2 rounded-md border border-outline bg-surface-2 px-3 py-2">
+          <span className="grid place-items-center w-8 h-8 rounded-sm bg-primary-soft text-primary shrink-0">
             <FileText size={15} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] leading-5 truncate">{file.name}</p>
-            <p className="text-[11px] text-on-surface-2">
+            <p className="text-caption leading-5 truncate">{file.name}</p>
+            <p className="text-xs text-on-surface-2">
               {total ? `共 ${total} 页` : '读取页数中…'}
               {progress ? ` · 已渲 ${progress}` : ''}
             </p>
@@ -148,7 +148,7 @@ export function PdfToImagesPanel() {
           ]}
           ariaLabel="清晰度"
           title="清晰度"
-          triggerClassName="w-36"
+          triggerClassName="w-44 max-w-full"
         />
       </Field>
       <Field label="导出页码"><input aria-label="导出页码" value={expr} disabled={!!progress} onChange={e => setExpr(e.target.value)} placeholder="留空为全部，如 1-3,5" className={FIELD_INPUT} /></Field>
@@ -166,7 +166,7 @@ export function PdfToImagesPanel() {
         />
       </Field>
       {format === 'jpeg' && <Field label="JPEG 质量"><SelectMenu ariaLabel="JPEG 质量" value={quality} onChange={setQuality} options={[{ value: '70', label: '70% · 较小' }, { value: '90', label: '90% · 清晰' }, { value: '100', label: '100% · 最高' }]} /></Field>}
-      <p className="text-[11px] text-on-surface-2 leading-relaxed">
+      <p className="text-xs text-on-surface-2 leading-relaxed">
         300 DPI 较占内存，建议先选一页试效果。超大页面会按设备画布上限适配，避免导出失败。
       </p>
 
@@ -182,13 +182,13 @@ export function PdfToImagesPanel() {
       </fieldset>
       {progress && <Button size="sm" onClick={cancel}>取消导出</Button>}
       <div className="flex items-center gap-2 flex-wrap">
-        <OutputBar make={make} action="导出" disabled={!file || !total || sendingOcr} allowLibrary={false} allowHandoff={false} />
+        <OutputBar make={make} action="导出" disabled={!file || !total || sendingOcr} allowLibrary={false} allowHandoff={false} showProgress={false} />
         <Button
           variant="outline"
           disabled={!file || !total || Boolean(progress) || sendingOcr}
           onClick={() => void sendToOcr()}
         >
-          <ScanText size={15} /> {sendingOcr ? '正在送入 OCR…' : '转图并送入本地 OCR'}
+          <ScanText size={16} /> {sendingOcr ? '正在送入 OCR…' : '转图并送入本地 OCR'}
         </Button>
       </div>
     </Panel>

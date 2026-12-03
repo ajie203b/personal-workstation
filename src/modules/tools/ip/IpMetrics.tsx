@@ -39,8 +39,8 @@ export function IpScoreRing({ value, max, label, tone, compact = false }: {
       aria-valuemin={value === null ? undefined : 0}
     >
       <div className="grid size-full content-center justify-items-center rounded-full bg-surface leading-none">
-        <span className={cn('ip-tone-text font-bold tracking-tight tabular-nums', compact ? 'text-lg' : 'text-4xl sm:text-[40px]')}>{value ?? '—'}</span>
-        {value !== null && <span className={cn('font-medium text-on-surface-2', compact ? 'mt-0.5 text-[10px]' : 'mt-1 text-xs')}>/ {max}</span>}
+        <span className={cn('ip-tone-text font-bold tracking-tight tabular-nums', compact ? 'text-lg' : 'text-4xl sm:text-4xl')}>{value ?? '—'}</span>
+        {value !== null && <span className={cn('font-medium text-on-surface-2', compact ? 'mt-0.5 text-xs' : 'mt-1 text-xs')}>/ {max}</span>}
       </div>
     </div>
   )

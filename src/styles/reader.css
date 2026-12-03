@@ -60,7 +60,7 @@
   --reader-right-w: 328px;
 }
 .reader-panel {
-  transition: width var(--dur-2) var(--ease-standard), opacity var(--dur-1) var(--ease-standard);
+  transition: opacity var(--dur-1) var(--ease-standard);
 }
 .reader-panel[data-reader-panel='left'] {
   max-width: min(420px, 30%);
@@ -156,11 +156,17 @@
   border-radius: 2px;
 }
 
-/* PDF 暗色反色：仅作用于画布，保留批注颜色语义 */
-.pdf-dark canvas {
-  filter: invert(0.92) hue-rotate(180deg) contrast(1.05);
+.pdf-paper { background: #fff; }
+.pdf-paper[data-paper-theme='sepia'] canvas { filter: sepia(0.28) brightness(0.96); }
+.pdf-paper[data-paper-theme='dusk'] canvas { filter: brightness(0.82); }
+.pdf-paper[data-paper-theme='night'] canvas { filter: brightness(0.65); }
+[data-pdf-theme='sepia'] {
+  --surface: #faf5e8;
+  --surface-2: #f3ebdc;
+  --surface-3: #eae0ce;
+  --on-surface: #43382a;
+  --on-surface-2: #675846;
 }
-.pdf-dark .textLayer { opacity: 0.9; }
 
 /* 文本层选区底色关掉：pdf.js 同一行会因字体切换产出互相覆盖的 span（整行一段，其中的拉丁词与标点又单独成段），
    原生 ::selection 在重叠处叠两层就深浅斑驳，标点单独成段处还会断开。

@@ -434,9 +434,9 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
     return (
       <div className="h-full grid place-items-center text-center px-6">
         <div>
-          <p className="text-[15px] font-semibold mb-1.5">{docId ? '文档不存在或已删除' : '加载中…'}</p>
+          <p className="text-base font-semibold mb-1.5">{docId ? '文档不存在或已删除' : '加载中…'}</p>
           {docId && (
-            <button onClick={() => navigate('/docs')} className="text-[13px] text-primary hover:underline cursor-pointer">
+            <button onClick={() => navigate('/docs')} className="text-caption text-primary hover:underline cursor-pointer">
               返回文档库
             </button>
           )}
@@ -456,7 +456,8 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
 
   return (
     <div
-      className="h-full flex flex-col bg-surface"
+      className={cn('h-full flex flex-col bg-surface text-on-surface', doc.kind === 'pdf' && (settings.theme === 'night' || settings.theme === 'dusk') && 'dark')}
+      data-pdf-theme={doc.kind === 'pdf' ? settings.theme : undefined}
       style={{
         viewTransitionName: MORPH_NAME,
         paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -619,7 +620,7 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
           {content && (content.kind !== 'pdf' || numPages > 0) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px]" aria-hidden>
               <div
-                className="h-full origin-left bg-primary/70 transition-transform duration-200 ease-out"
+                className="h-full origin-left bg-primary/70 transition-transform duration-[var(--dur-2)] ease-out"
                 style={{ transform: `scaleX(${progressPct})`, opacity: progressPct > 0.002 ? 1 : 0 }}
               />
             </div>
@@ -717,20 +718,20 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
           {!content && loadFail && (
             <div className="flex-1 grid place-items-center px-6">
               <div className="max-w-sm text-center">
-                <p className="text-[15px] font-semibold">这份文档没能打开</p>
-                <p className="text-[13px] text-on-surface-2 mt-1.5 leading-relaxed">{loadFail}</p>
+                <p className="text-base font-semibold">这份文档没能打开</p>
+                <p className="text-caption text-on-surface-2 mt-1.5 leading-relaxed">{loadFail}</p>
                 <div className="flex items-center justify-center gap-2 mt-4">
                   <button
                     type="button"
                     onClick={() => setReloadTick((n) => n + 1)}
-                    className="h-9 px-4 rounded-[10px] bg-primary text-on-primary text-[13px] font-medium cursor-pointer"
+                    className="h-9 px-4 rounded-sm bg-primary text-on-primary text-caption font-medium cursor-pointer"
                   >
                     重试
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate('/docs')}
-                    className="h-9 px-4 rounded-[10px] border border-outline text-[13px] text-on-surface-2 hover:text-on-surface cursor-pointer"
+                    className="h-9 px-4 rounded-sm border border-outline text-caption text-on-surface-2 hover:text-on-surface cursor-pointer"
                   >
                     返回文档库
                   </button>

@@ -36,7 +36,7 @@ export function SettingsPage() {
 
   return (
     <div className={cn('mx-auto w-full max-w-4xl px-3.5 md:px-8 pt-3 md:pt-6 md:pb-14', section ? 'pb-10' : 'pb-24')}>
-      <h1 className="hidden md:block text-[28px] font-semibold leading-tight tracking-tight mb-5">设置</h1>
+      <h1 className="hidden md:block text-3xl font-semibold leading-tight tracking-tight mb-5">设置</h1>
 
       <div className="flex flex-col md:flex-row md:gap-8 md:items-start">
         {/* 桌面：悬浮卡片分区列表 */}
@@ -48,7 +48,7 @@ export function SettingsPage() {
               aria-current={tab === s.id ? 'page' : undefined}
               onClick={() => setTab(s.id)}
               className={cn(
-                'press flex items-center gap-2.5 h-10 px-3 rounded-[12px] text-[13.5px] text-left cursor-pointer transition-colors',
+                'press flex items-center gap-2.5 h-10 px-3 rounded-md text-caption text-left cursor-pointer transition-colors',
                 tab === s.id
                   ? 'bg-primary-soft text-primary font-semibold'
                   : 'text-on-surface-2 hover:bg-surface-3/80 hover:text-on-surface',
@@ -71,12 +71,12 @@ export function SettingsPage() {
                 className="chrome-button relative flex min-h-16 items-center gap-3.5 px-4 py-3 text-left cursor-pointer focus-visible:-outline-offset-2"
               >
                 {index > 0 && <span aria-hidden className="absolute top-0 left-[4rem] right-0 border-t border-outline/80" />}
-                <span className="grid place-items-center w-9 h-9 rounded-[11px] bg-primary-soft/80 text-primary shrink-0">
+                <span className="grid place-items-center w-9 h-9 rounded-sm bg-primary-soft/80 text-primary shrink-0">
                   <s.icon size={17} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium leading-5">{SETTINGS_TITLES[s.id]}</span>
-                  <span className="block text-[12px] text-on-surface-2 mt-0.5">{s.hint}</span>
+                  <span className="block text-base font-medium leading-5">{SETTINGS_TITLES[s.id]}</span>
+                  <span className="block text-xs text-on-surface-2 mt-0.5">{s.hint}</span>
                 </span>
                 <ChevronRight size={16} className="text-on-surface-2 shrink-0" />
               </button>

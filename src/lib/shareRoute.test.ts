@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { privateTools } from '@private-tools'
 import { classifySharePayload, extractFirstHttpUrl } from './shareRoute'
 
 describe('extractFirstHttpUrl', () => {
@@ -15,7 +16,7 @@ describe('extractFirstHttpUrl', () => {
 })
 
 describe('classifySharePayload', () => {
-  it('识别抖音分享口令并直达无水印解析', () => {
+  it.skipIf(!privateTools.enabled)('识别抖音分享口令并直达无水印解析', () => {
     const text = '7.15 复制打开抖音，看看【测试作品】 https://v.douyin.com/iRNBxyz/ 复制此链接'
     const res = classifySharePayload({ text })
     expect(res.kind).toBe('media')
@@ -24,7 +25,7 @@ describe('classifySharePayload', () => {
     expect(res.badge).toBe('抖音 / B 站链接')
   })
 
-  it('识别 B 站链接与纯文本 BV 号', () => {
+  it.skipIf(!privateTools.enabled)('识别 B 站链接与纯文本 BV 号', () => {
     const byUrl = classifySharePayload({ url: 'https://www.bilibili.com/video/BV1xx411c7mD' })
     expect(byUrl.kind).toBe('media')
     expect(byUrl.primaryRoute).toContain('/tools/media?q=')
@@ -36,7 +37,7 @@ describe('classifySharePayload', () => {
     expect(byBv.primaryRoute).toContain('BV1ab411c7mD')
   })
 
-  it.each([
+  it.skipIf(!privateTools.enabled).each([
     ['https://x.com/example/status/123', 'X'],
     ['t.me/s/example/123', 'Telegram'],
     ['https://youtu.be/aqz-KE-bpKQ', 'YouTube'],
@@ -48,13 +49,13 @@ describe('classifySharePayload', () => {
     expect(result.primaryRoute).toContain('/tools/media?q=')
   })
 
-  it('优先解析系统分享提供的媒体 URL', () => {
+  it.skipIf(!privateTools.enabled)('优先解析系统分享提供的媒体 URL', () => {
     const url = 'https://x.com/example/status/123'
     const result = classifySharePayload({ url, text: '相关链接 https://example.com/article' })
     expect(result.primaryRoute).toBe(`/tools/media?q=${encodeURIComponent(url)}`)
   })
 
-  it('识别受支持的小说链接并直达下载页', () => {
+  it.skipIf(!privateTools.enabled)('识别受支持的小说链接并直达下载页', () => {
     const url = 'https://fanqienovel.com/page/7123456789'
     const res = classifySharePayload({ title: '某部小说', url })
     expect(res.kind).toBe('fanqie')

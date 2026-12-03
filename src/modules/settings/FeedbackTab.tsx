@@ -39,22 +39,22 @@ export function FeedbackTab() {
     toast('已打开 GitHub，确认内容后提交即可')
   }
 
-  const inputCls = 'w-full rounded-[10px] bg-surface-2 border border-outline px-3 py-2 text-[13.5px] leading-relaxed outline-none focus:border-primary/60 transition-colors'
+  const inputCls = 'w-full rounded-sm bg-surface-2 border border-outline px-3 py-2 text-caption leading-relaxed outline-none focus:border-primary/60 transition-colors'
 
   return (
     <div className="flex flex-col gap-4 max-w-xl">
       <section className="card p-4 flex flex-col gap-3">
         <div>
-          <h2 className="text-[14px] font-semibold mb-0.5 inline-flex items-center gap-1.5">
-            <Lightbulb size={15} className="text-on-surface-2" /> 你希望添加的功能
+          <h2 className="text-sm font-semibold mb-0.5 inline-flex items-center gap-1.5">
+            <Lightbulb size={16} className="text-on-surface-2" /> 你希望添加的功能
           </h2>
-          <p className="text-[12.5px] text-on-surface-2 leading-relaxed">
+          <p className="text-caption text-on-surface-2 leading-relaxed">
             写下想要的功能、使用场景或需求。点击后在 GitHub 打开新建 Issue 页面，
             请核对自动填入的标题和正文，再在 GitHub 提交。
           </p>
         </div>
         <label className="block">
-          <span className="block text-[12px] font-medium text-on-surface-2 mb-1">一句话概括（可选）</span>
+          <span className="block text-xs font-medium text-on-surface-2 mb-1">一句话概括（可选）</span>
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -64,7 +64,7 @@ export function FeedbackTab() {
           />
         </label>
         <label className="block">
-          <span className="block text-[12px] font-medium text-on-surface-2 mb-1">详细说明</span>
+          <span className="block text-xs font-medium text-on-surface-2 mb-1">详细说明</span>
           <textarea
             value={details}
             onChange={(e) => setDetails(e.target.value)}
@@ -75,19 +75,19 @@ export function FeedbackTab() {
           />
         </label>
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] text-on-surface-2 tabular-nums">{details.length}/1200</span>
+          <span className="text-xs text-on-surface-2 tabular-nums">{details.length}/1200</span>
           <Button variant="primary" size="sm" className="ml-auto" disabled={!canSend} onClick={send}>
             <ExternalLink size={15} /> 去 GitHub 提交
           </Button>
         </div>
-        <p className="text-[11px] text-on-surface-2/80 leading-relaxed">
+        <p className="text-xs text-on-surface-2/80 leading-relaxed">
           不会自动提交，也不会上传你的任务或文档内容；正文里只附带应用版本和平台信息。
         </p>
       </section>
 
       <section className="card p-4">
-        <h2 className="text-[14px] font-semibold mb-1">先看看大家的建议</h2>
-        <p className="text-[12.5px] text-on-surface-2 leading-relaxed mb-3">
+        <h2 className="text-sm font-semibold mb-1">先看看大家的建议</h2>
+        <p className="text-caption text-on-surface-2 leading-relaxed mb-3">
           已有需求和问题都在 GitHub Issues 里，提交前可以先搜一下，避免重复。
         </p>
         <Button variant="outline" size="sm" onClick={() => openExternal('https://github.com/ajie203b/personal-workstation/issues')}>

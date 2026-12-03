@@ -491,6 +491,12 @@ describe('无「每」前缀的连写多天', () => {
 })
 
 describe('X点整与习惯动词', () => {
+  it('上午已经过了六点时，「6点 起床」约在明早', () => {
+    expect(parse('6点 起床')).toMatchObject({ title: '起床', due: '2026-10-21', dueTime: '06:00' })
+  })
+  it('明确写了时段时优先采用原文', () => {
+    expect(parse('下午6点 起床')).toMatchObject({ dueTime: '18:00' })
+  })
   it('晚上9点整 跨年 → 21:00，标题不带「整」', () => {
     expect(parse('晚上9点整 跨年')).toMatchObject({ title: '跨年', dueTime: '21:00' })
   })

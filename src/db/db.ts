@@ -1,8 +1,15 @@
 import Dexie, { type Table } from 'dexie'
-import type { FanqieChapterMeta } from '@/lib/fanqie'
-import type { ReadingDirectoryProgress, ReadingSourceCheck, StoredReadingSource } from './readingSources'
+import type {
+  StoredFanqieBook,
+  StoredFanqieChapterRow,
+  StoredReadingDirectoryProgressRow,
+  StoredReadingSourceCheckRow,
+  StoredReadingSourceRow,
+} from './legacyPrivateSchema'
 import type { MathNotePage } from '@/modules/tools/mathnotes/types'
 import { indexWikiLinks } from '@/modules/docs/wikiLinks'
+import { canStoreQrHistory } from '@/lib/qrPrivacy'
+import { trackSyncClocks, type ClockedRow } from '@/lib/syncClock'
 
 export const TIERS = ['today', 'upcoming', 'anytime', 'someday'] as const
 export type Tier = (typeof TIERS)[number]
@@ -15,6 +22,8 @@ export const TIER_LABEL: Record<Tier, string> = {
 }
 
 export type Priority = 0 | 1 | 2 | 3
+
+export const PRIORITY_LABEL = ['P0 紧急', 'P1 重要', 'P2 普通', 'P3 低'] as const
 
 export const PRIORITY_VAR: Record<Priority, string> = {
   0: 'var(--p0)',
@@ -41,7 +50,7 @@ export interface DocRef {
 }
 
 /** 任务 = 方案 3.3 数据模型（docRef / aiRef 即三模块互跳外键） */
-export interface Task {
+export interface Task extends ClockedRow {
   id: string
   title: string
   notes?: string
@@ -112,7 +121,7 @@ export interface DocMeta {
 }
 
 /** 文档元信息；文件本体按 hash 存 blobs 表（重命名不丢进度） */
-export interface Doc {
+export interface Doc extends ClockedRow {
   id: string
   /** 回收站删除时间；保留正文与阅读记录，手动清空时才彻底删除。 */
   deletedAt?: number
@@ -140,7 +149,7 @@ export interface Doc {
 }
 
 /** 文档文件夹（v2.1）：给长期任务收拢资料，任务与文件夹互相链接 */
-export interface Folder {
+export interface Folder extends ClockedRow {
   id: string
   name: string
   /** 上级文件夹 id，支持多级文献目录树 */
@@ -193,7 +202,7 @@ export interface DocSettings {
  * - lastScroll 瞬时滚动位置（防快速翻页污染，刷新级恢复）
  * - progress 深度阅读进度（关掉重开恢复的就是它）
  */
-export interface ReadingPosition {
+export interface ReadingPosition extends ClockedRow {
   hash: string
   lastScroll?: { top: number; at: number }
   progress?:
@@ -224,7 +233,7 @@ export interface AnnotationTextAnchor {
 }
 
 /** 批注：文字高亮（≤4 色）或区域截图（M2.5），结构化存储可供任务消费 */
-export interface Annotation {
+export interface Annotation extends ClockedRow {
   id: string
   docHash: string
   /** text=划词高亮（默认）；shot=区域截图（含 img 缩略图） */
@@ -248,7 +257,7 @@ export interface Annotation {
   review?: ReviewState
 }
 
-export interface Bookmark {
+export interface Bookmark extends ClockedRow {
   id: string
   docHash: string
   label: string
@@ -371,44 +380,8 @@ export interface AiUsageRow {
   ok: boolean
 }
 
-/* ============ 番茄小说下载器（v2.2） ============ */
-
-/** 本地书架里的一本书：目录元信息存一份，正文按章另存，方便断点续传 */
-export interface FanqieBook {
-  id: string
-  title: string
-  author: string
-  cover?: string
-  abstract: string
-  status: string
-  wordCount?: number
-  chapterCount: number
-  tags: string[]
-  lastChapterTitle?: string
-  updatedAt?: number
-  chapters: FanqieChapterMeta[]
-  downloadedCount: number
-  createdAt: number
-  savedAt: number
-  lastError?: string
-  catalogComplete?: boolean
-  catalogNote?: string
-  alternates?: import('@/lib/fanqie').FanqieAlternateSource[]
-  downloadStats?: import('@/lib/fanqie').FanqieDownloadStats
-  readingSource?: import('@/lib/readingSources').ReadingBookSource
-}
-
-export interface FanqieChapterRow {
-  /** `${bookId}:${itemId}` */
-  id: string
-  bookId: string
-  itemId: string
-  index: number
-  title: string
-  volume?: string
-  content: string
-  savedAt: number
-}
+export type FanqieBook = StoredFanqieBook
+export type FanqieChapterRow = StoredFanqieChapterRow
 
 export interface RankingChart {
   image: Blob
@@ -433,11 +406,11 @@ class WorkstationDB extends Dexie {
   focusSessions!: Table<FocusSession, string>
   tombstones!: Table<Tombstone, string>
   folders!: Table<Folder, string>
-  fanqieBooks!: Table<FanqieBook, string>
-  fanqieChapters!: Table<FanqieChapterRow, string>
-  readingSources!: Table<StoredReadingSource, string>
-  readingSourceChecks!: Table<ReadingSourceCheck, string>
-  readingDirectory!: Table<ReadingDirectoryProgress, string>
+  fanqieBooks!: Table<StoredFanqieBook, string>
+  fanqieChapters!: Table<StoredFanqieChapterRow, string>
+  readingSources!: Table<StoredReadingSourceRow, string>
+  readingSourceChecks!: Table<StoredReadingSourceCheckRow, string>
+  readingDirectory!: Table<StoredReadingDirectoryProgressRow, string>
   signatures!: Table<SignatureRow, string>
   qrHistory!: Table<QrHistoryRow, string>
   mathNotes!: Table<MathNotePage, string>
@@ -513,6 +486,15 @@ class WorkstationDB extends Dexie {
     this.version(14).stores({ docText: 'hash, *outlinks' }).upgrade((tx) =>
       tx.table<DocText>('docText').toCollection().modify((row) => { row.outlinks = indexWikiLinks(row.text) }),
     )
+    this.version(15).stores({}).upgrade((tx) =>
+      tx.table<QrHistoryRow>('qrHistory').filter(row => !canStoreQrHistory(row)).delete(),
+    )
+    trackSyncClocks(this.tasks, row => row.updatedAt ?? row.createdAt)
+    trackSyncClocks(this.docs, row => row.updatedAt ?? row.addedAt)
+    trackSyncClocks(this.positions, row => row.updatedAt)
+    trackSyncClocks(this.annotations, row => row.updatedAt ?? row.createdAt)
+    trackSyncClocks(this.bookmarks, row => row.updatedAt ?? row.createdAt)
+    trackSyncClocks(this.folders, row => row.updatedAt)
   }
 }
 

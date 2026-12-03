@@ -108,21 +108,21 @@ export function ShareInbound() {
             <BadgeIcon size={20} />
           </span>
           <div className="min-w-0 flex-1">
-            <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-primary-soft text-primary mb-1">
+            <span className="inline-block text-xs font-medium px-2 py-0.5 rounded-full bg-primary-soft text-primary mb-1">
               {hasContent ? info.badge : '系统分享收件箱'}
             </span>
-            <h1 className="text-[16px] font-bold leading-snug break-words">
+            <h1 className="text-base font-bold leading-snug break-words">
               {hasContent ? info.title : '没有收到分享内容'}
             </h1>
           </div>
         </div>
 
         {hasContent ? (
-          <div className="rounded-[12px] bg-surface-2 border border-outline/70 px-3 py-2.5 text-[12.5px] text-on-surface-2 leading-relaxed max-h-36 overflow-y-auto break-all whitespace-pre-wrap">
+          <div className="rounded-md bg-surface-2 border border-outline/70 px-3 py-2.5 text-caption text-on-surface-2 leading-relaxed max-h-36 overflow-y-auto break-all whitespace-pre-wrap">
             {info.rawPayload}
           </div>
         ) : (
-          <p className="text-[13px] text-on-surface-2 leading-relaxed">
+          <p className="text-caption text-on-surface-2 leading-relaxed">
             在微信、浏览器、B 站、抖音等应用中选择「分享 → Kairos」，即可自动识别并离线剪藏、解析下载、入文档库或转为待办。
           </p>
         )}
@@ -145,7 +145,7 @@ export function ShareInbound() {
                 disabled={busy !== null}
                 onClick={() => void saveAsDoc()}
               >
-                <FileText size={14} />
+                <FileText size={16} />
                 {busy === 'doc' ? '保存中…' : info.url ? '存为链接笔记' : '存入文档库'}
               </Button>
               <Button
@@ -153,7 +153,7 @@ export function ShareInbound() {
                 disabled={busy !== null}
                 onClick={() => void saveAsTask()}
               >
-                <ListTodo size={14} />
+                <ListTodo size={16} />
                 {busy === 'task' ? '创建中…' : info.url ? '存为稍后读任务' : '转为今日任务'}
               </Button>
             </div>

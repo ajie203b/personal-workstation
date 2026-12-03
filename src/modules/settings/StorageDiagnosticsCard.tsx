@@ -58,23 +58,23 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="flex items-center gap-2">
           <HardDrive size={15} className="text-primary shrink-0" />
-          <h2 className="text-[14px] font-semibold">存储空间诊断</h2>
+          <h2 className="text-sm font-semibold">存储空间诊断</h2>
         </div>
         <button
           type="button"
           disabled={scanning}
           onClick={() => void scan()}
-          className="inline-flex items-center gap-1 text-[12px] text-on-surface-2 hover:text-primary cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1 text-xs text-on-surface-2 hover:text-primary cursor-pointer disabled:opacity-50"
         >
           <RefreshCw size={12.5} className={scanning ? 'animate-spin' : ''} /> 刷新
         </button>
       </div>
-      <p className="text-[12.5px] text-on-surface-2 mb-3 leading-relaxed">
+      <p className="text-caption text-on-surface-2 mb-3 leading-relaxed">
         按模块透视本机 IndexedDB 占用，安全清理未被引用的孤儿附件、回收站或旧版残表。
       </p>
 
       {!data ? (
-        <p className="text-[12.5px] text-on-surface-2 py-3">正在统计各模块空间占用…</p>
+        <p className="text-caption text-on-surface-2 py-3">正在统计各模块空间占用…</p>
       ) : (
         <div className="flex flex-col gap-3">
           <div className="h-2 w-full rounded-full bg-surface-3 overflow-hidden flex">
@@ -90,16 +90,16 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
             )}
           </div>
 
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[12px]">
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
             {segments.map((seg) => (
               <li
                 key={seg.key}
-                className="flex items-center justify-between gap-2 rounded-[10px] bg-surface-2/70 border border-outline/60 px-2.5 py-1.5"
+                className="flex items-center justify-between gap-2 rounded-sm bg-surface-2/70 border border-outline/60 px-2.5 py-1.5"
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <span className={`size-2 rounded-full shrink-0 ${seg.color}`} aria-hidden />
                   <span className="truncate font-medium">{seg.label}</span>
-                  <span className="text-[11px] text-on-surface-2 shrink-0">{seg.count}</span>
+                  <span className="text-xs text-on-surface-2 shrink-0">{seg.count}</span>
                 </span>
                 <span className="tabular-nums text-on-surface-2 shrink-0">{formatBytes(seg.bytes)}</span>
               </li>
@@ -121,7 +121,7 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
                 }).catch(() => toast('清理孤儿附件失败'))
               }}
             >
-              <Sparkles size={14} /> 清理孤儿附件{data.orphanBlobCount > 0 ? ` (${data.orphanBlobCount})` : ''}
+              <Sparkles size={16} /> 清理孤儿附件{data.orphanBlobCount > 0 ? ` (${data.orphanBlobCount})` : ''}
             </Button>
 
             <Button
@@ -131,7 +131,7 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
               disabled={data.trashDocCount === 0}
               onClick={() => setConfirmTrash(true)}
             >
-              <Trash2 size={14} /> 清空回收站{data.trashDocCount > 0 ? ` (${data.trashDocCount})` : ''}
+              <Trash2 size={16} /> 清空回收站{data.trashDocCount > 0 ? ` (${data.trashDocCount})` : ''}
             </Button>
 
             {data.legacyAiCount > 0 && (
@@ -148,7 +148,7 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
                   }).catch(() => toast('清理旧残表失败'))
                 }}
               >
-                <Trash2 size={14} /> 清理旧 AI 残表 ({data.legacyAiCount})
+                <Trash2 size={16} /> 清理旧 AI 残表 ({data.legacyAiCount})
               </Button>
             )}
           </div>

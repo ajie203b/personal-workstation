@@ -29,6 +29,8 @@
   --color-ok: var(--ok);
   --color-danger: var(--danger);
   --color-on-danger: var(--on-danger);
+  --color-answer: var(--answer);
+  --color-answer-soft: var(--answer-soft);
 
   --font-sans: -apple-system, "SF Pro Text", "PingFang SC", "MiSans", "HarmonyOS Sans SC", "Microsoft YaHei UI", system-ui, Roboto, "Noto Sans SC", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -37,9 +39,25 @@
   --ease-emph: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-spring: var(--ease-soft-spring);
 
-  --text-ui-caption: var(--fs-xs);
+  /* 6 档标准字阶映射（12 / 13 / 14 / 15 / 18 / 24px） */
+  --text-xs: var(--fs-xs);
+  --text-caption: var(--fs-caption);
+  --text-sm: var(--fs-sm);
+  --text-base: var(--fs-base);
+  --text-lg: var(--fs-lg);
+  --text-2xl: var(--fs-xl);
+
+  --text-ui-caption: var(--fs-caption);
   --text-ui-label: var(--fs-sm);
   --text-ui-body: var(--fs-base);
+
+  /* 4 档标准圆角映射（6 / 10 / 14 / 20px） */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 14px;
+  --radius-2xl: 20px;
 
   --animate-fade-up: fade-up var(--dur-2) var(--ease-standard) both;
   --animate-pop: pop var(--dur-2) var(--ease-standard);

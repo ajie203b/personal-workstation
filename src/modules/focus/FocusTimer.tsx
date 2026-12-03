@@ -157,10 +157,10 @@ function CountdownDisplay({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-[30px] font-bold tracking-[-0.03em] leading-none tabular-nums text-on-surface">
+        <span className="text-3xl font-bold tracking-[-0.03em] leading-none tabular-nums text-on-surface">
           {mm}:{ss}
         </span>
-        <span className="mt-1.5 text-[10.5px] font-semibold tracking-[0.12em] uppercase text-on-surface-2/80">
+        <span className="mt-1.5 text-xs font-semibold tracking-[0.12em] uppercase text-on-surface-2/80">
           {store.phase === 'work' ? 'FOCUS' : 'BREAK'}
         </span>
       </div>
@@ -334,10 +334,10 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
         title={soundOn ? '到点提示音：已开启' : '到点提示音：已静音'}
         className="absolute right-3.5 top-3.5 grid place-items-center size-8 rounded-lg text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors cursor-pointer"
       >
-        {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} className="opacity-65" />}
+        {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} className="opacity-65" />}
       </button>
       <div className={cn(
-        'inline-flex items-center gap-2 rounded-full px-3 py-1 text-[12px] font-semibold border transition-colors',
+        'inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold border transition-colors',
         store.running
           ? 'bg-primary-soft/85 border-primary/25 text-primary'
           : 'bg-surface-2/90 border-outline/80 text-on-surface-2',
@@ -378,7 +378,7 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
           onClick={toggle}
           className={cn(
             'grid place-items-center w-11 h-11 rounded-full cursor-pointer active:scale-95',
-            'transition-[transform,background-color,color,box-shadow] duration-200',
+            'transition-[transform,background-color,color,box-shadow] duration-[var(--dur-2)]',
             store.running
               ? 'bg-primary-soft text-primary ring-1 ring-primary/30 hover:bg-primary/20'
               : 'bg-primary-action text-on-primary-action btn-primary-glow hover:scale-105',
@@ -390,34 +390,34 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
         </button>
         <button
           onClick={reset}
-          className="grid place-items-center w-11 h-11 rounded-full bg-surface-3 text-on-surface-2 hover:text-on-surface active:scale-95 transition-[transform,color,background-color] duration-200 cursor-pointer"
+          className="grid place-items-center w-11 h-11 rounded-full bg-surface-3 text-on-surface-2 hover:text-on-surface active:scale-95 transition-[transform,color,background-color] duration-[var(--dur-2)] cursor-pointer"
           aria-label="重置"
         >
-          <RotateCcw size={17} />
+          <RotateCcw size={16} />
         </button>
       </div>
 
       {/* 绑定任务：完成一个番茄即计入该任务耗时（自绘下拉，别用原生 select） */}
       <div className="w-full flex items-center gap-2">
-        <Target size={14} className="text-on-surface-2 shrink-0" />
+        <Target size={16} className="text-on-surface-2 shrink-0" />
         <SelectMenu
           value={taskId}
           onChange={pickTask}
           ariaLabel="专注绑定任务"
           title="绑定任务"
-          triggerClassName="flex-1 h-9 md:h-8 px-2.5 rounded-[10px] text-[12px]"
+          triggerClassName="flex-1 h-9 md:h-8 px-2.5 rounded-sm text-xs"
           options={taskOptions}
         />
       </div>
       {boundTask && (
-        <p className="text-[11px] text-on-surface-2 -mt-2 text-center truncate w-full">
+        <p className="text-xs text-on-surface-2 -mt-2 text-center truncate w-full">
           本次完成将计入「{boundTask.title.slice(0, 18)}」
         </p>
       )}
 
       {/* 离线专注白噪音（纯 Web Audio 合成，零音频体积） */}
       <div className="w-full flex flex-col gap-1.5 pt-0.5">
-        <div className="flex items-center justify-between gap-2 text-[11.5px] text-on-surface-2">
+        <div className="flex items-center justify-between gap-2 text-xs text-on-surface-2">
           <span className="inline-flex items-center gap-1 shrink-0">
             <CloudRain size={13} /> 环境音
           </span>
@@ -435,7 +435,7 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
                   onClick={() => pickNoiseMode(mode)}
                   aria-pressed={active}
                   className={cn(
-                    'h-6 px-2 rounded-full text-[11px] font-medium transition-colors cursor-pointer',
+                    'h-6 px-2 rounded-full text-xs font-medium transition-colors cursor-pointer',
                     active
                       ? 'bg-primary-soft text-primary'
                       : 'bg-surface-2 text-on-surface-2 hover:text-on-surface',
@@ -448,7 +448,7 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
           </div>
         </div>
         {noisePlaying && noisePrefs.mode !== 'off' && (
-          <label className="flex items-center gap-2 text-[10.5px] text-on-surface-2 px-0.5">
+          <label className="flex items-center gap-2 text-xs text-on-surface-2 px-0.5">
             <span className="shrink-0">音量</span>
             <input
               type="range"
@@ -465,8 +465,8 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
       </div>
 
       {/* 今日专注统计 */}
-      <div className="flex items-center gap-2 text-[12px] text-on-surface-2 w-full justify-center">
-        <Coffee size={14} />
+      <div className="flex items-center gap-2 text-xs text-on-surface-2 w-full justify-center">
+        <Coffee size={16} />
         <span className="whitespace-nowrap">{`今日 ${todayStats.sessions} 个番茄 · ${todayStats.minutes} 分钟`}</span>
       </div>
 
@@ -483,7 +483,7 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
               key={m}
               type="button"
               onClick={() => startWithMinutes(Number(m))}
-              className="h-12 rounded-[12px] bg-surface-2 border border-outline text-[15px] font-semibold hover:border-primary/60 hover:bg-primary/10 hover:text-primary active:scale-95 transition-colors cursor-pointer"
+              className="h-12 rounded-md bg-surface-2 border border-outline text-base font-semibold hover:border-primary/60 hover:bg-primary/10 hover:text-primary active:scale-95 transition-colors cursor-pointer"
             >
               {m} 分钟
             </button>
