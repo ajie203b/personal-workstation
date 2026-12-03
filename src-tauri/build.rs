@@ -1,3 +1,44 @@
+const PUBLIC_COMMANDS: &[&str] = &[
+    "save_text_file",
+    "save_binary_file",
+    "reveal_saved_file",
+    "local_markdown_pick",
+    "local_markdown_list",
+    "local_markdown_read",
+    "local_markdown_write",
+    "local_markdown_image",
+    "local_document_open_with",
+    "local_markdown_navigate",
+    "local_markdown_linked_folders",
+    "local_markdown_set_linked",
+    "local_markdown_open_linked",
+];
+
+const ALL_COMMANDS: &[&str] = &[
+    "save_text_file",
+    "save_binary_file",
+    "reveal_saved_file",
+    "local_markdown_pick",
+    "local_markdown_list",
+    "local_markdown_read",
+    "local_markdown_write",
+    "local_markdown_image",
+    "local_document_open_with",
+    "local_markdown_navigate",
+    "local_markdown_linked_folders",
+    "local_markdown_set_linked",
+    "local_markdown_open_linked",
+    "archive_browser",
+    "archive_downloads",
+    "archive_download_read",
+    "archive_download_remove",
+    "archive_download_link",
+    "archive_set_target",
+    "archive_download_save_local",
+    "archive_open_downloads_dir",
+    "reading_source_request",
+];
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(kairos_private_tools)");
     println!("cargo:rerun-if-env-changed=KAIROS_PUBLIC_ONLY");
@@ -12,37 +53,15 @@ fn main() {
         println!("cargo:rustc-cfg=kairos_private_tools");
     }
 
-    let mut commands = vec![
-        "save_text_file",
-        "save_binary_file",
-        "reveal_saved_file",
-        "local_markdown_pick",
-        "local_markdown_list",
-        "local_markdown_read",
-        "local_markdown_write",
-        "local_markdown_image",
-        "local_document_open_with",
-        "local_markdown_navigate",
-        "local_markdown_linked_folders",
-        "local_markdown_set_linked",
-        "local_markdown_open_linked",
-    ];
-    if private_tools {
-        commands.extend_from_slice(&[
-            "archive_browser",
-            "archive_downloads",
-            "archive_download_read",
-            "archive_download_remove",
-            "archive_download_link",
-            "archive_set_target",
-            "archive_download_save_local",
-            "archive_open_downloads_dir",
-            "reading_source_request",
-        ]);
-    }
+    let commands: &'static [&'static str] = if private_tools {
+        ALL_COMMANDS
+    } else {
+        PUBLIC_COMMANDS
+    };
 
     tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&commands)),
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(commands)),
     )
     .expect("Kairos 权限清单生成失败");
 }
