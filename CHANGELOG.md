@@ -1,5 +1,13 @@
 # 更新记录
 
+## v4.1.35 · 2026年12月4日
+
+- feat(tools): add unified icon grid, isolated subscription container, and Legado rule engine
+- data: 更新官方模型图表
+- data: 每日更新模型智能排名
+
+安卓版本码为 139。
+
 ## v4.1.34 · 2026年12月4日
 
 - chore: 新增 media-download 私有能力清单并启用 http gzip
