@@ -1,1 +1,0 @@
-import{k as e}from"./index-BP7D06rv.js";async function s(...t){if(!t.length)return;const o=Date.now();await e.tombstones.bulkPut(t.map(n=>({id:n,ts:o})))}async function c(){const t=Date.now()-15552e6;try{await e.tombstones.where("ts").below(t).delete()}catch{}}export{s as markDeleted,c as pruneTombstones};
