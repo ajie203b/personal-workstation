@@ -32,9 +32,46 @@ echo "==> 构建网页版..."
 [ "${1:-}" = "--fast" ] && [ -d "$ROOT/dist" ] || (cd "$ROOT" && npm run build)
 
 echo "==> 准备 $BRANCH 分支（仓库：$SITE_REPO）..."
-if git -C "$ROOT" ls-remote --heads "$SITE_REPO" "$BRANCH" 2>/dev/null | grep -q "refs/heads/$BRANCH"; then
+is_transient_git_err() {
+  case "$1" in
+    *timed*out*|*timeout*|*Timeout*|*"connection reset"*|*"Connection reset"*|*"connection refused"*|*"Connection refused"*|*"connection closed"*|*"forcibly closed"*|*"unexpected EOF"*|*"unexpected eof"*|*"SSL"*|*"TLS"*|*"502"*|*"503"*|*"504"*|*"Could not resolve host"*|*"Failed to connect"*|*"RPC failed"*)
+      return 0 ;;
+    *)
+      return 1 ;;
+  esac
+}
+
+LS_OUT=""
+LS_OK=0
+for attempt in 1 2 3; do
+  if LS_OUT="$(git -C "$ROOT" ls-remote --heads "$SITE_REPO" "$BRANCH" 2>&1)"; then
+    LS_OK=1
+    break
+  fi
+  echo "    ls-remote 暂时失败（$attempt/3）：$LS_OUT" >&2
+  [ "$attempt" -lt 3 ] && sleep $((3 * attempt))
+done
+if [ "$LS_OK" -ne 1 ]; then
+  echo "!! 无法查询远端 $BRANCH 分支（网络或认证错误），中止以免误建孤立历史。" >&2
+  exit 1
+fi
+
+if printf '%s\n' "$LS_OUT" | grep -q "refs/heads/$BRANCH"; then
   # 只取那一支分支，历史浅一点即可：产物分支没有源码可翻
-  git -c core.autocrlf=false -c core.eol=lf clone -q --depth 5 --branch "$BRANCH" "$SITE_REPO" "$WORK/site"
+  CLONE_OK=0
+  for attempt in 1 2 3; do
+    rm -rf "$WORK/site"
+    if CLONE_OUT="$(git -c core.autocrlf=false -c core.eol=lf clone -q --depth 5 --branch "$BRANCH" "$SITE_REPO" "$WORK/site" 2>&1)"; then
+      CLONE_OK=1
+      break
+    fi
+    echo "    clone $BRANCH 暂时失败（$attempt/3）：$CLONE_OUT" >&2
+    [ "$attempt" -lt 3 ] && sleep $((3 * attempt))
+  done
+  if [ "$CLONE_OK" -ne 1 ]; then
+    echo "!! 克隆远端 $BRANCH 失败，请检查网络连接后重试。" >&2
+    exit 1
+  fi
   git -C "$WORK/site" config core.autocrlf false
   git -C "$WORK/site" config core.eol lf
 else
@@ -96,14 +133,30 @@ fi
 git commit -q -m "deploy: v$VERSION $(date '+%Y-%m-%d %H:%M')"
 
 echo "==> 推送 $BRANCH（仅快进，不强推）..."
-if ! PUSH_OUT="$(git push -u origin "$BRANCH" 2>&1)"; then
-  echo "$PUSH_OUT" >&2
+PUSH_OK=0
+PUSH_OUT=""
+for attempt in 1 2 3; do
+  if PUSH_OUT="$(git push -u origin "$BRANCH" 2>&1)"; then
+    PUSH_OK=1
+    break
+  fi
   case "$PUSH_OUT" in
     *non-fast-forward* | *'[rejected]'* | *fetch*)
-      echo "!! 推送被拒：远端 $BRANCH 已分叉。请先核对远端历史再处理，本脚本不会覆盖它。" >&2 ;;
-    *)
-      echo "!! 推送失败（原因见上方 git 输出）。" >&2 ;;
+      echo "$PUSH_OUT" >&2
+      echo "!! 推送被拒：远端 $BRANCH 已分叉。请先核对远端历史再处理，本脚本不会覆盖它。" >&2
+      exit 1 ;;
   esac
+  if [ "$attempt" -lt 3 ] && is_transient_git_err "$PUSH_OUT"; then
+    echo "    推送 $BRANCH 暂时网络失败（$attempt/3），稍后重试..." >&2
+    sleep $((3 * attempt))
+    continue
+  fi
+  echo "$PUSH_OUT" >&2
+  echo "!! 推送失败（原因见上方 git 输出）。" >&2
+  exit 1
+done
+if [ "$PUSH_OK" -ne 1 ]; then
+  echo "!! 推送 $BRANCH 失败。" >&2
   exit 1
 fi
 

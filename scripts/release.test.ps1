@@ -1,10 +1,10 @@
-# Offline integration tests: execute the real release script, replacing external tools/network only.
+﻿# Offline integration tests: execute the real release script, replacing external tools/network only.
 $ErrorActionPreference = 'Stop'
 $source = Get-Content (Join-Path $PSScriptRoot 'release.ps1') -Raw
 $originalLocation = Get-Location
 $previousTestState = Get-Variable -Name ReleaseTest -Scope Global -ErrorAction SilentlyContinue
 $savedEnv = @{}
-foreach ($name in @('LOCALAPPDATA', 'JAVA_HOME', 'ANDROID_HOME', 'TEMP', 'Path')) {
+foreach ($name in @('LOCALAPPDATA', 'JAVA_HOME', 'ANDROID_HOME', 'TEMP', 'Path', 'CARGO_TARGET_DIR', 'TAURI_SIGNING_PRIVATE_KEY_PATH', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD')) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $suiteId = [guid]::NewGuid().ToString('N')
@@ -34,6 +34,15 @@ function script:git {
             if ($global:ReleaseTest.options.Diverged) { 'fatal: Not possible to fast-forward, aborting.'; $global:LASTEXITCODE = 128 }
             return
         }
+        'rebase FETCH_HEAD' {
+            if (-not $global:ReleaseTest.options.RebaseSucceeds) { 'CONFLICT (content): Merge conflict'; $global:LASTEXITCODE = 1 }
+            return
+        }
+        'rebase --abort' { return }
+        'ls-files -- *' {
+            if ($global:ReleaseTest.options.TrackedPrivateLeak) { 'src-tauri/capabilities/archive.json' }
+            return
+        }
         '--exec-path' { Join-Path $global:ReleaseTest.root 'git/mingw64/libexec/git-core'; return }
         'fetch origin refs/tags/*' { return }
         'fetch --tags*' {
@@ -61,6 +70,7 @@ function script:git {
             return
         }
         'rev-parse --abbrev-ref HEAD' { 'main'; return }
+        'remote get-url origin' { 'https://github.com/ajie203b/personal-workstation.git'; return }
         default { throw "Unexpected git command: $command" }
     }
 }
@@ -75,9 +85,39 @@ function script:npm {
     }
     if ($global:ReleaseTest.options.AuditWarning) { '6 high severity vulnerabilities' }
 }
-function script:npx { $global:LASTEXITCODE = 0 }
+function script:npx {
+    $global:LASTEXITCODE = 0
+    $command = $args -join ' '
+    $global:ReleaseTest.events.Add("npx $command")
+    if ($args.Count -ge 2 -and $args[0] -eq 'tauri' -and $args[1] -eq 'build') {
+        if ($global:ReleaseTest.options.LocalTauriBuildFails) {
+            'tauri build failed'
+            $global:LASTEXITCODE = 1
+            return
+        }
+        $nsisDir = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
+        New-Item -ItemType Directory -Force $nsisDir | Out-Null
+        $exeName = if ($global:ReleaseTest.options.WrongExeVersion) { 'Kairos_9.9.8_x64-setup.exe' } else { 'Kairos_9.9.9_x64-setup.exe' }
+        Set-Content (Join-Path $nsisDir $exeName) 'local built exe'
+    }
+}
+function script:cargo {
+    $global:LASTEXITCODE = 0
+    $global:ReleaseTest.events.Add("cargo $($args -join ' ')")
+    if ($global:ReleaseTest.options.CargoTestFails) {
+        'cargo test failed'
+        $global:LASTEXITCODE = 1
+    }
+}
 function script:node {
-    if ($args[0] -ne 'scripts/verify-updater.mjs') { throw 'Unexpected node command' }
+    if ($args[0] -like '*updater-signer.cjs') {
+        $global:ReleaseTest.events.Add('local updater sign')
+        if ($global:ReleaseTest.options.LocalSignFails) { $global:LASTEXITCODE = 1; return }
+        Set-Content "$($args[2]).sig" 'local signature fixture'
+        $global:LASTEXITCODE = 0
+        return
+    }
+    if ($args[0] -ne 'scripts/verify-updater.mjs') { throw "Unexpected node command: $($args -join ' ')" }
     $global:ReleaseTest.events.Add('verify updater signature')
     $global:LASTEXITCODE = $(if ($global:ReleaseTest.options.InvalidUpdater) { 1 } else { 0 })
 }
@@ -150,7 +190,11 @@ function script:gh {
             @{ tag_name = 'v9.9.9'; draft = [bool]$global:ReleaseTest.options.Draft; html_url = 'https://example.test/release/v9.9.9'; assets = @(Get-TestAssets | ForEach-Object {
                 $digest = $apkHash
                 $localExe = Join-Path $global:ReleaseTest.root 'apk/Kairos_9.9.9_x64-setup.exe'
+                $localSig = Join-Path $global:ReleaseTest.root 'apk/updater-v9.9.9/Kairos_9.9.9_x64-setup.exe.sig'
+                $localManifest = Join-Path $global:ReleaseTest.root 'apk/updater-v9.9.9/latest.json'
                 if ($_ -like '*.exe' -and (Test-Path $localExe)) { $digest = (Get-FileHash $localExe).Hash.ToLowerInvariant() }
+                elseif ($_ -like '*.exe.sig' -and (Test-Path $localSig)) { $digest = (Get-FileHash $localSig).Hash.ToLowerInvariant() }
+                elseif ($_ -eq 'latest.json' -and (Test-Path $localManifest)) { $digest = (Get-FileHash $localManifest).Hash.ToLowerInvariant() }
                 @{ name = $_; digest = "sha256:$digest" }
             }) } | ConvertTo-Json -Depth 4 -Compress
             return
@@ -171,8 +215,12 @@ function script:gh {
         'release download *' {
             $destination = $argv[[array]::IndexOf($argv, '--dir') + 1]
             New-Item -ItemType Directory -Force $destination | Out-Null
-            Set-Content (Join-Path $destination 'latest.json') '{}'
-            Set-Content (Join-Path $destination 'Kairos_9.9.9_x64-setup.exe.sig') 'signature fixture'
+            if ($command -like '*--pattern Kairos_*_x64-setup.exe*') {
+                Set-Content (Join-Path $destination 'Kairos_9.9.9_x64-setup.exe') 'fake exe from release'
+            } else {
+                Set-Content (Join-Path $destination 'latest.json') '{}'
+                Set-Content (Join-Path $destination 'Kairos_9.9.9_x64-setup.exe.sig') 'signature fixture'
+            }
             return
         }
         'workflow run *' { return }
@@ -235,6 +283,17 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
         New-Item -ItemType Directory -Force (Join-Path $fixture 'src-tauri') | Out-Null
         Set-Content (Join-Path $fixture 'src-tauri/tauri.conf.json') '{"plugins":{"updater":{"pubkey":"fixture-key"}}}'
     }
+    if ($Options.TrackedPrivateLeak) {
+        New-Item -ItemType Directory -Force (Join-Path $fixture 'src-tauri/capabilities') | Out-Null
+        Set-Content (Join-Path $fixture 'src-tauri/capabilities/archive.json') '{}'
+    }
+    if ($Options.SeedOldApkArtifacts) {
+        New-Item -ItemType Directory -Force (Join-Path $fixture 'apk/updater-v9.9.6') | Out-Null
+        Set-Content (Join-Path $fixture 'apk/personal-workstation-v9.9.6.apk') 'old apk'
+        Set-Content (Join-Path $fixture 'apk/Kairos_9.9.6_x64-setup.exe') 'old exe'
+        Set-Content (Join-Path $fixture 'apk/release-v9.9.6.json') '{}'
+        Set-Content (Join-Path $fixture 'apk/personal-workstation-v9.9.8.apk') 'prev apk'
+    }
     Set-Content (Join-Path $fixture 'scripts/release.ps1') $source
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'release-cli.ps1') -Destination (Join-Path $fixture 'scripts')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'prepare-release.ps1') -Destination (Join-Path $fixture 'scripts')
@@ -257,6 +316,24 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
     $env:LOCALAPPDATA = Join-Path $fixture 'local'
     $env:ANDROID_HOME = Join-Path $fixture 'sdk'
     $env:TEMP = Join-Path $fixture 'tmp'
+    $env:CARGO_TARGET_DIR = Join-Path $fixture 'target'
+    if ($Options.UpdaterEnabled) {
+        $keyDir = Join-Path $fixture 'keys'
+        New-Item -ItemType Directory -Force $keyDir | Out-Null
+        $keyPath = Join-Path $keyDir 'kairos.key'
+        if ($Options.MissingLocalKey) {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PATH = Join-Path $keyDir 'missing.key'
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = 'fixture-password'
+        } else {
+            Set-Content $keyPath 'fixture-private-key'
+            Set-Content "$keyPath.pub" $(if ($Options.PubkeyMismatch) { 'other-key' } else { 'fixture-key' })
+            $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $keyPath
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = 'fixture-password'
+        }
+    } else {
+        Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+    }
     $global:ReleaseTest = @{ root = $fixture; options = $Options; remote = $remotes[$Name]; reads = 0; events = [Collections.Generic.List[string]]::new() }
     Set-Alias -Scope Script -Name '.\gradlew.bat' -Value Invoke-ReleaseTestGradle -Force
     Set-Alias -Scope Script -Name (Join-Path $fixture 'sdk/build-tools/35.0.0/apksigner.bat') -Value Invoke-ReleaseTestSigner -Force
@@ -299,8 +376,8 @@ try {
             foreach ($mode in 'apk', 'windows') {
                 $result = Invoke-Scenario "cli-$mode" @{ AuditWarning = $true } -CliMode $mode
                 Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Json.apk -and $result.Json.warning -and $result.Reads -eq 0) "$mode mode failed: $($result.Error)"
-                Assert (([bool]$result.Json.exe -eq ($mode -eq 'windows')) -and -not ($result.Events -match '^git push|^gh release create|deploy pages')) "$mode did extra work"
-                if ($mode -eq 'windows') { Assert ($result.Events -match '^gh run download 123 ' ) 'Downloaded an unrelated workflow build' }
+                Assert (([bool]$result.Json.exe -eq ($mode -eq 'windows')) -and -not ($result.Events -match '^git push|^gh release create|^gh workflow run|deploy pages')) "$mode did extra work"
+                if ($mode -eq 'windows') { Assert (($result.Events -match '^npx tauri build') -and ($result.Events -match '^cargo test')) 'Local desktop build or native test did not run' }
             }
         }
         'CLI automatically prepares a patch and reports the new release' = {
@@ -346,7 +423,7 @@ try {
             Assert (-not $result.Error -and $result.Completed -and @($result.Events | Where-Object { $_ -like 'gh api repos/{owner}/{repo}/pages*' }).Count -eq 2) "Expected API retry: $($result.Error)"
         }
         'transient artifact download uses a fresh destination' = {
-            $result = Invoke-Scenario 'github-download-retry' @{ TransientCommand = 'run download *' }
+            $result = Invoke-Scenario 'github-download-retry' @{ TransientCommand = 'run download *' } @('-Publish', '-SkipPull', '-CloudDesktop')
             $downloads = @($result.Events | Where-Object { $_ -like 'gh run download *' })
             Assert (-not $result.Error -and $result.Completed -and $downloads.Count -eq 2 -and $downloads[0] -ne $downloads[1]) "Expected isolated download retry: $($result.Error)"
         }
@@ -384,7 +461,26 @@ try {
         }
         'diverged main returns actionable diagnostics before build' = {
             $result = Invoke-Scenario 'diverged' @{ Diverged = $true } -CliMode default
-            Assert ($result.Json.hint -match 'main\.\.\.origin/main' -and $result.Code -eq 1 -and @($result.Events -match '^git pull').Count -eq 1 -and -not $result.Events.Contains('npm install')) 'Divergence did not stop cleanly'
+            Assert ($result.Json.hint -match 'main\.\.\.origin/main' -and $result.Code -eq 1 -and @($result.Events -match '^git pull').Count -eq 1 -and $result.Events.Contains('git rebase --abort') -and -not $result.Events.Contains('npm install')) 'Divergence did not stop cleanly'
+        }
+        'diverged main auto-rebases cleanly when origin has non-conflicting commits' = {
+            $result = Invoke-Scenario 'diverged-rebase' @{ Diverged = $true; RebaseSucceeds = $true } -CliMode default
+            Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Events.Contains('git rebase FETCH_HEAD') -and -not $result.Events.Contains('git rebase --abort')) "Auto-rebase failed: $($result.Messages)"
+        }
+        'persistent run download network failure falls back to release asset' = {
+            $result = Invoke-Scenario 'download-release-fallback' @{ PermanentCommand = 'run download *' } @('-Publish', '-SkipPull', '-CloudDesktop')
+            Assert (-not $result.Error -and $result.Completed -and ($result.Events -match '^gh release download v9\.9\.9 --pattern Kairos_9\.9\.9_x64-setup\.exe')) "Release download fallback failed: $($result.Error)"
+        }
+        'successful publish prunes older apk artifacts while keeping recent versions' = {
+            $result = Invoke-Scenario 'prune-old-apk' @{ SeedOldApkArtifacts = $true } -CliMode default
+            $apkDir = Join-Path $suiteRoot 'prune-old-apk/apk'
+            Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Json.pruned -ge 4) "Expected pruning summary: $($result.Messages)"
+            Assert (-not (Test-Path (Join-Path $apkDir 'personal-workstation-v9.9.6.apk')) -and -not (Test-Path (Join-Path $apkDir 'updater-v9.9.6'))) 'Old v9.9.6 artifacts were not pruned'
+            Assert ((Test-Path (Join-Path $apkDir 'personal-workstation-v9.9.8.apk')) -and (Test-Path (Join-Path $apkDir 'personal-workstation-v9.9.9.apk'))) 'Recent versions must be preserved'
+        }
+        'private tools track-leak guard blocks publish if private capability is tracked' = {
+            $result = Invoke-Scenario 'private-leak-guard' @{ TrackedPrivateLeak = $true } -CliMode default
+            Assert ($result.Code -eq 1 -and $result.Json.error -match '私有扩展文件被公开主仓' -and -not $result.Events.Contains('npm install')) "Leak guard did not block publish: $($result.Messages)"
         }
         'PWA build failure names the oversized asset above the stack trace' = {
             $result = Invoke-Scenario 'oversize' @{ OversizeAsset = $true } -CliMode default
@@ -399,7 +495,20 @@ try {
         'signed release verifies updater files before Pages deployment' = {
             $result = Invoke-Scenario 'signed-release' @{ UpdaterEnabled = $true }
             Assert (-not $result.Error -and $result.Completed) "Signed release failed: $($result.Error)"
+            Assert ($result.Events.Contains('local updater sign')) 'Local updater signer was not invoked'
             Assert ($result.Events.IndexOf('verify updater signature') -ge 0 -and $result.Events.IndexOf('verify updater signature') -lt $result.Events.IndexOf('deploy pages')) 'Updater verification did not gate deployment'
+        }
+        'missing local updater key blocks publish before build' = {
+            $result = Invoke-Scenario 'missing-local-key' @{ UpdaterEnabled = $true; MissingLocalKey = $true }
+            Assert ($result.Error -match '私钥|密钥' -and -not $result.Events.Contains('npm install')) "Missing key did not stop preflight: $($result.Error)"
+        }
+        'mismatched local updater pubkey blocks publish before build' = {
+            $result = Invoke-Scenario 'mismatch-local-key' @{ UpdaterEnabled = $true; PubkeyMismatch = $true }
+            Assert ($result.Error -match '公钥.*不一致' -and -not $result.Events.Contains('npm install')) "Pubkey mismatch did not stop preflight: $($result.Error)"
+        }
+        'local cargo test failure stops publish before tagging' = {
+            $result = Invoke-Scenario 'local-cargo-test-fail' @{ CargoTestFails = $true }
+            Assert ($result.Error -match 'cargo test' -and -not ($result.Events -match '^git tag v9\.9\.9|^git push origin v9\.9\.9|^gh release create')) "Cargo test failure did not stop publish: $($result.Error)"
         }
         'missing update manifest stops Pages deployment' = {
             $result = Invoke-Scenario 'missing-manifest' @{ UpdaterEnabled = $true; MissingUpdaterManifest = $true }
@@ -418,8 +527,7 @@ try {
             Assert ($first.Error) 'Expected deployment failure'
             $result = Invoke-Scenario 'resume-pages' @{} @('-Publish', '-Resume') -Reuse
             Assert (-not $result.Error -and $result.Completed) "Resume failed: $($result.Error)"
-            Assert (-not $result.Events.Contains('npm install') -and -not ($result.Events -match '^gh release create')) 'Resume rebuilt or recreated the release'
-            Assert (-not ($result.Events -match '^gh run download')) 'Resume downloaded an already verified EXE'
+            Assert (-not $result.Events.Contains('npm install') -and -not ($result.Events -match '^npx tauri build') -and -not ($result.Events -match '^gh release create')) 'Resume rebuilt or recreated the release'
         }
         'resume after version propagation timeout does not redeploy Pages' = {
             $first = Invoke-Scenario 'resume-online' @{ Stale = $true }
@@ -435,9 +543,9 @@ try {
             Assert (($result.Events -match '^gh release create') -and -not $result.Events.Contains('git push origin v9.9.9') -and -not $result.Events.Contains('npm install')) 'Resume must create only the missing release'
         }
         'resume retries a failed desktop run' = {
-            $first = Invoke-Scenario 'resume-desktop' @{ DesktopFails = $true }
+            $first = Invoke-Scenario 'resume-desktop' @{ DesktopFails = $true } @('-Publish', '-SkipPull', '-CloudDesktop')
             Assert ($first.Error) 'Expected desktop build failure'
-            $result = Invoke-Scenario 'resume-desktop' @{} @('-Publish', '-Resume') -Reuse
+            $result = Invoke-Scenario 'resume-desktop' @{} @('-Publish', '-Resume', '-CloudDesktop') -Reuse
             Assert (-not $result.Error -and $result.Completed -and ($result.Events -match '^gh run rerun 123')) "Expected desktop retry: $($result.Error)"
             Assert (-not $result.Events.Contains('npm install')) 'Resume rebuilt APK unnecessarily'
         }
@@ -466,7 +574,7 @@ try {
         'resume refuses a different remote APK digest' = {
             $null = Invoke-Scenario 'resume-digest' @{ DeployFails = $true }
             $result = Invoke-Scenario 'resume-digest' @{ WrongApkDigest = $true } @('-Publish', '-Resume') -Reuse
-            Assert ($result.Error -match '远端 APK' -and -not ($result.Events -match '^gh release upload') -and -not $result.Completed) 'Resume must not overwrite different release assets'
+            Assert ($result.Error -match '远端附件与检查点不一致' -and -not ($result.Events -match '^gh release upload') -and -not $result.Completed) 'Resume must not overwrite different release assets'
         }
         'resume uploads only a missing APK asset' = {
             $null = Invoke-Scenario 'resume-missing-apk' @{ MissingApk = $true }
@@ -475,8 +583,8 @@ try {
             Assert (-not ($result.Events -match '--clobber|^gh release create')) 'Resume overwrote an asset or recreated a release'
         }
         'resume refuses a desktop run from another commit' = {
-            $null = Invoke-Scenario 'resume-run-commit' @{ DeployFails = $true }
-            $result = Invoke-Scenario 'resume-run-commit' @{ WrongRunCommit = $true } @('-Publish', '-Resume') -Reuse
+            $null = Invoke-Scenario 'resume-run-commit' @{ DeployFails = $true } @('-Publish', '-SkipPull', '-CloudDesktop')
+            $result = Invoke-Scenario 'resume-run-commit' @{ WrongRunCommit = $true } @('-Publish', '-Resume', '-CloudDesktop') -Reuse
             Assert ($result.Error -match '构建任务' -and -not $result.Completed -and -not ($result.Events -match '^gh run download')) 'Resume accepted another commit build'
         }
         'resume requires a local checkpoint' = {
@@ -526,7 +634,7 @@ try {
         }
         'EXE from another version stops publication' = {
             $result = Invoke-Scenario 'wrong-exe-version' @{ WrongExeVersion = $true }
-            Assert ($result.Error -match '附件' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'An old EXE must not satisfy the asset check'
+            Assert ($result.Error -match 'Kairos_9\.9\.9_x64-setup\.exe|附件' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'An old EXE must not satisfy the asset check'
         }
         'unrelated historical tag conflict does not block release' = {
             $result = Invoke-Scenario 'old-tag' @{ HistoricalTagConflict = $true }

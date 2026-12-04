@@ -240,28 +240,32 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 />
               </div>
 
-              <div className="col-span-2 md:col-span-1">
+              <div className="col-span-2 md:col-span-2 min-w-0">
                 <label className={FIELD}>所属清单</label>
-                <Segmented
-                  size="sm"
-                  value={task.tier}
-                  onChange={(v) => patch({ tier: v as Tier })}
-                  options={TIERS.map((t) => ({ value: t, label: TIER_LABEL[t] }))}
-                />
+                <div className="max-w-full overflow-x-auto pb-0.5">
+                  <Segmented
+                    size="sm"
+                    value={task.tier}
+                    onChange={(v) => patch({ tier: v as Tier })}
+                    options={TIERS.map((t) => ({ value: t, label: TIER_LABEL[t] }))}
+                  />
+                </div>
               </div>
 
-              <div className="col-span-2 md:col-span-1">
+              <div className="col-span-2 md:col-span-2 min-w-0">
                 <label className={FIELD}>优先级</label>
-                <Segmented
-                  size="sm"
-                  value={String(task.priority)}
-                  onChange={(v) => patch({ priority: Number(v) as Priority })}
-                  options={([0, 1, 2, 3] as const).map((p) => ({
-                    value: String(p),
-                    label: PRIORITY_LABEL[p],
-                    dot: PRIORITY_VAR[p],
-                  }))}
-                />
+                <div className="max-w-full overflow-x-auto pb-0.5">
+                  <Segmented
+                    size="sm"
+                    value={String(task.priority)}
+                    onChange={(v) => patch({ priority: Number(v) as Priority })}
+                    options={([0, 1, 2, 3] as const).map((p) => ({
+                      value: String(p),
+                      label: PRIORITY_LABEL[p],
+                      dot: PRIORITY_VAR[p],
+                    }))}
+                  />
+                </div>
               </div>
 
               {/* 时间：手机默认收起（点「时间」才展开），桌面常驻展开。
@@ -332,7 +336,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 </div>
               </div>
               {task.repeat && (
-                <p className="col-span-2 md:col-span-2 text-xs text-on-surface-2 self-end pb-2.5">打卡任务完成后，下一次会沿用这里的时间。</p>
+                <p className="col-span-2 md:col-span-4 -mt-1.5 text-xs text-on-surface-2">打卡任务完成后，下一次会沿用这里的时间。</p>
               )}
 
               <div className="col-span-2">
@@ -385,7 +389,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 )}
               </div>
 
-              <div className="col-span-2 md:col-span-1">
+              <div className={cn('col-span-2 min-w-0', task.repeat && 'md:col-span-1')}>
                 <label className={FIELD}>标签</label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
                   {task.tags.map((t) => (

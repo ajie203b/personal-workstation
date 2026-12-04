@@ -9,6 +9,8 @@
   },
   "scripts": {
     "release": "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/release-cli.ps1",
+    "clean": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/clean-workspace.ps1",
+    "clean:deep": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/clean-workspace.ps1 -Deep",
     "dev": "vite",
     "dev:lan": "vite --host --mode lan",
     "build": "tsc -b && vite build",

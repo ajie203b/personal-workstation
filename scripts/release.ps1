@@ -1,20 +1,22 @@
-# Kairos 一键出包 / 发布
+﻿# Kairos 一键出包 / 发布
 # 用法（在仓库根目录，用 PowerShell 7）：
 #   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1             只打 APK
-#   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Exe        APK + Windows exe（云端打，下载到本地）
-#   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Publish    APK + exe + Release + Pages + 线上版本核验
+#   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Exe        本机打 APK + Windows exe（含本地私有工具）
+#   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Publish    本机打 APK + exe + 自动更新签名 + Release + Pages + 线上版本核验
+#   加 -CloudDesktop 可回退到 GitHub Actions 云端打纯公开版 exe
 #   加 -SkipPull 不切 main、不拉代码（测某个分支时用）
-#   发布中断后加 -Resume：校验本地检查点并继续，不重复构建 APK
+#   发布中断后加 -Resume：校验本地检查点并继续，不重复构建 APK / exe
 #   已发布版本会自动准备下一个补丁版本；匹配的未完成检查点会自动续跑。
 # GitHub 读取遇到临时网络错误最多尝试三次；写入中断会先核对远端状态。
 # 产物都放在仓库的 apk\ 目录（已在 .gitignore 里）。
-# -Exe / -Publish 需要 GitHub CLI：winget install GitHub.cli，然后 gh auth login
+# -Publish / -CloudDesktop 需要 GitHub CLI：winget install GitHub.cli，然后 gh auth login
 [CmdletBinding()]
 param(
     [switch]$Exe,
     [switch]$Publish,
     [switch]$Resume,
     [switch]$SkipPull,
+    [switch]$CloudDesktop,
     [hashtable]$Result = @{}
 )
 
@@ -141,16 +143,16 @@ function Find-Release {
         return Read-Release
     }
 }
-function Sync-ReleaseApk($existing) {
-    $name = Split-Path $apkOut -Leaf
+function Sync-ReleaseAsset($existing, [string]$filePath, [string]$expectedHash) {
+    $name = Split-Path $filePath -Leaf
     for ($attempt = 0; ; $attempt++) {
         $asset = $existing.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
         if ($asset) {
-            if ($asset.digest -ne "sha256:$($state.apkHash)") { throw '远端 APK 与检查点不一致，已停止，不会覆盖附件' }
-            return
+            if ($asset.digest -ne "sha256:$expectedHash") { throw "远端附件与检查点不一致（$name），已停止，不会覆盖附件" }
+            return $existing
         }
         if ($attempt -eq 2) { throw $uploadFailure }
-        try { Run gh @('release', 'upload', $tag, $apkOut); return }
+        try { Run gh @('release', 'upload', $tag, $filePath); return Read-Release }
         catch {
             if ($_.Exception.Data['kind'] -ne 'network') { throw }
             $uploadFailure = $_
@@ -159,15 +161,132 @@ function Sync-ReleaseApk($existing) {
         $existing = Read-Release
     }
 }
+function Configure-LocalRustEnv {
+    if (-not $env:RUSTUP_HOME -and (Test-Path 'D:\rust\rustup')) { $env:RUSTUP_HOME = 'D:\rust\rustup' }
+    if (-not $env:CARGO_HOME -and (Test-Path 'D:\rust\cargo')) { $env:CARGO_HOME = 'D:\rust\cargo' }
+    if ($env:CARGO_HOME -and (Test-Path (Join-Path $env:CARGO_HOME 'bin'))) {
+        $cargoBin = Join-Path $env:CARGO_HOME 'bin'
+        if ($env:Path -notlike "*$cargoBin*") { $env:Path = "$cargoBin;$env:Path" }
+    }
+    if (-not $env:CARGO_TARGET_DIR -and (Test-Path 'D:\rust')) {
+        $env:CARGO_TARGET_DIR = 'D:\rust\target\kairos'
+    }
+}
+function Resolve-LocalUpdaterKey([string]$ExpectedPubKey) {
+    if ($env:TAURI_SIGNING_PRIVATE_KEY_PATH -and $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+        if (-not (Test-Path -LiteralPath $env:TAURI_SIGNING_PRIVATE_KEY_PATH -PathType Leaf)) {
+            throw "找不到环境变量指定的更新签名私钥：$($env:TAURI_SIGNING_PRIVATE_KEY_PATH)"
+        }
+        $pubCandidate = "$($env:TAURI_SIGNING_PRIVATE_KEY_PATH).pub"
+        if (Test-Path -LiteralPath $pubCandidate -PathType Leaf) {
+            $localPub = (Get-Content -LiteralPath $pubCandidate -Raw -Encoding UTF8).Trim()
+            if ($ExpectedPubKey -and $localPub -ne $ExpectedPubKey) {
+                throw '本机更新签名公钥与 tauri.conf.json 中的 plugins.updater.pubkey 不一致，已停止发布'
+            }
+        }
+        return @{ KeyPath = $env:TAURI_SIGNING_PRIVATE_KEY_PATH; Password = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD; PasswordPath = $null }
+    }
+    $keyDir = Join-Path $env:USERPROFILE '.tauri/kairos-updater'
+    $privPath = Join-Path $keyDir 'kairos.key'
+    $pubPath = "$privPath.pub"
+    $pwdPath = Join-Path $keyDir 'password.dpapi'
+    if (-not (Test-Path -LiteralPath $privPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $pubPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $pwdPath -PathType Leaf)) {
+        throw "缺少本机桌面更新签名密钥（期望目录：$keyDir），请恢复原密钥或运行 scripts/setup-updater-signing.ps1"
+    }
+    $localPub = (Get-Content -LiteralPath $pubPath -Raw -Encoding UTF8).Trim()
+    if ($ExpectedPubKey -and $localPub -ne $ExpectedPubKey) {
+        throw '本机更新签名公钥与 tauri.conf.json 中的 plugins.updater.pubkey 不一致，已停止发布'
+    }
+    return @{ KeyPath = $privPath; Password = $null; PasswordPath = $pwdPath }
+}
+function Invoke-LocalUpdaterSign([hashtable]$KeyInfo, [string]$ArtifactPath, [string]$Version, [string]$SignatureOutPath) {
+    $securePwd = $null
+    $pwd = $KeyInfo.Password
+    $prevKeyPath = $env:TAURI_SIGNING_PRIVATE_KEY_PATH
+    $prevPwd = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+    try {
+        if (-not $pwd -and $KeyInfo.PasswordPath) {
+            $securePwd = ConvertTo-SecureString ([IO.File]::ReadAllText($KeyInfo.PasswordPath))
+            $pwd = [Net.NetworkCredential]::new('', $securePwd).Password
+        }
+        if (-not $pwd) { throw '桌面更新签名口令为空，已停止签名' }
+        $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $KeyInfo.KeyPath
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $pwd
+        # 私钥口令仅走环境变量；屏蔽子进程输出避免敏感信息落盘
+        $null = & node (Join-Path $PSScriptRoot 'updater-signer.cjs') 'sign' $ArtifactPath $Version 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "本机桌面更新签名失败（退出码 $LASTEXITCODE）" }
+        $generatedSig = "$ArtifactPath.sig"
+        if (-not (Test-Path -LiteralPath $generatedSig -PathType Leaf)) { throw "签名完成后未生成 $generatedSig" }
+        Move-Item -LiteralPath $generatedSig -Destination $SignatureOutPath -Force
+    } finally {
+        $pwd = $null
+        if ($securePwd) { $securePwd.Dispose() }
+        if ($null -eq $prevKeyPath) { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PATH -ErrorAction SilentlyContinue } else { $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $prevKeyPath }
+        if ($null -eq $prevPwd) { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue } else { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $prevPwd }
+    }
+}
+function Get-GitHubRepositorySlug {
+    try {
+        $url = ((Run git @('remote', 'get-url', 'origin') -Capture) | Out-String).Trim()
+        $m = [regex]::Match($url, 'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$')
+        if ($m.Success) { return $m.Groups[1].Value }
+    } catch {}
+    return 'ajie203b/personal-workstation'
+}
+function Prune-ReleaseArtifacts([string]$OutDir, [string]$CurrentVersion, [string]$CurrentLogFile, [int]$KeepVersions = 2, [int]$KeepLogs = 10) {
+    if (-not (Test-Path -LiteralPath $OutDir)) { return 0 }
+    $removed = 0
+    $versionRegex = '^(?:personal-workstation-v|Kairos_|release-v|updater-v)(\d+\.\d+\.\d+)(?:\.apk|_x64-setup(?:-private|-public)?\.exe|\.json)?$'
+    $items = @(Get-ChildItem -LiteralPath $OutDir -Force | Where-Object {
+        $_.Name -notin @('logs', '.release.lock') -and $_.Name -notlike 'release-tests-*'
+    })
+    $versions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($CurrentVersion -and $CurrentVersion -match '^\d+\.\d+\.\d+$') { [void]$versions.Add($CurrentVersion) }
+    foreach ($item in $items) {
+        $m = [regex]::Match($item.Name, $versionRegex)
+        if ($m.Success) { [void]$versions.Add($m.Groups[1].Value) }
+    }
+    $keepSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($v in @($versions | Sort-Object { [version]$_ } -Descending | Select-Object -First $KeepVersions)) { [void]$keepSet.Add($v) }
+    if ($CurrentVersion) { [void]$keepSet.Add($CurrentVersion) }
+    foreach ($item in $items) {
+        $m = [regex]::Match($item.Name, $versionRegex)
+        if ($m.Success -and -not $keepSet.Contains($m.Groups[1].Value)) {
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force
+            $removed++
+        }
+    }
+    $logsPath = Join-Path $OutDir 'logs'
+    if (Test-Path -LiteralPath $logsPath) {
+        $oldLogs = @(Get-ChildItem -LiteralPath $logsPath -Filter '*.log' -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -Skip $KeepLogs |
+            Where-Object { $_.FullName -ne $CurrentLogFile })
+        foreach ($log in $oldLogs) {
+            Remove-Item -LiteralPath $log.FullName -Force
+            $removed++
+        }
+    }
+    return $removed
+}
 
 # ---------- 预检 ----------
 if ($Resume -and -not $Publish) { throw '-Resume 需要与 -Publish 一起使用' }
+$useLocalDesktop = $Exe -and -not $CloudDesktop
 $bundledJdk = Join-Path $env:LOCALAPPDATA 'jdk-21'
 if (Test-Path -LiteralPath "$bundledJdk\bin\java.exe") { $env:JAVA_HOME = $bundledJdk }
 if (-not (Test-Path "$env:JAVA_HOME\bin\java.exe")) { throw "找不到 JDK：$env:JAVA_HOME" }
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 
-if ($Exe) {
+if ($useLocalDesktop) {
+    Configure-LocalRustEnv
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        throw '找不到 cargo：请安装 Rust 工具链，或显式传 -CloudDesktop 改用云端纯公开构建'
+    }
+}
+
+if ($Publish -or ($Exe -and $CloudDesktop)) {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
         throw '没装 GitHub CLI：先运行 winget install GitHub.cli，重开终端后 gh auth login'
     }
@@ -179,10 +298,49 @@ if (-not $SkipPull -and -not $Resume) {
     $dirty = Run git @('status', '--porcelain') -Capture
     if ($dirty) { throw "工作区有未提交改动，先处理：`n$dirty" }
     Run git @('checkout', 'main')
-    Run git @('pull', '--ff-only') -Retry
+    try {
+        Run git @('pull', '--ff-only') -Retry
+    } catch {
+        if ($_.Exception.Data['kind'] -ne 'git_diverged') { throw }
+        $divergedError = $_
+        Write-Host '远端 main 有新提交（如每日榜单更新），尝试自动 rebase 对齐...' -ForegroundColor Yellow
+        try {
+            Run git @('rebase', 'FETCH_HEAD')
+            Write-Host '已自动 rebase 对齐 origin/main' -ForegroundColor Green
+        } catch {
+            try { Run git @('rebase', '--abort') } catch {}
+            throw $divergedError
+        }
+    }
 }
 
 $Result.stage = '校验版本和检查点'
+$privateToolsEntry = Join-Path $Root 'extensions/private-tools/src/index.ts'
+if (Test-Path -LiteralPath $privateToolsEntry -PathType Leaf) {
+    $privateToolsEnabled = $env:KAIROS_PUBLIC_ONLY -ne '1'
+    $Result.privateTools = $privateToolsEnabled
+    Write-Host "私有工具扩展：$(if ($privateToolsEnabled) { '已启用（打进本机构建，不入公开主仓）' } else { '已禁用（KAIROS_PUBLIC_ONLY=1 纯公开构建）' })"
+    $privateRepoDir = Join-Path $Root 'extensions/private-tools'
+    if (Test-Path -LiteralPath (Join-Path $privateRepoDir '.git')) {
+        try {
+            $privateDirty = Run git @('-C', $privateRepoDir, 'status', '--porcelain') -Capture
+            if ($privateDirty) {
+                $Result.privateToolsWarning = 'extensions/private-tools 有未提交改动（不影响公开主仓发版，建议单独提交备份）'
+                Write-Host "提示：$($Result.privateToolsWarning)" -ForegroundColor Yellow
+            }
+        } catch {}
+    }
+}
+if ($Publish) {
+    $privateLeakTargets = @('extensions/private-tools', 'src-tauri/capabilities/archive.json', 'src-tauri/capabilities/reading-sources.json', 'src-tauri/permissions/autogenerated') |
+        Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) }
+    if ($privateLeakTargets.Count -gt 0) {
+        $trackedPrivate = @(Run git (@('ls-files', '--') + $privateLeakTargets) -Capture | Where-Object { $_.Trim() })
+        if ($trackedPrivate.Count -gt 0) {
+            throw "检测到私有扩展文件被公开主仓 git 跟踪（$($trackedPrivate -join ', ')），已停止发布以防泄露及破坏云端桌面构建"
+        }
+    }
+}
 $pkgVer = (Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
 $lockPath = Join-Path $Root 'package-lock.json'
 if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) { throw '缺少 package-lock.json，不能确认发布版本' }
@@ -203,10 +361,15 @@ $Result.tag = $tag
 $apkOut = Join-Path $outDir "personal-workstation-$tag.apk"
 $statePath = Join-Path $outDir "release-$tag.json"
 $updaterConfigured = $false
+$updaterPublicKey = $null
 $updaterConfigPath = Join-Path $Root 'src-tauri/tauri.conf.json'
 if (Test-Path -LiteralPath $updaterConfigPath) {
     $updaterPublicKey = (Get-Content -LiteralPath $updaterConfigPath -Raw | ConvertFrom-Json).plugins.updater.pubkey
     $updaterConfigured = [bool]($updaterPublicKey -and $updaterPublicKey -notlike 'REPLACE_WITH_*')
+}
+$localUpdaterKey = $null
+if ($Publish -and $useLocalDesktop -and $updaterConfigured -and -not $Resume) {
+    $localUpdaterKey = Resolve-LocalUpdaterKey $updaterPublicKey
 }
 
 if ($Publish) {
@@ -236,7 +399,7 @@ if ($Publish) {
                 ForEach-Object { Add-Content -LiteralPath $LogFile -Value $_ -Encoding UTF8 }
             Write-Host "版本准备完成，继续发布 $nextTag"
             # 重新执行完整预检，让版本、提交和所有产物始终对应。
-            & $PSCommandPath -Publish -SkipPull -Result $Result
+            & $PSCommandPath -Publish -SkipPull -CloudDesktop:$CloudDesktop -Result $Result
             return
         }
     }
@@ -248,6 +411,24 @@ if ($Publish) {
         }
         if (-not (Test-Path -LiteralPath $apkOut) -or (Get-FileHash -LiteralPath $apkOut).Hash -ne $state.apkHash -or
             (Get-DistHash) -ne $state.distHash) { throw '本地构建产物已改变，不能续跑，请恢复原产物或升版本重新发布' }
+        if ($state.desktopMode -eq 'local') {
+            $resumeExe = Join-Path $outDir "Kairos_${verName}_x64-setup.exe"
+            if (-not $state.exeHash -or -not (Test-Path -LiteralPath $resumeExe) -or
+                (Get-FileHash -LiteralPath $resumeExe).Hash -ne $state.exeHash) {
+                throw '本地桌面安装包已改变或缺失，不能续跑，请恢复原产物或升版本重新发布'
+            }
+            if ($updaterConfigured) {
+                $resumeUpdaterDir = Join-Path $outDir "updater-$tag"
+                $resumeSig = Join-Path $resumeUpdaterDir "Kairos_${verName}_x64-setup.exe.sig"
+                $resumeManifest = Join-Path $resumeUpdaterDir 'latest.json'
+                if (-not $state.sigHash -or -not (Test-Path -LiteralPath $resumeSig) -or
+                    (Get-FileHash -LiteralPath $resumeSig).Hash -ne $state.sigHash -or
+                    -not $state.manifestHash -or -not (Test-Path -LiteralPath $resumeManifest) -or
+                    (Get-FileHash -LiteralPath $resumeManifest).Hash -ne $state.manifestHash) {
+                    throw '本地更新签名或清单已改变或缺失，不能续跑，请恢复原产物或升版本重新发布'
+                }
+            }
+        }
         Step "从检查点继续 $tag（提交 $($commit.Substring(0, 7))）"
         $Result.resume = $true
     }
@@ -330,11 +511,90 @@ Write-Host '签名一致，可以覆盖安装' -ForegroundColor Green
 if (-not $Resume) { Copy-Item $apk $apkOut -Force }
 $Result.apk = $apkOut
 Write-Host "APK：$apkOut（$([math]::Round((Get-Item $apkOut).Length / 1MB, 1)) MB）" -ForegroundColor Green
-if ($Publish -and -not $Resume) {
+if ($Publish -and -not $Resume -and -not $useLocalDesktop) {
     $state = @{ schema = 1; commit = $commit; version = $verName; apkHash = (Get-FileHash -LiteralPath $apkOut).Hash;
-        distHash = Get-DistHash; runId = $null; pagesPushed = $false }
+        distHash = Get-DistHash; desktopMode = 'cloud'; runId = $null; pagesPushed = $false }
     Save-Checkpoint
     $Result.resume = $true
+}
+
+# ---------- 本机 Windows 桌面端构建、签名与验签 ----------
+$expectedExe = "Kairos_${verName}_x64-setup.exe"
+$exeOut = Join-Path $outDir $expectedExe
+$updaterDirectory = Join-Path $outDir "updater-$tag"
+$sigOut = Join-Path $updaterDirectory "$expectedExe.sig"
+$manifestOut = Join-Path $updaterDirectory 'latest.json'
+
+if ($useLocalDesktop) {
+    if (-not $Resume) {
+        Step '本机构建 Windows 桌面端（复用本次 dist）'
+        $noBuildConfig = Join-Path $env:TEMP "kairos-tauri-nobuild-$([guid]::NewGuid().ToString('N')).json"
+        Set-Content -LiteralPath $noBuildConfig -Value '{"build":{"beforeBuildCommand":""}}' -Encoding utf8NoBOM
+        try {
+            Run npx @('tauri', 'build', '--config', $noBuildConfig)
+        } finally {
+            Remove-Item -LiteralPath $noBuildConfig -Force -ErrorAction SilentlyContinue
+        }
+
+        Step '运行桌面端原生测试'
+        Run cargo @('test', '--manifest-path', 'src-tauri/Cargo.toml', '--release')
+
+        $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'src-tauri/target' }
+        $nsisDir = Join-Path $targetDir 'release/bundle/nsis'
+        $builtInstallers = @(Get-ChildItem -LiteralPath $nsisDir -Filter $expectedExe -File -ErrorAction SilentlyContinue)
+        if ($builtInstallers.Count -ne 1) {
+            throw "本机桌面打包未产出唯一的 $expectedExe（目录：$nsisDir）"
+        }
+        Copy-Item -LiteralPath $builtInstallers[0].FullName -Destination $exeOut -Force
+        Write-Host "exe：$exeOut（$([math]::Round((Get-Item $exeOut).Length / 1MB, 1)) MB）" -ForegroundColor Green
+        $Result.exe = $exeOut
+
+        $sigHash = $null
+        $manifestHash = $null
+        if ($Publish -and $updaterConfigured) {
+            Step '生成并核验桌面自动更新签名和清单'
+            New-Item -ItemType Directory -Force -Path $updaterDirectory | Out-Null
+            Invoke-LocalUpdaterSign -KeyInfo $localUpdaterKey -ArtifactPath $exeOut -Version $verName -SignatureOutPath $sigOut
+            $signatureText = (Get-Content -LiteralPath $sigOut -Raw -Encoding UTF8).Trim()
+            $repoSlug = Get-GitHubRepositorySlug
+            $manifestObj = [ordered]@{
+                version   = $verName
+                notes     = $notes
+                pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+                platforms = [ordered]@{
+                    'windows-x86_64' = [ordered]@{
+                        signature = $signatureText
+                        url       = "https://github.com/$repoSlug/releases/download/$tag/$expectedExe"
+                    }
+                }
+            }
+            $manifestObj | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestOut -Encoding utf8NoBOM
+            Run node @('scripts/verify-updater.mjs', '--config', $updaterConfigPath, '--artifact', $exeOut,
+                '--signature', $sigOut, '--manifest', $manifestOut, '--version', $verName)
+            $sigHash = (Get-FileHash -LiteralPath $sigOut).Hash
+            $manifestHash = (Get-FileHash -LiteralPath $manifestOut).Hash
+        }
+
+        if ($Publish) {
+            $state = @{
+                schema       = 1
+                commit       = $commit
+                version      = $verName
+                desktopMode  = 'local'
+                apkHash      = (Get-FileHash -LiteralPath $apkOut).Hash
+                distHash     = Get-DistHash
+                exeHash      = (Get-FileHash -LiteralPath $exeOut).Hash
+                sigHash      = $sigHash
+                manifestHash = $manifestHash
+                pagesPushed  = $false
+            }
+            Save-Checkpoint
+            $Result.resume = $true
+        }
+    } else {
+        Write-Host "复用已核验的本机 exe：$exeOut" -ForegroundColor Green
+        $Result.exe = $exeOut
+    }
 }
 
 # ---------- 发布 / 触发 exe ----------
@@ -374,6 +634,77 @@ function Wait-OnlineVersion([string]$siteUrl, [string]$expectedVersion) {
 }
 
 if ($Exe) {
+    if ($useLocalDesktop) {
+        if ($Publish) {
+            $publishBranch = (Run git @('rev-parse', '--abbrev-ref', 'HEAD') -Capture).Trim()
+            if ($publishBranch -eq 'main' -and -not $remoteTagCommit -and -not $state.mainPushed) {
+                Step '推送 main，确保发布源码与远端同步'
+                Run git @('push', 'origin', "${commit}:refs/heads/main") -Retry
+                $state.mainPushed = $true
+                Save-Checkpoint
+            }
+            Step "推送标签 $tag 并创建 Release（上传本机 APK 与 Windows 桌面端）"
+            if (-not $Resume -or -not $remoteTagCommit) {
+                if (-not $localTag) { Run git @('tag', $tag) }
+                Run git @('push', 'origin', $tag)
+            }
+            $releaseArtifacts = [Collections.Generic.List[hashtable]]::new()
+            $releaseArtifacts.Add(@{ path = $apkOut; name = (Split-Path $apkOut -Leaf); hash = $state.apkHash })
+            $releaseArtifacts.Add(@{ path = $exeOut; name = $expectedExe; hash = $state.exeHash })
+            if ($updaterConfigured) {
+                $releaseArtifacts.Add(@{ path = $sigOut; name = "$expectedExe.sig"; hash = $state.sigHash })
+                $releaseArtifacts.Add(@{ path = $manifestOut; name = 'latest.json'; hash = $state.manifestHash })
+            }
+            $existing = if ($Resume) { Find-Release }
+            if (-not $existing) {
+                $notesFile = Join-Path $env:TEMP "kairos-notes-$tag.md"
+                Set-Content -LiteralPath $notesFile -Value $notes -Encoding UTF8
+                $createArgs = @('release', 'create', $tag) + @($releaseArtifacts | ForEach-Object { $_.path }) + @('--title', $tag, '--notes-file', $notesFile)
+                try { Run gh $createArgs }
+                catch {
+                    if ($_.Exception.Data['kind'] -ne 'network') { throw }
+                    $existing = Find-Release
+                    if (-not $existing) { throw }
+                }
+            }
+            if ($existing) {
+                foreach ($item in $releaseArtifacts) {
+                    $existing = Sync-ReleaseAsset $existing $item.path $item.hash
+                }
+            }
+
+            $Result.stage = '核验 Release 附件'
+            $release = Read-Release
+            $assets = @($release.assets | ForEach-Object { $_.name })
+            Write-Host "`nRelease $tag 附件：" -ForegroundColor Green
+            $assets | ForEach-Object { Write-Host "  $_" }
+            foreach ($item in $releaseArtifacts) {
+                if ($assets -notcontains $item.name) {
+                    throw "Release $tag 缺少附件 $($item.name)，本次发布未完成"
+                }
+                $asset = $release.assets | Where-Object { $_.name -eq $item.name } | Select-Object -First 1
+                if ($asset.digest -ne "sha256:$($item.hash)") {
+                    throw "Release 附件与本机产物不一致：$($item.name)"
+                }
+            }
+            Write-Host $release.html_url
+
+            if (-not $Resume -or -not $state.pagesPushed) {
+                Step '发布网页版和更新检测版本'
+                $previousSiteUrl = $env:DEPLOY_SITE_URL
+                try {
+                    $env:DEPLOY_SITE_URL = $pagesUrl
+                    Run $gitBash @('./scripts/deploy-gh-pages.sh', '--fast')
+                } finally { $env:DEPLOY_SITE_URL = $previousSiteUrl }
+                $state.pagesPushed = $true
+                Save-Checkpoint
+            }
+            Step '等待 GitHub Pages 生效（最多约三分钟）'
+            Wait-OnlineVersion $pagesUrl $verName
+            $Result.pages = $pagesUrl
+            $Result.release = $release.html_url
+        }
+    } else {
     $since = (Get-Date).ToUniversalTime().AddSeconds(-30)
 
     if ($Publish) {
@@ -401,7 +732,7 @@ if ($Exe) {
                 if (-not $existing) { throw }
             }
         }
-        if ($existing) { Sync-ReleaseApk $existing }
+        if ($existing) { $existing = Sync-ReleaseAsset $existing $apkOut $state.apkHash }
         $runId = if ($Resume -and $state.runId) { $state.runId } else { Wait-DesktopRun 'push' $since $tag $commit }
         $state.runId = $runId
         Save-Checkpoint
@@ -437,15 +768,21 @@ if ($Exe) {
         Run gh @('run', 'watch', "$runId", '--exit-status', '--interval', '20') -Retry
     }
 
-    $expectedExe = "Kairos_${verName}_x64-setup.exe"
-    $exeOut = Join-Path $outDir $expectedExe
     if ($Resume -and $state.exeHash -and (Test-Path -LiteralPath $exeOut) -and
         (Get-FileHash -LiteralPath $exeOut).Hash -eq $state.exeHash) {
         Step '复用已核验的本地 exe'
     } else {
         Step '下载 exe'
         $tmp = Join-Path $env:TEMP "kairos-exe-$runId-$([guid]::NewGuid().ToString('N'))"
-        $downloadedDirectory = Run gh @('run', 'download', "$runId", '-n', 'Kairos-windows', '-D', $tmp) -Retry -DownloadDirectory $tmp
+        try {
+            $downloadedDirectory = Run gh @('run', 'download', "$runId", '-n', 'Kairos-windows', '-D', $tmp) -Retry -DownloadDirectory $tmp
+        } catch {
+            if (-not $Publish -or $_.Exception.Data['kind'] -ne 'network') { throw }
+            Write-Host 'Actions 产物下载网络失败，自动改从 GitHub Release 附件下载 exe...' -ForegroundColor Yellow
+            $downloadedDirectory = Join-Path $env:TEMP "kairos-exe-release-$tag-$([guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Force $downloadedDirectory | Out-Null
+            Run gh @('release', 'download', $tag, '--pattern', $expectedExe, '--dir', $downloadedDirectory, '--clobber') -Retry
+        }
         $installers = @(Get-ChildItem -LiteralPath $downloadedDirectory -Filter $expectedExe -Recurse -File)
         if ($installers.Count -ne 1) { throw "构建附件中未找到唯一的 $expectedExe，已停止" }
         Copy-Item -LiteralPath $installers[0].FullName -Destination $exeOut -Force
@@ -477,11 +814,10 @@ if ($Exe) {
             foreach ($required in @("$expectedExe.sig", 'latest.json')) {
                 if ($assets -notcontains $required) { throw "Release 缺少 $required，不能发布不完整的自动更新" }
             }
-            $updaterDirectory = Join-Path $outDir "updater-$tag"
             New-Item -ItemType Directory -Force $updaterDirectory | Out-Null
             Run gh @('release', 'download', $tag, '--pattern', 'latest.json', '--pattern', "$expectedExe.sig", '--dir', $updaterDirectory, '--clobber') -Retry
             Run node @('scripts/verify-updater.mjs', '--config', $updaterConfigPath, '--artifact', $exeOut,
-                '--signature', (Join-Path $updaterDirectory "$expectedExe.sig"), '--manifest', (Join-Path $updaterDirectory 'latest.json'), '--version', $verName)
+                '--signature', $sigOut, '--manifest', $manifestOut, '--version', $verName)
         }
 
         if (-not $Resume -or -not $state.pagesPushed) {
@@ -499,7 +835,16 @@ if ($Exe) {
         $Result.pages = $pagesUrl
         $Result.release = $release.html_url
     }
+    }
 }
+
+try {
+    $pruned = Prune-ReleaseArtifacts -OutDir $outDir -CurrentVersion $verName -CurrentLogFile $LogFile
+    if ($pruned -gt 0) {
+        $Result.pruned = $pruned
+        Write-Host "已自动清理 $pruned 项旧版本缓存（apk/ 保留最近 2 个版本及最近 10 份日志）" -ForegroundColor DarkGray
+    }
+} catch {}
 
 Write-Host "`n完成。" -ForegroundColor Green
 Write-Host "详细日志：$LogFile"
