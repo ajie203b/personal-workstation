@@ -1,5 +1,12 @@
 # 更新记录
 
+## v4.1.33 · 2026年12月4日
+
+- fix: 修复任务详情页优先级与开始时间重叠，统一本机三端打包与更新签名
+- data: 每日更新模型智能排名
+
+安卓版本码为 137。
+
 ## v4.1.32 · 2026年12月3日
 
 - fix(tauri): move private capabilities out of public build
