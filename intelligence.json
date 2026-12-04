@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T01:09:47.266Z",
+  "generatedAt": "2026-12-04T13:54:30.284Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -269,6 +269,11 @@
       "creator": "Alibaba"
     },
     {
+      "name": "GLM-5.4 (Max)",
+      "score": 42,
+      "creator": "Z AI"
+    },
+    {
       "name": "Claude Sonnet 5.5 (High)",
       "score": 41,
       "creator": "Anthropic"
@@ -507,6 +512,11 @@
       "name": "Claude Haiku 5.5 (Medium)",
       "score": 25,
       "creator": "Anthropic"
+    },
+    {
+      "name": "Qwen4 35B A3B (Xhigh)",
+      "score": 25,
+      "creator": "Alibaba"
     },
     {
       "name": "GPT-5.6 Luna (Max)",
