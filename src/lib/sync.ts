@@ -21,6 +21,13 @@ import {
   type MathNotesBaseline,
   type MathNotesSyncFile,
 } from './mathNotesSyncMerge'
+import {
+  buildSubscriptionsSyncFile,
+  mergeSubscriptionsSync,
+  parseSubscriptionsSyncFile,
+  SUBSCRIPTIONS_SYNC_FILE,
+} from '@/modules/tools/subscriptions/syncMerge'
+import { parseGridState, TOOL_GRID_STATE_KEY, TOOL_VISITS_KEY } from '@/modules/tools/toolOrder'
 
 /**
  * 可选 WebDAV 同步（v2.0）：本地优先不变，只是把同一份数据放到自己的 WebDAV 上。
@@ -65,6 +72,7 @@ const LAST_ERROR_KEY = 'lastSyncError'
 const AUTO_BACKOFF_KEY = 'lastSyncBackoff'
 /** 笔记同步失败的原因（主同步照常成功；成功一次就清掉） */
 const MATH_ERROR_KEY = 'lastMathNotesSyncError'
+const SUBSCRIPTIONS_ERROR_KEY = 'subscriptionsSyncError'
 const MATH_BASELINE_KEY = 'mathNotesSyncBaseline'
 /** 本机的笔记清空纪元（只在本机，不进导出 / 同步，见 tasks.ts LOCAL_ONLY_SETTINGS） */
 export const MATH_EPOCH_KEY = 'mathNotesSyncEpoch'
@@ -407,6 +415,8 @@ export interface SyncReport {
   pendingLocal: number
   /** 手写计算笔记（独立文件）的同步结果；失败不影响主同步 */
   mathNotes: { ok: true; pages: number } | { ok: false; error: string }
+  /** 订阅源 / 轻应用（独立文件，不含 Cookie）的同步结果；失败不影响主同步 */
+  subscriptions?: { ok: true; sources: number } | { ok: false; error: string }
 }
 
 const DOC_KIND_MIME: Record<Doc['kind'], string> = {
@@ -431,6 +441,8 @@ const SYNC_EXCLUDED_SETTINGS = new Set([
   'mathNotesSyncEpoch',
   'mathNotesSyncError',
   'mathNotesSyncBaseline',
+  'subscriptionsSyncError',
+  'toolGridState',
 ])
 
 /** 轻量读取当前本地同步载荷：单事务只读元数据 + blobs 主键，避免每次同步把全库 PDF/EPUB 本体读进内存 */
@@ -559,6 +571,83 @@ async function syncMathNotes(cfg: WebdavConfig, base: string, app: string): Prom
   }
 }
 
+async function syncSubscriptionsOnce(cfg: WebdavConfig, base: string, app: string): Promise<number> {
+  const url = join(base, SUBSCRIPTIONS_SYNC_FILE)
+  const got = await getText(cfg, url)
+  const remoteText = got?.text ? await decryptSyncText(got.text, cfg.e2eePassphrase) : null
+  const remote = remoteText ? parseSubscriptionsSyncFile(remoteText) : null
+
+  const [baseSources, baseMarkets, tombstones, gridRow, visitsRow] = await Promise.all([
+    db.rssSources.toArray(),
+    db.rssMarkets.toArray(),
+    db.tombstones.toArray(),
+    db.settings.get(TOOL_GRID_STATE_KEY),
+    db.settings.get(TOOL_VISITS_KEY),
+  ])
+  const localGrid = parseGridState(gridRow?.value, visitsRow?.value)
+  const merged = mergeSubscriptionsSync(
+    { sources: baseSources, markets: baseMarkets, gridOrder: localGrid, tombstones },
+    remote,
+  )
+
+  await db.transaction('rw', [db.rssSources, db.rssMarkets, db.tombstones, db.settings], async () => {
+    for (const t of merged.tombstones) {
+      const cur = await db.tombstones.get(t.id)
+      if (!cur || t.ts > cur.ts) await db.tombstones.put(t)
+    }
+    const dead = new Set((await db.tombstones.toArray()).map((t) => t.id))
+    const nextSources = merged.sources.filter((s) => !dead.has(s.id))
+    const curSources = (await db.rssSources.toArray()).filter((s) => !dead.has(s.id))
+    const srcPlan = planReconcile({ merged: nextSources, base: baseSources, current: curSources, key: (s) => s.id, ts: (s) => s.updatedAt })
+    if (srcPlan.put.length) await db.rssSources.bulkPut(srcPlan.put)
+    const delSources = [...srcPlan.del, ...(await db.rssSources.toCollection().primaryKeys() as string[]).filter((id) => dead.has(id))]
+    if (delSources.length) await db.rssSources.bulkDelete(delSources)
+
+    const nextMarkets = merged.markets.filter((m) => !dead.has(m.id))
+    const curMarkets = (await db.rssMarkets.toArray()).filter((m) => !dead.has(m.id))
+    const mktPlan = planReconcile({ merged: nextMarkets, base: baseMarkets, current: curMarkets, key: (m) => m.id, ts: (m) => m.updatedAt })
+    if (mktPlan.put.length) await db.rssMarkets.bulkPut(mktPlan.put)
+    const delMarkets = [...mktPlan.del, ...(await db.rssMarkets.toCollection().primaryKeys() as string[]).filter((id) => dead.has(id))]
+    if (delMarkets.length) await db.rssMarkets.bulkDelete(delMarkets)
+
+    if (merged.gridOrder) {
+      await db.settings.put({ key: TOOL_GRID_STATE_KEY, value: merged.gridOrder })
+    }
+  })
+
+  const [afterSources, afterMarkets, afterTombs, afterGrid] = await Promise.all([
+    db.rssSources.toArray(),
+    db.rssMarkets.toArray(),
+    db.tombstones.toArray(),
+    db.settings.get(TOOL_GRID_STATE_KEY),
+  ])
+  const relevant = new Set<string>([
+    ...merged.tombstones.map((t) => t.id),
+    ...(remote?.sources ?? []).map((s) => s.id),
+    ...(remote?.markets ?? []).map((m) => m.id),
+    ...baseSources.map((s) => s.id),
+    ...baseMarkets.map((m) => m.id),
+  ])
+  const file = buildSubscriptionsSyncFile(app, {
+    sources: afterSources,
+    markets: afterMarkets,
+    gridOrder: parseGridState(afterGrid?.value),
+    tombstones: afterTombs.filter((t) => relevant.has(t.id)),
+  })
+  const encoded = await maybeEncryptSyncText(JSON.stringify(file), cfg.e2eePassphrase)
+  await putText(cfg, url, encoded, got?.etag, !got)
+  return afterSources.length
+}
+
+async function syncSubscriptions(cfg: WebdavConfig, base: string, app: string): Promise<number> {
+  try {
+    return await syncSubscriptionsOnce(cfg, base, app)
+  } catch (e) {
+    if (e instanceof Error && e.message === 'CONFLICT') return await syncSubscriptionsOnce(cfg, base, app)
+    throw e
+  }
+}
+
 async function performSync(onProgress?: (p: SyncProgress) => void): Promise<SyncReport> {
   const cfg = await getWebdavConfig()
   if (!cfg?.url) throw new Error('还没有填写 WebDAV 地址')
@@ -674,6 +763,17 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
     await db.settings.put({ key: MATH_ERROR_KEY, value: { at: Date.now(), message } }).catch(() => undefined)
   }
 
+  // 5) 订阅源独立文件（不含 Cookie）：失败只记原因，不让主同步失败
+  let subscriptions: SyncReport['subscriptions']
+  try {
+    subscriptions = { ok: true, sources: await syncSubscriptions(cfg, base, pushed.app) }
+    await db.settings.delete(SUBSCRIPTIONS_ERROR_KEY)
+  } catch (e) {
+    const message = e instanceof Error ? (e.message === 'CONFLICT' ? '订阅源同步文件冲突，下次同步会重试' : e.message) : String(e)
+    subscriptions = { ok: false, error: message }
+    await db.settings.put({ key: SUBSCRIPTIONS_ERROR_KEY, value: { at: Date.now(), message } }).catch(() => undefined)
+  }
+
   const at = Date.now()
   await db.settings.put({ key: LAST_KEY, value: at })
   await db.settings.delete(LAST_ERROR_KEY)
@@ -687,6 +787,7 @@ async function performSync(onProgress?: (p: SyncProgress) => void): Promise<Sync
     at,
     pendingLocal: stat.pending,
     mathNotes,
+    subscriptions,
   }
 }
 

@@ -33,6 +33,8 @@ export const PAGE_TITLE: Record<string, string> = {
   '/tools/idphoto': '证件照 / 报名照',
   '/tools/ocr': '本地 OCR',
   '/tools/math-notes': '手写计算',
+  '/tools/subscriptions': '订阅源管理',
+  '/tools/subscriptions/market': '订阅源聚集地',
   '/settings': '设置',
   '/share': '分享接收',
 }

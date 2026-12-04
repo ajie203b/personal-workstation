@@ -54,14 +54,14 @@ export function Sheet({
           <div className="sheet-grabber md:hidden" aria-hidden {...handle}>
             <span />
           </div>
-          <div className="flex items-center justify-between px-5 h-14 shrink-0 border-b border-outline md:touch-none md:select-none md:cursor-grab" {...handle}
+          <div className="flex items-center justify-between gap-2 px-5 h-14 shrink-0 overflow-hidden border-b border-outline md:touch-none md:select-none md:cursor-grab" {...handle}
             onPointerDown={(event) => {
               if (window.matchMedia('(min-width: 768px)').matches) handle.onPointerDown(event)
             }}>
-            <RadixDialog.Title className="text-base font-semibold">{title}</RadixDialog.Title>
+            <RadixDialog.Title className="min-w-0 flex-1 truncate text-base font-semibold">{title}</RadixDialog.Title>
             <RadixDialog.Close
               aria-label="关闭"
-              className="grid place-items-center size-11 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
+              className="shrink-0 grid place-items-center size-11 rounded-sm text-on-surface-2 hover:bg-surface-3 hover:text-on-surface transition-colors"
             >
               <X size={20} />
             </RadixDialog.Close>

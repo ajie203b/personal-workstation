@@ -61,6 +61,7 @@
     "docx": "^9.14.0",
     "docx-preview": "^0.4.1",
     "hast-util-from-html": "^2.0.3",
+    "hls.js": "^1.7.4",
     "html-to-image": "^1.11.13",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.2",

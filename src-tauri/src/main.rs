@@ -1,6 +1,7 @@
 // 发布版不弹黑色控制台窗口
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod local_markdown;
+mod web_container;
 #[cfg(kairos_private_tools)]
 #[path = "../../extensions/private-tools/tauri/archive.rs"]
 mod archive;
@@ -154,7 +155,8 @@ async fn reveal_saved_file(
 fn main() {
     let builder = tauri::Builder::default()
         .manage(SavedPathsState::default())
-        .manage(local_markdown::LocalMarkdownState::default());
+        .manage(local_markdown::LocalMarkdownState::default())
+        .manage(web_container::WebContainerState::default());
 
     #[cfg(kairos_private_tools)]
     let builder = builder
@@ -183,6 +185,11 @@ fn main() {
         local_markdown::local_markdown_write,
         local_markdown::local_markdown_image,
         local_markdown::local_document_open_with,
+        web_container::web_container_control,
+        web_container::web_container_open_window,
+        web_container::web_container_clear_data,
+        web_container::rss_fetch_url,
+        web_container::rss_fetch_image,
         archive::archive_browser,
         archive::archive_downloads,
         archive::archive_download_read,
@@ -209,6 +216,11 @@ fn main() {
         local_markdown::local_markdown_write,
         local_markdown::local_markdown_image,
         local_markdown::local_document_open_with,
+        web_container::web_container_control,
+        web_container::web_container_open_window,
+        web_container::web_container_clear_data,
+        web_container::rss_fetch_url,
+        web_container::rss_fetch_image,
     ]);
 
     builder

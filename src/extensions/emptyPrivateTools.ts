@@ -5,5 +5,6 @@ export const privateTools: PrivateToolsExtension = {
   toolEntries: [],
   pageTitles: {},
   commandActions: [],
+  presetSubscriptionMarkets: [],
   useToolBadges: () => ({}),
 }

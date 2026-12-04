@@ -52,6 +52,10 @@ const IdPhotoPage = lazy(() => import('@/modules/tools/idphoto/IdPhotoPage').the
 const OcrPage = lazy(() => import('@/modules/tools/ocr/OcrPage').then((m) => ({ default: m.OcrPage })))
 const MathNotesPage = lazy(() => import('@/modules/tools/mathnotes/MathNotesPage').then((m) => ({ default: m.MathNotesPage })))
 const NjustReportPage = lazy(() => import('@/modules/tools/njust/NjustReportPage').then((m) => ({ default: m.NjustReportPage })))
+const SubscriptionsManagePage = lazy(() => import('@/modules/tools/subscriptions/SubscriptionsManagePage').then((m) => ({ default: m.SubscriptionsManagePage })))
+const SubscriptionViewPage = lazy(() => import('@/modules/tools/subscriptions/SubscriptionViewPage').then((m) => ({ default: m.SubscriptionViewPage })))
+const SubscriptionMarketPage = lazy(() => import('@/modules/tools/subscriptions/SubscriptionMarketPage').then((m) => ({ default: m.SubscriptionMarketPage })))
+const GlobalSubscriptionImportHost = lazy(() => import('@/modules/tools/subscriptions/GlobalSubscriptionImportHost').then((m) => ({ default: m.GlobalSubscriptionImportHost })))
 
 const RouteLoader = <PageSkeleton />
 
@@ -275,6 +279,9 @@ export default function App() {
             <Route path="tools/ocr" element={<OcrPage />} />
             <Route path="tools/math-notes" element={<MathNotesPage />} />
             <Route path="tools/njust-report" element={<NjustReportPage />} />
+            <Route path="tools/subscriptions" element={<SubscriptionsManagePage />} />
+            <Route path="tools/subscriptions/market" element={<SubscriptionMarketPage />} />
+            <Route path="tools/subscriptions/view/:id" element={<SubscriptionViewPage />} />
             <Route path="review" element={<Navigate to="/docs" replace />} />
             <Route path="docs" element={<DocsPage />} />
             <Route path="docs/new" element={<MdEditorRoute />} />
@@ -296,6 +303,7 @@ export default function App() {
       <KeyboardShortcutsHost />
       {/* 应用内更新与全局番茄结算：仅安卓 App / 桌面主窗口，独立文档窗口不重复触发 */}
       {isMainWindow() && <FocusGlobalSettlement />}
+      {isMainWindow() && (isNative() || isTauri()) && <Suspense fallback={null}><GlobalSubscriptionImportHost /></Suspense>}
       {isMainWindow() && (isNative() || isTauri()) && <Suspense fallback={null}><AppUpdateHost /></Suspense>}
     </>
   )

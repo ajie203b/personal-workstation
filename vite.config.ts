@@ -154,7 +154,12 @@ export default defineConfig(({ mode }) => {
         devOptions: { enabled: false },
       }),
     ],
-    server: lan ? { host: true } : {},
+    server: {
+      ...(lan ? { host: true } : {}),
+      watch: {
+        ignored: ['**/src-tauri/**', '**/android/**'],
+      },
+    },
     preview: lan ? { host: true } : { host: true },
   }
 })

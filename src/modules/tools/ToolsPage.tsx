@@ -1,6 +1,18 @@
-import { useMemo, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { ArrowUpRight } from 'lucide-react'
+import {
+  Compass,
+  FolderKanban,
+  PictureInPicture2,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/db'
 import { IntelligenceCard } from '@/modules/intelligence/IntelligenceCard'
@@ -9,24 +21,293 @@ import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { isNative, isTauri } from '@/lib/native'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
+import { Sheet } from '@/shared/ui/Sheet'
+import { Button } from '@/shared/ui/Button'
 import { TOOL_CATALOG, type ToolEntry } from './toolCatalog'
-import { orderTools, TOOL_VISITS_KEY } from './toolOrder'
+import {
+  activePinRemainingMs,
+  orderGridItems,
+  parseGridState,
+  pinGridItemForOneDay,
+  recordGridVisit,
+  subGridId,
+  TOOL_GRID_STATE_KEY,
+  TOOL_VISITS_KEY,
+  toolGridId,
+  unpinGridItem,
+} from './toolOrder'
 import { fileToolFor, stageToolFiles, type FileTool } from './toolFileDrop'
 import { setPendingOcrFiles } from './ocr/ocrHandoff'
+import { ImportSubscriptionsSheet } from './subscriptions/ImportSubscriptionsSheet'
+import { SubscriptionIcon } from './subscriptions/SubscriptionIcon'
+import { deleteRssSources } from './subscriptions/store'
+import { openDetachedWindow } from './subscriptions/containerBridge'
+import type { RssSource } from './subscriptions/types'
 
 const DROP_TARGETS: Partial<Record<string, FileTool>> = {
-  '/tools/pdf': 'pdf', '/tools/ocr': 'ocr', '/tools/idphoto': 'idphoto',
+  '/tools/pdf': 'pdf',
+  '/tools/ocr': 'ocr',
+  '/tools/idphoto': 'idphoto',
+}
+
+type UnifiedGridItem =
+  | {
+      kind: 'tool'
+      gridId: string
+      title: string
+      keywords: string
+      group: string
+      to: string
+      tool: ToolEntry
+    }
+  | {
+      kind: 'sub'
+      gridId: string
+      title: string
+      keywords: string
+      group: string
+      to: string
+      source: RssSource
+    }
+
+interface ActivePointerDrag {
+  item: UnifiedGridItem
+  fromIndex: number
+  overIndex: number
+  x: number
+  y: number
+}
+
+function formatRemainingHours(ms: number): string {
+  const hours = Math.ceil(ms / (60 * 60 * 1000))
+  return hours >= 1 ? `${hours} 小时` : '不到 1 小时'
 }
 
 export function ToolsPage() {
   const privateBadges = privateTools.useToolBadges()
   const savedVisits = useLiveQuery(() => db.settings.get(TOOL_VISITS_KEY), [])
+  const savedGrid = useLiveQuery(() => db.settings.get(TOOL_GRID_STATE_KEY), [])
+  const rssSources = useLiveQuery(
+    () => db.rssSources.filter((s) => s.enabled).toArray(),
+    [],
+  ) ?? []
+
   const navigate = useNavigate()
   const nativeClient = isNative() || isTauri()
 
-  const tools = useMemo(() => orderTools(TOOL_CATALOG, savedVisits?.value), [savedVisits?.value])
+  const [query, setQuery] = useState('')
+  const [filterKey, setFilterKey] = useState<string>('all')
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [dragState, setDragState] = useState<ActivePointerDrag | null>(null)
+  const [actionItem, setActionItem] = useState<{ item: UnifiedGridItem; index: number } | null>(null)
 
-  const allowDrop = (event: DragEvent) => {
+  const pendingPressRef = useRef<{
+    item: UnifiedGridItem
+    index: number
+    startX: number
+    startY: number
+    pointerId: number
+    pointerType: string
+    touchTimer: number | null
+  } | null>(null)
+  const dragRef = useRef<ActivePointerDrag | null>(null)
+  const suppressClickRef = useRef(false)
+
+  const gridState = useMemo(
+    () => parseGridState(savedGrid?.value, savedVisits?.value),
+    [savedGrid?.value, savedVisits?.value],
+  )
+
+  const allItems = useMemo<UnifiedGridItem[]>(() => {
+    const toolItems: UnifiedGridItem[] = TOOL_CATALOG.map((tool) => ({
+      kind: 'tool',
+      gridId: toolGridId(tool.to),
+      title: tool.title,
+      keywords: `${tool.title} ${tool.sub} ${tool.keywords}`.toLowerCase(),
+      group: '本地工具',
+      to: tool.to,
+      tool,
+    }))
+    const subItems: UnifiedGridItem[] = rssSources.map((source) => ({
+      kind: 'sub',
+      gridId: subGridId(source.id),
+      title: source.name,
+      keywords: `${source.name} ${source.url} ${source.group ?? ''} ${source.comment ?? ''}`.toLowerCase(),
+      group: source.group?.trim() || '未分组订阅',
+      to: `/tools/subscriptions/view/${source.id}`,
+      source,
+    }))
+    return orderGridItems([...toolItems, ...subItems], gridState)
+  }, [rssSources, gridState])
+
+  const subGroups = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of rssSources) {
+      if (s.group?.trim()) set.add(s.group.trim())
+    }
+    return [...set]
+  }, [rssSources])
+
+  const isFiltered = query.trim().length > 0 || filterKey !== 'all'
+
+  const visibleItems = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return allItems.filter((item) => {
+      if (filterKey === 'local' && item.kind !== 'tool') return false
+      if (filterKey === 'subs' && item.kind !== 'sub') return false
+      if (filterKey.startsWith('group:')) {
+        const target = filterKey.slice(6)
+        if (item.kind !== 'sub' || (item.source.group?.trim() || '') !== target) return false
+      }
+      if (!q) return true
+      return item.keywords.includes(q)
+    })
+  }, [allItems, query, filterKey])
+
+  // Pointer Events 拖拽引擎：不依赖 HTML5 drag，彻底兼容 Tauri WebView2（不会与系统文件拖放冲突）
+  useEffect(() => {
+    const clearPending = () => {
+      const p = pendingPressRef.current
+      if (p?.touchTimer !== null && p?.touchTimer !== undefined) {
+        window.clearTimeout(p.touchTimer)
+      }
+      pendingPressRef.current = null
+    }
+
+    const hitGridIndex = (x: number, y: number): number | null => {
+      const elements = document.elementsFromPoint(x, y)
+      for (const el of elements) {
+        const tile = (el as HTMLElement).closest?.('[data-grid-index]') as HTMLElement | null
+        if (tile) {
+          const raw = Number.parseInt(tile.dataset.gridIndex ?? '', 10)
+          if (Number.isInteger(raw) && raw >= 0) return raw
+        }
+      }
+      return null
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      const active = dragRef.current
+      if (active) {
+        e.preventDefault()
+        const over = hitGridIndex(e.clientX, e.clientY)
+        const next: ActivePointerDrag = {
+          ...active,
+          x: e.clientX,
+          y: e.clientY,
+          overIndex: over !== null ? over : active.overIndex,
+        }
+        dragRef.current = next
+        setDragState(next)
+        return
+      }
+
+      const pending = pendingPressRef.current
+      if (!pending || pending.pointerId !== e.pointerId) return
+      const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY)
+      if (pending.pointerType === 'touch') {
+        // 触屏移动超过阈值且尚未进入长按态，按正常滚动取消长按
+        if (dist > 10) clearPending()
+        return
+      }
+      // 鼠标 / 触控板移动超过 7px 立即起拖
+      if (dist > 7) {
+        const started: ActivePointerDrag = {
+          item: pending.item,
+          fromIndex: pending.index,
+          overIndex: pending.index,
+          x: e.clientX,
+          y: e.clientY,
+        }
+        clearPending()
+        dragRef.current = started
+        setDragState(started)
+        document.body.style.userSelect = 'none'
+      }
+    }
+
+    const finishPointer = () => {
+      clearPending()
+      const active = dragRef.current
+      if (!active) return
+      dragRef.current = null
+      setDragState(null)
+      document.body.style.userSelect = ''
+      suppressClickRef.current = true
+      window.setTimeout(() => { suppressClickRef.current = false }, 180)
+
+      if (active.overIndex !== active.fromIndex) {
+        void pinGridItemForOneDay(active.item.gridId, active.overIndex)
+      }
+    }
+
+    window.addEventListener('pointermove', onPointerMove, { passive: false })
+    window.addEventListener('pointerup', finishPointer)
+    window.addEventListener('pointercancel', finishPointer)
+    return () => {
+      clearPending()
+      document.body.style.userSelect = ''
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', finishPointer)
+      window.removeEventListener('pointercancel', finishPointer)
+    }
+  }, [])
+
+  const handleTilePointerDown = (event: ReactPointerEvent, item: UnifiedGridItem, index: number) => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return
+    if (isFiltered) {
+      if (event.pointerType === 'touch') {
+        const timer = window.setTimeout(() => {
+          suppressClickRef.current = true
+          setActionItem({ item, index })
+        }, 420)
+        pendingPressRef.current = {
+          item,
+          index,
+          startX: event.clientX,
+          startY: event.clientY,
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          touchTimer: timer,
+        }
+      }
+      return
+    }
+
+    let touchTimer: number | null = null
+    if (event.pointerType === 'touch') {
+      const startX = event.clientX
+      const startY = event.clientY
+      touchTimer = window.setTimeout(() => {
+        const cur = pendingPressRef.current
+        if (!cur || cur.item.gridId !== item.gridId) return
+        pendingPressRef.current = null
+        const started: ActivePointerDrag = {
+          item,
+          fromIndex: index,
+          overIndex: index,
+          x: startX,
+          y: startY,
+        }
+        dragRef.current = started
+        setDragState(started)
+        document.body.style.userSelect = 'none'
+      }, 280)
+    }
+
+    pendingPressRef.current = {
+      item,
+      index,
+      startX: event.clientX,
+      startY: event.clientY,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      touchTimer,
+    }
+  }
+
+  const allowFileDrop = (event: DragEvent) => {
     if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
@@ -47,66 +328,336 @@ export function ToolsPage() {
     navigate(tool === 'pdf' ? '/tools/pdf?tool=merge' : `/tools/${tool}`)
   }
 
+  const handleContextMenu = (event: MouseEvent, item: UnifiedGridItem, index: number) => {
+    event.preventDefault()
+    setActionItem({ item, index })
+  }
+
   const statusBadgeFor = (t: ToolEntry): { text: string; tone: string } | undefined => {
     const customBadge = privateBadges[t.to]
     if (customBadge) return customBadge
     if (t.nativeOnly && !nativeClient) {
-      return { text: '仅客户端', tone: 'bg-surface-3/90 text-on-surface-2' }
+      return { text: '客户端', tone: 'bg-surface-3/95 text-on-surface-2' }
     }
   }
 
-  const toolCard = (t: ToolEntry) => {
-    const badge = statusBadgeFor(t)
+  const moveItemToSlot = async (item: UnifiedGridItem, targetSlot: number) => {
+    const clamped = Math.max(0, Math.min(allItems.length - 1, targetSlot))
+    await pinGridItemForOneDay(item.gridId, clamped)
+    setActionItem(null)
+  }
+
+  const renderTile = (item: UnifiedGridItem, idx: number) => {
+    const isDragging = dragState?.item.gridId === item.gridId
+    const isOver = dragState !== null && dragState.overIndex === idx && dragState.item.gridId !== item.gridId
+    const badge = item.kind === 'tool' ? statusBadgeFor(item.tool) : undefined
+
     return (
       <Link
-        to={t.to}
-        key={t.to}
+        key={item.gridId}
+        to={item.to}
         draggable={false}
-        onDrop={DROP_TARGETS[t.to] ? (event) => dropFiles(event, DROP_TARGETS[t.to]) : undefined}
-        aria-label={t.title}
+        data-grid-index={idx}
+        onPointerDown={(e) => handleTilePointerDown(e, item, idx)}
+        onDragOver={allowFileDrop}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          const targetTool = item.kind === 'tool' ? DROP_TARGETS[item.to] : undefined
+          dropFiles(e, targetTool)
+        }}
+        onContextMenu={(e) => handleContextMenu(e, item, idx)}
+        onClick={(e) => {
+          if (suppressClickRef.current) {
+            e.preventDefault()
+            return
+          }
+          if (item.kind === 'sub') {
+            void recordGridVisit(item.gridId)
+          }
+        }}
+        title={item.title}
+        aria-label={item.title}
         className={cn(
-          'tool-list-card flex h-full w-full select-none',
-          'flex-row items-center gap-3 px-3.5 py-3 rounded-md min-h-[68px]',
-          'sm:gap-3.5 sm:px-4 sm:py-3.5 sm:min-h-[82px]',
+          'group relative flex flex-col items-center gap-1.5 rounded-2xl px-1.5 py-2.5 text-center select-none transition-all',
+          !isFiltered && 'cursor-grab active:cursor-grabbing',
+          'hover:bg-surface-2/85 active:scale-[0.97]',
+          isDragging && 'opacity-35 scale-95 ring-1 ring-dashed ring-outline',
+          isOver && 'ring-2 ring-primary bg-primary-soft/45 scale-[1.03]',
         )}
       >
-        <ToolIconTile icon={t.icon} size="md" />
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-sm font-semibold tracking-[-0.01em] leading-snug text-on-surface">
-              {t.title}
+        <div className="relative pointer-events-none">
+          {item.kind === 'tool' ? (
+            <ToolIconTile
+              icon={item.tool.icon}
+              size="lg"
+              className="size-14 md:size-[60px] rounded-2xl shadow-xs ring-1 ring-inset ring-outline/60"
+            />
+          ) : (
+            <SubscriptionIcon
+              name={item.source.name}
+              icon={item.source.icon}
+              kind={item.source.kind}
+              size="lg"
+              className="size-14 md:size-[60px] rounded-2xl shadow-xs"
+            />
+          )}
+
+          {badge && (
+            <span
+              className={cn(
+                'absolute -right-1.5 -top-1.5 max-w-[68px] truncate rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none shadow-xs ring-1 ring-canvas',
+                badge.tone,
+              )}
+            >
+              {badge.text}
             </span>
-            {badge && (
-              <span className={cn('inline-flex rounded-full px-2 py-0.5 text-xs font-medium leading-none', badge.tone)}>
-                {badge.text}
-              </span>
-            )}
-          </span>
-          <span className="mt-0.5 block text-xs sm:text-caption leading-[1.4] text-on-surface-2 line-clamp-2">
-            {t.sub}
-          </span>
-        </span>
-        <span aria-hidden className="tool-arrow">
-          <ArrowUpRight size={15} strokeWidth={2} />
+          )}
+        </div>
+
+        <span className="pointer-events-none w-full text-[12px] md:text-[13px] font-medium leading-[1.3] text-on-surface line-clamp-2 break-words">
+          {item.title}
         </span>
       </Link>
     )
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-3.5 md:px-8 pt-3 md:pt-6 pb-24 md:pb-14 flex flex-col gap-5 md:gap-7 enter">
+    <div className="mx-auto w-full max-w-6xl px-3.5 md:px-8 pt-3 md:pt-6 pb-24 md:pb-14 flex flex-col gap-5 md:gap-6 enter">
       <h1 className="sr-only">工具</h1>
 
       {/* 排行榜独立于目录的分类与排序。 */}
       <IntelligenceCard />
 
-      <section aria-labelledby="tool-directory-heading" data-tool-directory="true" onDragOver={allowDrop} onDrop={dropFiles} className="flex flex-col gap-3 md:gap-3.5">
-        <h2 id="tool-directory-heading" className="text-xl font-bold leading-tight">小工具</h2>
-        <p className="hidden md:block text-sm text-on-surface-2">拖入 PDF 或图片可直接处理。把单张图片拖到证件照卡片可开始制作。</p>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 sm:gap-2.5">
-          {tools.map(toolCard)}
+      <section
+        aria-labelledby="tool-directory-heading"
+        data-tool-directory="true"
+        onDragOver={allowFileDrop}
+        onDrop={(e) => {
+          if (e.dataTransfer.types.includes('Files')) dropFiles(e)
+        }}
+        className="flex flex-col gap-3"
+      >
+        <h2 id="tool-directory-heading" className="sr-only">小工具与订阅源</h2>
+
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-2" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="搜索工具或订阅源"
+              className="h-9 w-full rounded-full border border-outline/80 bg-surface-2/80 pl-9 pr-8 text-sm text-on-surface focus:border-primary focus:bg-surface focus:outline-none transition-colors"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="清空搜索"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-2 hover:text-on-surface"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => navigate('/tools/subscriptions/market')}
+            title="源聚集地"
+            aria-label="源聚集地"
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors"
+          >
+            <Compass size={17} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterOpen((v) => !v)}
+            title="分组筛选"
+            aria-label="分组筛选"
+            className={cn(
+              'grid size-9 shrink-0 place-items-center rounded-full border transition-colors',
+              filterKey !== 'all' || filterOpen
+                ? 'border-primary/40 bg-primary-soft text-primary'
+                : 'border-outline/70 bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface',
+            )}
+          >
+            <FolderKanban size={17} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            title="导入订阅源 / 新建轻应用"
+            aria-label="导入订阅源"
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors"
+          >
+            <Plus size={18} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/tools/subscriptions')}
+            title="管理订阅源与轻应用"
+            aria-label="管理订阅源"
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors"
+          >
+            <Settings size={17} />
+          </button>
         </div>
+
+        {filterOpen && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-outline/70 bg-surface px-3 py-2">
+            <SlidersHorizontal size={13} className="text-on-surface-2 mr-1" />
+            {[
+              { key: 'all', label: `全部 (${allItems.length})` },
+              { key: 'local', label: `本地工具 (${TOOL_CATALOG.length})` },
+              { key: 'subs', label: `订阅源 (${rssSources.length})` },
+              ...subGroups.map((g) => ({ key: `group:${g}`, label: g })),
+            ].map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => setFilterKey(chip.key)}
+                className={cn(
+                  'rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                  filterKey === chip.key
+                    ? 'bg-primary text-on-primary'
+                    : 'bg-surface-2 text-on-surface-2 hover:text-on-surface',
+                )}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8 gap-x-1.5 gap-y-2 md:gap-x-3 md:gap-y-3">
+          {visibleItems.map((item, idx) => renderTile(item, idx))}
+        </div>
+
+        {visibleItems.length === 0 && (
+          <div className="rounded-xl border border-dashed border-outline bg-surface p-8 text-center text-xs text-on-surface-2">
+            没有匹配的工具或订阅源
+          </div>
+        )}
       </section>
+
+      {/* 跟随指针的浮起拖拽预览 */}
+      {dragState && (
+        <div
+          aria-hidden
+          style={{ left: dragState.x, top: dragState.y }}
+          className="pointer-events-none fixed z-[90] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 rounded-2xl bg-surface/95 px-3 py-2.5 shadow-xl ring-2 ring-primary/50 backdrop-blur-sm scale-105"
+        >
+          {dragState.item.kind === 'tool' ? (
+            <ToolIconTile icon={dragState.item.tool.icon} size="lg" className="size-14 rounded-2xl" />
+          ) : (
+            <SubscriptionIcon
+              name={dragState.item.source.name}
+              icon={dragState.item.source.icon}
+              kind={dragState.item.source.kind}
+              size="lg"
+              className="size-14 rounded-2xl"
+            />
+          )}
+          <span className="max-w-[76px] truncate text-xs font-semibold text-on-surface">
+            {dragState.item.title}
+          </span>
+        </div>
+      )}
+
+      <Sheet
+        open={Boolean(actionItem)}
+        onOpenChange={(open) => { if (!open) setActionItem(null) }}
+        title={actionItem?.item.title ?? '操作'}
+        compact
+      >
+        {actionItem && (() => {
+          const { item, index } = actionItem
+          const remain = activePinRemainingMs(gridState, item.gridId)
+          return (
+            <div className="flex flex-col gap-2.5 p-5">
+              {remain > 0 && (
+                <div className="rounded-lg bg-primary-soft/60 px-3 py-2 text-xs text-primary flex items-center justify-between">
+                  <span>当前位置已固定（剩余约 {formatRemainingHours(remain)}）</span>
+                  <button
+                    type="button"
+                    onClick={() => void unpinGridItem(item.gridId).then(() => {
+                      setActionItem(null)
+                      useUi.getState().toast('已取消位置固定，恢复按频率排序')
+                    })}
+                    className="inline-flex items-center gap-1 font-medium underline"
+                  >
+                    <PinOff size={12} />
+                    取消固定
+                  </button>
+                </div>
+              )}
+
+              {!isFiltered && (
+                <div className="grid grid-cols-3 gap-2">
+                  <Button size="sm" variant="outline" onClick={() => void moveItemToSlot(item, 0)}>
+                    <Pin size={13} />
+                    移至首位
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={index <= 0} onClick={() => void moveItemToSlot(item, index - 1)}>
+                    前移一位
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={index >= allItems.length - 1} onClick={() => void moveItemToSlot(item, index + 1)}>
+                    后移一位
+                  </Button>
+                </div>
+              )}
+
+              {item.kind === 'sub' && (
+                <div className="flex flex-col gap-2 pt-1 border-t border-outline">
+                  {isTauri() && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void openDetachedWindow({
+                          url: item.source.url,
+                          title: item.source.name,
+                          userAgent: item.source.customUa,
+                          injectJs: item.source.allowInjectJs ? item.source.injectJs : undefined,
+                        })
+                        void recordGridVisit(item.gridId)
+                        setActionItem(null)
+                      }}
+                    >
+                      <PictureInPicture2 size={14} />
+                      直接拆出独立窗口打开
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { setActionItem(null); navigate('/tools/subscriptions') }}
+                  >
+                    管理 / 编辑此订阅源
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => void deleteRssSources([item.source.id]).then(() => {
+                      setActionItem(null)
+                      useUi.getState().toast(`已删除「${item.title}」`)
+                    })}
+                  >
+                    <Trash2 size={14} />
+                    删除此订阅源
+                  </Button>
+                </div>
+              )}
+            </div>
+          )
+        })()}
+      </Sheet>
+
+      <ImportSubscriptionsSheet open={importOpen} onOpenChange={setImportOpen} />
     </div>
   )
 }

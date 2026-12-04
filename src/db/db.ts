@@ -7,6 +7,7 @@ import type {
   StoredReadingSourceRow,
 } from './legacyPrivateSchema'
 import type { MathNotePage } from '@/modules/tools/mathnotes/types'
+import type { RssArticlesCacheRow, RssMarket, RssSource } from '@/modules/tools/subscriptions/types'
 import { indexWikiLinks } from '@/modules/docs/wikiLinks'
 import { canStoreQrHistory } from '@/lib/qrPrivacy'
 import { trackSyncClocks, type ClockedRow } from '@/lib/syncClock'
@@ -414,6 +415,9 @@ class WorkstationDB extends Dexie {
   signatures!: Table<SignatureRow, string>
   qrHistory!: Table<QrHistoryRow, string>
   mathNotes!: Table<MathNotePage, string>
+  rssSources!: Table<RssSource, string>
+  rssMarkets!: Table<RssMarket, string>
+  rssArticlesCache!: Table<RssArticlesCacheRow, string>
 
   constructor() {
     super('workstation')
@@ -489,6 +493,12 @@ class WorkstationDB extends Dexie {
     this.version(15).stores({}).upgrade((tx) =>
       tx.table<QrHistoryRow>('qrHistory').filter(row => !canStoreQrHistory(row)).delete(),
     )
+    // v16（订阅源 / 轻应用容器）：源列表与自定义源聚集地走独立同步文件，文章缓存仅存本机
+    this.version(16).stores({
+      rssSources: 'id, group, enabled, updatedAt',
+      rssMarkets: 'id, updatedAt',
+      rssArticlesCache: 'sourceId, fetchedAt',
+    })
     trackSyncClocks(this.tasks, row => row.updatedAt ?? row.createdAt)
     trackSyncClocks(this.docs, row => row.updatedAt ?? row.addedAt)
     trackSyncClocks(this.positions, row => row.updatedAt)

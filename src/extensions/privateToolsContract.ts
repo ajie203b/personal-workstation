@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
 import type { ToolEntry } from '@/modules/tools/toolCatalog'
+import type { PresetSubscriptionMarket } from '@/modules/tools/subscriptions/types'
 import type { ShareClassification } from '@/lib/shareRoute'
 
 export interface PrivateToolCommandAction {
@@ -36,6 +37,8 @@ export interface PrivateToolsExtension {
   readonly MediaParsePage?: ComponentType
   /** 工具中心各私有卡片的实时徽标状态 */
   useToolBadges: () => Record<string, PrivateToolBadge | undefined>
+  /** 私有构建预置的订阅源聚集地快捷入口（公开版不内置第三方聚合站） */
+  readonly presetSubscriptionMarkets?: readonly PresetSubscriptionMarket[]
   /** 从分享文本中补全无协议头的裸链接（如 t.me/...） */
   extractExtraUrl?: (text: string) => string | null
   /** 扩展系统分享链接分类（媒体帖子 / 小说链接等） */

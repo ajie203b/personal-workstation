@@ -12,6 +12,11 @@ const PUBLIC_COMMANDS: &[&str] = &[
     "local_markdown_linked_folders",
     "local_markdown_set_linked",
     "local_markdown_open_linked",
+    "web_container_control",
+    "web_container_open_window",
+    "web_container_clear_data",
+    "rss_fetch_url",
+    "rss_fetch_image",
 ];
 
 const ALL_COMMANDS: &[&str] = &[
@@ -28,6 +33,11 @@ const ALL_COMMANDS: &[&str] = &[
     "local_markdown_linked_folders",
     "local_markdown_set_linked",
     "local_markdown_open_linked",
+    "web_container_control",
+    "web_container_open_window",
+    "web_container_clear_data",
+    "rss_fetch_url",
+    "rss_fetch_image",
     "archive_browser",
     "archive_downloads",
     "archive_download_read",
@@ -61,7 +71,13 @@ fn main() {
         let dst = cap_dir.join(file);
         println!("cargo:rerun-if-changed={}", src.display());
         if private_tools && src.exists() {
-            let _ = std::fs::copy(&src, &dst);
+            let needs_copy = match (std::fs::read(&src), std::fs::read(&dst)) {
+                (Ok(a), Ok(b)) => a != b,
+                _ => true,
+            };
+            if needs_copy {
+                let _ = std::fs::copy(&src, &dst);
+            }
         } else if dst.exists() {
             let _ = std::fs::remove_file(&dst);
         }
