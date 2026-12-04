@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T13:54:30.284Z",
+  "generatedAt": "2026-12-04T23:19:05.354Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -202,6 +202,11 @@
       "name": "Claude Opus 5.5 (Medium)",
       "score": 48,
       "creator": "Anthropic"
+    },
+    {
+      "name": "MiniMax-M4",
+      "score": 47,
+      "creator": "MiniMax"
     },
     {
       "name": "Kimi K3.1 Pro",
