@@ -56,7 +56,7 @@ fn main() {
     // 私有能力清单按构建模式同步，避免公开构建缺少对应命令时被 Tauri 权限校验拦下
     let cap_dir = std::path::Path::new("capabilities");
     let private_cap_dir = std::path::Path::new("../extensions/private-tools/tauri/capabilities");
-    for file in ["archive.json", "reading-sources.json"] {
+    for file in ["archive.json", "reading-sources.json", "media-download.json"] {
         let src = private_cap_dir.join(file);
         let dst = cap_dir.join(file);
         println!("cargo:rerun-if-changed={}", src.display());

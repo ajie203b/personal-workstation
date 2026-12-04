@@ -42,3 +42,4 @@ Kairos/
 extensions/private-tools/
 src-tauri/capabilities/archive.json
 src-tauri/capabilities/reading-sources.json
+src-tauri/capabilities/media-download.json
