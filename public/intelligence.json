@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T21:40:47.791Z",
+  "generatedAt": "2026-12-04T01:09:47.266Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -514,6 +514,11 @@
       "creator": "OpenAI"
     },
     {
+      "name": "Tencent Hy4 Flash",
+      "score": 24,
+      "creator": "Tencent"
+    },
+    {
       "name": "Agnes 2.5 Pro Theta",
       "score": 24,
       "creator": "Sapiens AI"
@@ -687,6 +692,11 @@
       "name": "Mi:dm K 3.0 Pro",
       "score": 11,
       "creator": "Korea Telecom"
+    },
+    {
+      "name": "MiniCPM5-15B-A2.5B",
+      "score": 11,
+      "creator": "OpenBMB"
     },
     {
       "name": "Inkling (High)",
