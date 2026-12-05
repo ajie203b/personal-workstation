@@ -2,6 +2,9 @@ package com.personal.workstation;
 
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.DownloadManager;
+import android.os.Environment;
+import android.webkit.URLUtil;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -277,6 +280,11 @@ public class WebContainerPlugin extends Plugin {
             title.setEllipsize(TextUtils.TruncateAt.END);
             titleView = title;
 
+            bar.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
+            backBtn.setContentDescription("后退");
+            fwdBtn.setContentDescription("前进");
+            reloadBtn.setContentDescription("刷新");
+            moreBtn.setContentDescription("更多");
             bar.addView(backBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
             bar.addView(fwdBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
             bar.addView(reloadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
@@ -284,7 +292,6 @@ public class WebContainerPlugin extends Plugin {
             titleLp.setMargins(8, 0, 8, 0);
             bar.addView(title, titleLp);
             bar.addView(moreBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
-            bar.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
 
             ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
                 int top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
@@ -391,12 +398,35 @@ public class WebContainerPlugin extends Plugin {
                     emitLegadoImport(dlUrl, dlUrl);
                     return;
                 }
-                Toast.makeText(getContext(), "隔离容器已拦截自动文件下载", Toast.LENGTH_SHORT).show();
+                if (!isSafeHttpUrl(dlUrl) || isBlockedDownloadUrl(dlUrl)) {
+                    Toast.makeText(getContext(), "不支持此下载地址", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                String name = URLUtil.guessFileName(dlUrl, disposition, mime).replaceAll("[/\\\\\\p{Cntrl}]", "_");
+                if (BLOCKED_EXTS.stream().anyMatch(ext -> name.toLowerCase(Locale.ROOT).endsWith(ext))) {
+                    Toast.makeText(getContext(), "已拦截高风险文件下载", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    DownloadManager.Request request = new DownloadManager.Request(Uri.parse(dlUrl));
+                    if (!TextUtils.isEmpty(ua)) request.addRequestHeader("User-Agent", ua);
+                    if (!TextUtils.isEmpty(currentUrl)) request.addRequestHeader("Referer", currentUrl);
+                    request.setTitle(name);
+                    request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                    } else {
+                        request.setDestinationInExternalFilesDir(getContext(), Environment.DIRECTORY_DOWNLOADS, name);
+                    }
+                    getContext().getSystemService(DownloadManager.class).enqueue(request);
+                    Toast.makeText(getContext(), "已加入系统下载", Toast.LENGTH_SHORT).show();
+                } catch (RuntimeException e) {
+                    Toast.makeText(getContext(), "系统下载服务无法保存此文件", Toast.LENGTH_SHORT).show();
+                }
             });
 
             backBtn.setOnClickListener(v -> {
                 if (wv.canGoBack()) wv.goBack();
-                else dismissDialog();
             });
             fwdBtn.setOnClickListener(v -> {
                 if (wv.canGoForward()) wv.goForward();

@@ -11,6 +11,24 @@ import {
 } from './ruleEngine'
 
 describe('ruleEngine', () => {
+  it('将规则提取的多个相对图片地址渲染成图集，支持懒加载视频', async () => {
+    const base = 'https://gallery.example.org/posts/1'
+    const ctx = createRuleRuntimeContext({ id: 'demo', name: 'demo', url: base })
+    const result = await parseRuleContentAsync('<img data-src="/one.jpg"><img data-src="../two.webp">', base, 'img@data-src', ctx)
+    const doc = new DOMParser().parseFromString(result.html, 'text/html')
+    expect(Array.from(doc.images, el => el.getAttribute('src'))).toEqual([
+      'https://gallery.example.org/one.jpg', 'https://gallery.example.org/two.webp',
+    ])
+    expect(sanitizeArticleHtml('<video><source data-src="/movie.mp4"></video>', base)).toContain('src="https://gallery.example.org/movie.mp4"')
+    expect(sanitizeArticleHtml('<iframe src="/embed"></iframe>', base)).not.toContain('allow-popups')
+  })
+
+  it('RSS 视频附件可以在没有文字正文时播放', () => {
+    const [item] = parseFeedText('<rss><channel><item><title>片段</title><link>/post/1</link><enclosure type="video/mp4" url="/clip.mp4"/></item></channel></rss>', 'https://demo.example/feed')
+    expect(item.content).toContain('<video src="https://demo.example/clip.mp4"')
+    expect(item.image).toBeUndefined()
+  })
+
   it('解析标准 RSS 2.0 并净化正文脚本', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
       <rss version="2.0"><channel><title>Demo</title>

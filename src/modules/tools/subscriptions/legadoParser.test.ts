@@ -47,6 +47,24 @@ describe('legadoParser', () => {
     expect(rhino.source.compatNotes?.length).toBeGreaterThan(0)
   })
 
+  it('识别嵌套源包及带有列表规则的 singleUrl 源，从分类取得可用地址', () => {
+    const res = parseSubscriptionInput(JSON.stringify({ data: { rssSources: [{
+      sourceName: '图集', sourceUrl: '图集标识', singleUrl: true,
+      sortUrl: '精选::https://images.example.org/list', ruleArticles: '.card',
+    }] } }))
+    expect(res.candidates[0]?.source).toMatchObject({
+      name: '图集', kind: 'rule', url: 'https://images.example.org/list',
+    })
+    expect(parseSubscriptionInput(JSON.stringify({ sourceName: 'Feed', sourceUrl: 'https://example.org/news', singleUrl: false })).candidates[0].source.kind).toBe('rss')
+  })
+
+  it('支持分类对象数组并保留相对路径和分页', () => {
+    const raw = JSON.stringify([{ title: '推荐', url: '/hot/{{page}}' }])
+    expect(parseSortUrls(raw, 'https://site.example.org/')).toEqual([
+      { name: '推荐', rawUrl: '/hot/{{page}}', url: 'https://site.example.org/hot/1' },
+    ])
+  })
+
   it('支持纯网址快速创建轻应用或 RSS 源，并拒绝非 http 协议', () => {
     const web = parseSubscriptionInput('https://jandan.net/')
     expect(web.candidates).toHaveLength(1)

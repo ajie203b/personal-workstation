@@ -9,7 +9,7 @@ it('锁定相同版本的 Tauri HTTP 前端和原生插件', () => {
   const npm = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   const version = npm.dependencies['@tauri-apps/plugin-http']
   expect(version).toMatch(/^\d+\.\d+\.\d+$/)
-  expect(cargo.match(/^tauri-plugin-http = "=(\d+\.\d+\.\d+)"$/m)?.[1]).toBe(version)
+  expect(cargo.match(/^tauri-plugin-http\s*=\s*(?:\{\s*version\s*=\s*)?"=(\d+\.\d+\.\d+)"/m)?.[1]).toBe(version)
 })
 
 it.each([

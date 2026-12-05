@@ -342,8 +342,20 @@ fn handle_navigation(app: &AppHandle, url: &Url, track_embedded: bool) -> bool {
 }
 
 fn handle_download(app: &AppHandle, event: DownloadEvent) -> bool {
-    if let DownloadEvent::Requested { url, .. } = event {
-        if is_blocked_download_url(&url) {
+    if let DownloadEvent::Finished { path, success, .. } = event {
+        let message = if success {
+            path.map(|path| format!("已下载至 {}", path.display()))
+                .unwrap_or_else(|| "文件已下载".to_owned())
+        } else {
+            "下载未完成".to_owned()
+        };
+        emit_to_main(app, "web-container-download", message);
+        return true;
+    }
+    if let DownloadEvent::Requested { url, destination } = event {
+        let unsafe_name = destination.extension().and_then(|ext| ext.to_str())
+            .is_some_and(|ext| BLOCKED_DOWNLOAD_EXTS.iter().any(|bad| ext.eq_ignore_ascii_case(bad)));
+        if unsafe_name || is_blocked_download_url(&url) {
             emit_to_main(
                 app,
                 "web-container-blocked",
@@ -367,8 +379,10 @@ fn handle_download(app: &AppHandle, event: DownloadEvent) -> bool {
             focus_main_window(app);
             return false;
         }
+        return is_safe_http_url(&url) || (url.scheme() == "blob"
+            && Url::parse(url.path()).is_ok_and(|origin| is_safe_http_url(&origin)));
     }
-    false
+    true
 }
 
 const DETACHED_SHORTCUTS_JS: &str = r#"(() => {
@@ -692,54 +706,24 @@ fn detect_system_proxy_url() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let enabled = std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-                "/v",
-                "ProxyEnable",
-            ])
-            .output()
-            .ok()
-            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("0x1"));
-        if !enabled {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        let settings = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings").ok()?;
+        if settings.get_value::<u32, _>("ProxyEnable").ok()? == 0 {
             return None;
         }
-        let server_out = std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-                "/v",
-                "ProxyServer",
-            ])
-            .output()
-            .ok()?;
-        let stdout = String::from_utf8_lossy(&server_out.stdout);
-        for line in stdout.lines() {
-            if let Some(pos) = line.find("REG_SZ") {
-                let raw = line[pos + 6..].trim();
-                if raw.is_empty() {
-                    continue;
-                }
-                // 兼容 `127.0.0.1:7897` 与 `http=127.0.0.1:7897;https=127.0.0.1:7897`
-                let chosen = if raw.contains('=') {
-                    raw.split(';')
-                        .find_map(|part| part.trim().strip_prefix("https="))
-                        .or_else(|| raw.split(';').find_map(|part| part.trim().strip_prefix("http=")))
-                        .or_else(|| raw.split(';').next().and_then(|p| p.split_once('=').map(|(_, v)| v)))
-                        .unwrap_or(raw)
-                        .trim()
-                } else {
-                    raw
-                };
-                if !chosen.is_empty() {
-                    return Some(if chosen.contains("://") {
-                        chosen.to_owned()
-                    } else {
-                        format!("http://{chosen}")
-                    });
-                }
-            }
+        let server: String = settings.get_value("ProxyServer").ok()?;
+        let raw = server.trim();
+        let chosen = if raw.contains('=') {
+            raw.split(';').find_map(|p| p.trim().strip_prefix("https="))
+                .or_else(|| raw.split(';').find_map(|p| p.trim().strip_prefix("http=")))
+                .or_else(|| raw.split(';').next()?.split_once('=').map(|(_, v)| v))?
+                .trim()
+        } else {
+            raw
+        };
+        if !chosen.is_empty() {
+            return Some(if chosen.contains("://") { chosen.to_owned() } else { format!("http://{chosen}") });
         }
     }
     None

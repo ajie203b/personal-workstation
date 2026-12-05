@@ -202,7 +202,8 @@ export function parseLegadoRequestSpec(
       // 兼容单引号 JS 风格对象如 `{'webView': true}`
       const jsonReady = optStr.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_, inner: string) =>
         `"${inner.replace(/"/g, '\\"')}"`)
-      const opt = JSON.parse(jsonReady) as Record<string, unknown>
+      let opt: Record<string, unknown>
+      try { opt = JSON.parse(optStr) } catch { opt = JSON.parse(jsonReady) }
       if (typeof opt.method === 'string' && opt.method.trim().toUpperCase() === 'POST') {
         method = 'POST'
       }
@@ -234,7 +235,7 @@ export function parseLegadoRequestSpec(
   }
 
   try {
-    const resolved = new URL(urlPart, baseUrl)
+    const resolved = new URL(urlPart, baseUrl || undefined)
     if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null
     if (resolved.username || resolved.password) return null
     return { url: resolved.toString(), method, body, headers }
@@ -248,17 +249,27 @@ export function parseSortUrls(sortUrl: string | undefined, baseUrl: string): Sor
   if (!sortUrl?.trim()) return []
   const cleaned = sortUrl.trim()
   if (/^@js:|<js>/i.test(cleaned)) return []
-  const chunks = cleaned.split(/\r?\n|&&/).map((line) => line.trim()).filter(Boolean)
   const out: SortCategory[] = []
-  for (const chunk of chunks) {
-    const sep = chunk.indexOf('::')
-    if (sep <= 0) continue
-    const name = chunk.slice(0, sep).trim()
-    const rawTarget = chunk.slice(sep + 2).trim()
-    if (!name || !rawTarget) continue
+  function add(name: string | undefined, rawTarget: string | undefined) {
+    if (!name || !rawTarget) return
     const spec = parseLegadoRequestSpec(rawTarget, baseUrl, 1)
-    if (!spec) continue
-    out.push({ name, rawUrl: rawTarget, url: spec.url })
+    if (spec) out.push({ name, rawUrl: rawTarget, url: spec.url })
+  }
+  if (cleaned.startsWith('[')) {
+    try {
+      const entries: unknown = JSON.parse(cleaned)
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          if (entry) add(str(entry.title) ?? str(entry.name), str(entry.url))
+        }
+      }
+    } catch { /* Malformed category list */ }
+  } else {
+    for (const chunk of cleaned.split(/\r?\n|&&/)) {
+      const sep = chunk.indexOf('::')
+      if (sep > 0) add(str(chunk.slice(0, sep)), str(chunk.slice(sep + 2)))
+      else if (/^(?:https?:\/\/|\/(?!\/))/i.test(chunk.trim())) add('首页', chunk.trim())
+    }
   }
   return out
 }
@@ -272,17 +283,18 @@ function looksLikeFeedUrl(url: string): boolean {
   return /(?:\/(?:rss|feed|atom)(?:\/|$|\.)|\.(?:xml|rss|atom)(?:\?|$))/i.test(url)
 }
 
-function extractSourceListFromJson(parsed: unknown): unknown[] {
+function extractSourceListFromJson(parsed: unknown, depth = 0): unknown[] {
   if (Array.isArray(parsed)) return parsed
   if (!parsed || typeof parsed !== 'object') return []
   const obj = parsed as Record<string, unknown>
+  if (obj.sourceUrl || obj.bookSourceUrl || depth >= 8) return [obj]
   // 兼容源站 API 外层包装（如 { data: [...] } / { list: [...] } / { sources: [...] }）
   for (const key of ['data', 'list', 'sources', 'rssSources', 'bookSources', 'result', 'items']) {
     const nested = obj[key]
     if (Array.isArray(nested)) return nested
     if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-      const inner = nested as Record<string, unknown>
-      if (inner.sourceUrl || inner.bookSourceUrl || inner.url) return [inner]
+      const inner = extractSourceListFromJson(nested, depth + 1)
+      if (inner.some((item) => item && typeof item === 'object' && ('url' in item || 'sourceUrl' in item || 'bookSourceUrl' in item))) return inner
     }
   }
   return [obj]
@@ -291,7 +303,9 @@ function extractSourceListFromJson(parsed: unknown): unknown[] {
 function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): ParsedImportCandidate | null {
   const isBookSource = !str(raw.sourceUrl) && Boolean(str(raw.bookSourceUrl))
   const rawUrl = str(raw.sourceUrl) ?? str(raw.bookSourceUrl) ?? str(raw.url) ?? str(raw.exploreUrl)
-  const url = rawUrl ? normalizeHttpUrl(rawUrl) : null
+  const sortUrl = Array.isArray(raw.sortUrl) ? JSON.stringify(raw.sortUrl) : str(raw.sortUrl)
+  const categoryUrl = parseSortUrls(sortUrl, '').find((cat) => normalizeHttpUrl(cat.url))?.url
+  const url = (rawUrl && normalizeHttpUrl(rawUrl)) || categoryUrl
   if (!url) return null
 
   const name = str(raw.sourceName) ?? str(raw.bookSourceName) ?? str(raw.name) ?? new URL(url).hostname
@@ -299,13 +313,12 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
   const safeIcon = normalizeIconUrl(icon)
   const group = str(raw.sourceGroup) ?? str(raw.bookSourceGroup) ?? str(raw.group)
   const comment = str(raw.sourceComment) ?? str(raw.bookSourceComment) ?? str(raw.comment)
-  const headerJson = str(raw.header) ?? str(raw.headerJson)
+  const headerJson = str(raw.header) ?? (raw.header && typeof raw.header === 'object' ? JSON.stringify(raw.header) : str(raw.headerJson))
   const customUa = extractUserAgent(headerJson) ?? str(raw.customUa)
   const rawInjectJs = str(raw.injectJs)
   const injectJs = rawInjectJs && rawInjectJs.length <= MAX_SCRIPT_CHARS ? rawInjectJs : undefined
   const rawJsLib = str(raw.jsLib)
   const jsLib = rawJsLib && rawJsLib.length <= MAX_SCRIPT_CHARS ? rawJsLib : undefined
-  const sortUrl = str(raw.sortUrl)
   const enableJs = bool(raw.enableJs, true)
   const enabled = bool(raw.enabled, true)
 
@@ -359,12 +372,12 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
   }
 
   let kind: RssSourceKind
-  if (isBookSource || singleUrl) {
+  if (isBookSource || (singleUrl && !rules.articles && !rules.content)) {
     kind = 'webview'
   } else if (hasAnyRule) {
     kind = 'rule'
   } else {
-    kind = looksLikeFeedUrl(url) ? 'rss' : 'webview'
+    kind = !singleUrl || looksLikeFeedUrl(url) ? 'rss' : 'webview'
   }
 
   const scriptWarnings: string[] = []
@@ -395,7 +408,7 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
       comment,
       enabled,
       kind,
-      singleUrl: kind === 'webview',
+      singleUrl,
       headerJson,
       customUa,
       enableJs,

@@ -55,6 +55,14 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args)
 }
 
+// WebView2 creation is asynchronous. Apply layout, visibility and teardown in UI order.
+let containerCommands: Promise<unknown> = Promise.resolve()
+function controlContainer<T = void>(input: Record<string, unknown>): Promise<T> {
+  const result = containerCommands.then(() => tauriInvoke<T>('web_container_control', { input }))
+  containerCommands = result.catch(() => undefined)
+  return result
+}
+
 export function supportsEmbeddedContainer(): boolean {
   return isTauri()
 }
@@ -71,51 +79,39 @@ export async function openEmbeddedContainer(options: {
   injectJs?: string
 }): Promise<void> {
   if (!isTauri()) return
-  await tauriInvoke('web_container_control', {
-    input: {
-      action: 'open',
-      url: options.url,
-      title: options.title,
-      bounds: options.bounds,
-      userAgent: options.userAgent,
-      injectJs: options.injectJs,
-    },
+  await controlContainer({
+    action: 'open',
+    url: options.url,
+    title: options.title,
+    bounds: options.bounds,
+    userAgent: options.userAgent,
+    injectJs: options.injectJs,
   })
 }
 
 export async function resizeEmbeddedContainer(bounds: ContainerBounds): Promise<void> {
   if (!isTauri()) return
-  await tauriInvoke('web_container_control', {
-    input: { action: 'resize', bounds },
-  })
+  await controlContainer({ action: 'resize', bounds })
 }
 
 export async function hideEmbeddedContainer(): Promise<void> {
   if (!isTauri()) return
-  await tauriInvoke('web_container_control', {
-    input: { action: 'hide' },
-  })
+  await controlContainer({ action: 'hide' })
 }
 
 export async function showEmbeddedContainer(bounds?: ContainerBounds): Promise<void> {
   if (!isTauri()) return
-  await tauriInvoke('web_container_control', {
-    input: { action: 'show', bounds },
-  })
+  await controlContainer({ action: 'show', bounds })
 }
 
 export async function closeEmbeddedContainer(): Promise<void> {
   if (!isTauri()) return
-  await tauriInvoke('web_container_control', {
-    input: { action: 'close' },
-  })
+  await controlContainer({ action: 'close' })
 }
 
 export async function navigateEmbeddedContainer(action: 'back' | 'forward' | 'reload'): Promise<void> {
   if (!isTauri()) return
-  await tauriInvoke('web_container_control', {
-    input: { action },
-  })
+  await controlContainer({ action })
 }
 
 export async function detachEmbeddedContainer(options?: {
@@ -125,14 +121,12 @@ export async function detachEmbeddedContainer(options?: {
   injectJs?: string
 }): Promise<string | null> {
   if (!isTauri()) return null
-  return tauriInvoke<string | null>('web_container_control', {
-    input: {
-      action: 'detach',
-      url: options?.url,
-      title: options?.title,
-      userAgent: options?.userAgent,
-      injectJs: options?.injectJs,
-    },
+  return controlContainer<string | null>({
+    action: 'detach',
+    url: options?.url,
+    title: options?.title,
+    userAgent: options?.userAgent,
+    injectJs: options?.injectJs,
   })
 }
 
@@ -217,6 +211,7 @@ export async function fetchSubscriptionUrl(
   }
   const resp = await fetch(url, {
     mode: 'cors',
+    headers,
     method,
     body: method === 'POST' ? body : undefined,
   })
@@ -268,6 +263,7 @@ export async function subscribeContainerEvents(handlers: {
   onNav?: (url: string) => void
   onLoading?: (event: ContainerLoadingEvent) => void
   onBlocked?: (event: ContainerBlockedEvent) => void
+  onDownload?: (message: string) => void
   onClosed?: () => void
 }): Promise<() => void> {
   const cleanups: Array<() => void> = []
@@ -291,6 +287,10 @@ export async function subscribeContainerEvents(handlers: {
       const stop = await view.listen<ContainerLoadingEvent>('web-container-loading', (e) => {
         if (typeof e.payload?.loading === 'boolean') handlers.onLoading?.(e.payload)
       })
+      cleanups.push(stop)
+    }
+    if (handlers.onDownload) {
+      const stop = await view.listen<string>('web-container-download', e => handlers.onDownload?.(e.payload))
       cleanups.push(stop)
     }
     if (handlers.onBlocked) {

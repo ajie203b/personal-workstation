@@ -3,17 +3,17 @@ import { useNavigate } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   ArrowLeft,
-  ArrowRight,
   Compass,
   ExternalLink,
   PictureInPicture2,
   Plus,
-  RefreshCw,
   Trash2,
 } from 'lucide-react'
 import { db } from '@/db/db'
 import { privateTools } from '@private-tools'
 import { Button } from '@/shared/ui/Button'
+import { MenuItem } from '@/shared/ui/Menu'
+import { SubscriptionBrowserBar } from './SubscriptionBrowserBar'
 import { Sheet } from '@/shared/ui/Sheet'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { isNative, isTauri } from '@/lib/native'
@@ -66,6 +66,7 @@ export function SubscriptionMarketPage() {
   const [containerLoading, setContainerLoading] = useState(false)
   const [detaching, setDetaching] = useState(false)
   const marketProg = useSmoothProgress(containerLoading || detaching)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [draftName, setDraftName] = useState('')
@@ -103,7 +104,7 @@ export function SubscriptionMarketPage() {
   // 弹窗开启时避让原生子 WebView
   useEffect(() => {
     if (!isTauri() || !activeMarket) return
-    if (importOpen || addOpen) {
+    if (menuOpen || importOpen || addOpen) {
       void hideEmbeddedContainer()
     } else if (stageRef.current && openedUrlRef.current) {
       const r = stageRef.current.getBoundingClientRect()
@@ -111,7 +112,7 @@ export function SubscriptionMarketPage() {
         void showEmbeddedContainer({ x: r.left, y: r.top, width: r.width, height: r.height })
       }
     }
-  }, [importOpen, addOpen, activeMarket])
+  }, [menuOpen, importOpen, addOpen, activeMarket])
 
   useEffect(() => {
     if (!isTauri() || !activeMarket) {
@@ -188,63 +189,32 @@ export function SubscriptionMarketPage() {
     return (
       <div className="relative flex h-full min-h-0 flex-col bg-canvas">
         <TopProgressLine active={marketProg.visible} progress={marketProg.progress} label="正在加载源聚集地" />
-        <header className="flex shrink-0 items-center gap-1.5 border-b border-outline bg-surface px-3 py-2">
-          <Button size="sm" variant="ghost" onClick={() => setActiveMarket(null)}>
-            <ArrowLeft size={14} />
-            返回源站列表
-          </Button>
-          <button
-            type="button"
-            onClick={() => void navigateEmbeddedContainer('back')}
-            aria-label="后退"
-            className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-          >
-            <ArrowLeft size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => void navigateEmbeddedContainer('forward')}
-            aria-label="前进"
-            className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-          >
-            <ArrowRight size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => void navigateEmbeddedContainer('reload')}
-            aria-label="刷新"
-            className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-          >
-            <RefreshCw size={14} />
-          </button>
-          <div className="min-w-0 flex-1 px-1">
-            <div className="truncate text-sm font-semibold text-on-surface">{activeMarket.name}</div>
-            <div className="truncate text-[11px] text-on-surface-2">
-              {currentUrl || activeMarket.url} · 点击站内「一键导入阅读」将自动接管审查
-            </div>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-            手动导入
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={detaching}
-            onClick={() => {
-              setDetaching(true)
-              void detachEmbeddedContainer({ url: currentUrl || activeMarket.url, title: activeMarket.name })
-                .then(() => {
-                  setActiveMarket(null)
-                  useUi.getState().toast('已拆出独立窗口，在独立窗点击导入仍会自动同步到主窗口')
-                })
-                .catch((err) => useUi.getState().toast(typeof err === 'string' ? err : '拆出窗口失败'))
-                .finally(() => setDetaching(false))
-            }}
-            title="拆出独立窗口"
-          >
-            <PictureInPicture2 size={14} />
-          </Button>
-        </header>
+        <SubscriptionBrowserBar
+          title={activeMarket.name}
+          address={currentUrl || activeMarket.url}
+          exitLabel="返回源站列表"
+          onExit={() => setActiveMarket(null)}
+          onBack={() => void navigateEmbeddedContainer('back')}
+          onForward={() => void navigateEmbeddedContainer('forward')}
+          onReload={() => void navigateEmbeddedContainer('reload')}
+          menuOpen={menuOpen}
+          onMenuOpenChange={setMenuOpen}
+        >
+          <MenuItem onSelect={() => setImportOpen(true)}><Plus size={15} />手动导入</MenuItem>
+          <MenuItem onSelect={() => {
+            if (detaching) return
+            setDetaching(true)
+            void detachEmbeddedContainer({ url: currentUrl || activeMarket.url, title: activeMarket.name })
+              .then(() => {
+                setActiveMarket(null)
+                useUi.getState().toast('已拆出独立窗口')
+              })
+              .catch((err) => useUi.getState().toast(typeof err === 'string' ? err : '拆出窗口失败'))
+              .finally(() => setDetaching(false))
+          }}>
+            <PictureInPicture2 size={15} />拆出独立窗口
+          </MenuItem>
+        </SubscriptionBrowserBar>
         <div ref={stageRef} className="flex-1 min-h-[360px] bg-surface-2/40 flex items-center justify-center text-xs text-on-surface-2">
           正在加载 {activeMarket.name} …
         </div>

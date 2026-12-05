@@ -24,6 +24,7 @@ export function GlobalSubscriptionImportHost() {
         setPendingUrl(ev.src)
         setOpen(true)
       },
+      onDownload: (message) => { if (active) useUi.getState().toast(message) },
       onBlocked: (ev) => {
         if (active && ev?.reason) {
           useUi.getState().toast(ev.reason)

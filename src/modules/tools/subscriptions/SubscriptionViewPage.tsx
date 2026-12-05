@@ -1,24 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
-  ArrowLeft,
-  ArrowRight,
   ExternalLink,
   Globe,
   PictureInPicture2,
-  RefreshCw,
-  ShieldAlert,
+  List,
   ShieldCheck,
   Trash2,
-  X,
 } from 'lucide-react'
 import { db } from '@/db/db'
 import { Button } from '@/shared/ui/Button'
-import { Sheet } from '@/shared/ui/Sheet'
+import { MenuItem } from '@/shared/ui/Menu'
+import { SubscriptionBrowserBar } from './SubscriptionBrowserBar'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { cn } from '@/lib/cn'
 import { isNative, isTauri } from '@/lib/native'
+import { isSaveCancelled, saveBlob } from '@/lib/saveFile'
 import { useUi } from '@/stores/ui'
 import {
   clearContainerBrowsingData,
@@ -27,7 +25,7 @@ import {
   fetchSubscriptionImage,
   fetchSubscriptionUrl,
   navigateEmbeddedContainer,
-  openDetachedWindow,
+  hideEmbeddedContainer,
   openEmbeddedContainer,
   openNativeContainer,
   resizeEmbeddedContainer,
@@ -42,6 +40,7 @@ import {
   parseFeedText,
   parseRuleArticlesAsync,
   parseRuleContentAsync,
+  sanitizeArticleHtml,
   resolveSortCategoriesAsync,
   type RuleRuntimeContext,
 } from './ruleEngine'
@@ -83,7 +82,16 @@ export function SubscriptionViewPage() {
   const [feedError, setFeedError] = useState('')
   const [feedDebug, setFeedDebug] = useState('')
   const [articles, setArticles] = useState<RssArticleItem[]>([])
-  const [activeArticle, setActiveArticle] = useState<RssArticleItem | null>(null)
+  const location = useLocation()
+  const entry = location.state?.subscription as { sourceId: string; item: RssArticleItem; index: number } | undefined
+  const activeArticle = entry?.sourceId === id ? entry?.item : undefined
+  const readerIndex = activeArticle && entry ? entry.index : 0
+  const forwardLimit = useRef(0)
+  const [articleRevision, setArticleRevision] = useState(0)
+  const [articleBase, setArticleBase] = useState('')
+  const [articleError, setArticleError] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [containerRevision, setContainerRevision] = useState(0)
   const [articleHtml, setArticleHtml] = useState('')
   const [articleRenderMode, setArticleRenderMode] = useState<'clean' | 'rich'>('clean')
   const [loadingArticle, setLoadingArticle] = useState(false)
@@ -93,7 +101,8 @@ export function SubscriptionViewPage() {
   const openedKeyRef = useRef('')
   const runtimeRef = useRef<RuleRuntimeContext | null>(null)
 
-  const defaultWebview = Boolean(source && source.kind === 'webview')
+  const hasRuleView = source?.kind !== 'webview' || Boolean(source?.rules?.articles || source?.rules?.content)
+  const defaultWebview = !hasRuleView
   const isWebviewMode = viewModeOverride === 'webview'
     ? true
     : viewModeOverride === 'reader'
@@ -105,10 +114,11 @@ export function SubscriptionViewPage() {
 
   const topBusy = containerLoading || detaching || loadingFeed
   const topProg = useSmoothProgress(topBusy, loadingFeed ? feedStage : undefined)
-  const articleProg = useSmoothProgress(loadingArticle)
+  const articleProg = useSmoothProgress(Boolean(activeArticle && loadingArticle))
 
   useEffect(() => {
     if (!source) return
+    forwardLimit.current = 0
     setCurrentUrl(source.url)
     setWebviewTargetUrl(null)
     setDetachedNotice(false)
@@ -214,16 +224,20 @@ export function SubscriptionViewPage() {
       setContainerLoading(false)
       void closeEmbeddedContainer()
     }
-  }, [source?.id, source?.url, webviewTargetUrl, source?.customUa, source?.allowInjectJs, source?.injectJs, isWebviewMode, detachedNotice])
+  }, [source?.id, source?.url, webviewTargetUrl, source?.customUa, source?.allowInjectJs, source?.injectJs, isWebviewMode, detachedNotice, containerRevision])
 
   // Android Capacitor：进入 WebView 轻应用页时自动打开原生全屏隔离容器
   const androidLaunchedRef = useRef('')
   useEffect(() => {
-    if (!isNative() || !source || !isWebviewMode) return
-    if (androidLaunchedRef.current === source.id) return
-    androidLaunchedRef.current = source.id
+    if (!isNative() || !source || !isWebviewMode) {
+      androidLaunchedRef.current = ''
+      return
+    }
+    const key = source.id + (webviewTargetUrl || source.url)
+    if (androidLaunchedRef.current === key) return
+    androidLaunchedRef.current = key
     void openNativeContainer({
-      url: source.url,
+      url: webviewTargetUrl || source.url,
       title: source.name,
       userAgent: source.customUa,
       enableJs: source.enableJs,
@@ -231,9 +245,10 @@ export function SubscriptionViewPage() {
     }).catch((err) => {
       useUi.getState().toast(typeof err === 'string' ? err : err instanceof Error ? err.message : '无法打开原生容器')
     })
-  }, [source, isWebviewMode])
+  }, [source, isWebviewMode, webviewTargetUrl])
 
   // RSS / 规则源抓取（完整支持 POST、请求体、分页与受控 Legado JS 规则沙箱）
+  const feedRequest = useRef(0)
   const loadFeed = useCallback(async (
     src: RssSource,
     rawSpec: string,
@@ -241,6 +256,7 @@ export function SubscriptionViewPage() {
     append: boolean,
     catName?: string,
   ) => {
+    const request = ++feedRequest.current
     setLoadingFeed(true)
     setFeedStage(0.22)
     setFeedError('')
@@ -269,6 +285,7 @@ export function SubscriptionViewPage() {
         bodyText = resp.body
         finalUrl = resp.finalUrl || spec.url
       }
+      if (request !== feedRequest.current) return
       setFeedStage(0.68)
       const preview = bodyText.replace(/\s+/g, ' ').slice(0, 260)
       const debugLine = `${spec.method} ${spec.url} → HTTP ${status}\nruleArticles: ${src.rules?.articles ?? '(未设置)'}\n响应片段: ${preview || '(空)'}`
@@ -287,6 +304,7 @@ export function SubscriptionViewPage() {
         ? parseFeedText(bodyText, base)
         : await parseRuleArticlesAsync(bodyText, base, src.rules, runtime)
 
+      if (request !== feedRequest.current) return
       setFeedStage(0.92)
       if (append) {
         setArticles((prev) => {
@@ -312,76 +330,106 @@ export function SubscriptionViewPage() {
       }
     } catch (e) {
       const msg = typeof e === 'string' ? e : e instanceof Error ? e.message : ''
-      setFeedError(msg || '拉取失败（网页端可能受目标站跨域限制）')
+      if (request === feedRequest.current) setFeedError(msg || '拉取失败（网页端可能受目标站跨域限制）')
     } finally {
-      setLoadingFeed(false)
-      setFeedStage(undefined)
+      if (request === feedRequest.current) {
+        setLoadingFeed(false)
+        setFeedStage(undefined)
+      }
     }
   }, [])
 
   useEffect(() => {
+    setLoadingFeed(false)
     if (!source || isWebviewMode || !categoriesReady || !rawCategorySpec) return
+    if (source.rules?.content && !source.rules.articles && source.kind !== 'rss') {
+      setArticles([{ id: source.id, link: rawCategorySpec, title: activeCategory?.name || source.name }])
+      return
+    }
     if (pageNum === 1 && cached?.items?.length && articles.length === 0) {
       setArticles(cached.items)
     }
     void loadFeed(source, rawCategorySpec, pageNum, pageNum > 1, activeCategory?.name)
+    return () => { feedRequest.current++ }
   }, [source?.id, categoriesReady, rawCategorySpec, pageNum, isWebviewMode])
 
-  const openArticleDetail = async (item: RssArticleItem) => {
+  const showOriginal = (url: string) => {
+    if (isWebviewMode && url === (webviewTargetUrl || source?.url)) setContainerRevision(n => n + 1)
+    setWebviewTargetUrl(url)
+    setCurrentUrl(url)
+    setDetachedNotice(false)
+    setViewModeOverride('webview')
+  }
+
+  const openArticleDetail = (item: RssArticleItem) => {
     if (!source) return
     void markArticleRead(source.id, item.link)
-
-    // 若源本身无 ruleContent（例如 AI风月 / AI女友 线路列表或纯导航源），点击直接进入隔离容器打开目标链接
-    if (!item.content && !source.rules?.content && source.kind === 'rule') {
-      const targetUrl = parseLegadoRequestSpec(item.link, source.url, 1)?.url ?? item.link
-      if (isTauri()) {
-        setWebviewTargetUrl(targetUrl)
-        setCurrentUrl(targetUrl)
-        setViewModeOverride('webview')
-      } else {
-        void openNativeContainer({
-          url: targetUrl,
-          title: item.title,
-          userAgent: source.customUa,
-          enableJs: source.enableJs,
-          injectJs: source.allowInjectJs ? source.injectJs : undefined,
-        })
-      }
+    if (!item.content && !source.rules?.content && source.kind !== 'rss') {
+      showOriginal(parseLegadoRequestSpec(item.link, source.url)?.url || source.url)
       return
     }
+    forwardLimit.current = readerIndex + 1
+    navigate(location.pathname, { state: { subscription: { sourceId: id, item, index: readerIndex + 1 } } })
+  }
 
-    setActiveArticle(item)
-    if (item.content) {
-      setArticleRenderMode('clean')
-      setArticleHtml(item.content)
-      return
-    }
-    setArticleHtml('')
-    setArticleRenderMode('clean')
+  useEffect(() => {
+    if (!source || !activeArticle || isWebviewMode) return
+    let active = true
     setLoadingArticle(true)
-    try {
-      const spec = parseLegadoRequestSpec(item.link, source.url, 1) ?? {
-        url: item.link,
-        method: 'GET' as const,
+    setArticleError('')
+    setArticleHtml('')
+    const load = async () => {
+      const spec = parseLegadoRequestSpec(activeArticle.link, source.url)
+      if (!spec) throw new Error('文章地址无效')
+      let base = spec.url
+      let result
+      if (activeArticle.content) {
+        result = { mode: 'clean' as const, html: sanitizeArticleHtml(activeArticle.content, base) }
+      } else {
+        const resp = spec.dataPayload === undefined
+          ? await fetchSubscriptionUrl(base, { headerJson: source.headerJson, headers: spec.headers, method: spec.method, body: spec.body })
+          : { body: spec.dataPayload, status: 200, finalUrl: source.url }
+        if (!active) return
+        if (resp.status >= 400) throw new Error(`原网页返回 HTTP ${resp.status}`)
+        base = resp.finalUrl || base
+        const runtime = runtimeRef.current ?? createRuleRuntimeContext(source, base)
+        result = await parseRuleContentAsync(resp.body, base, source.rules?.content, { ...runtime, baseUrl: base })
       }
-      const resp = await fetchSubscriptionUrl(spec.url, {
-        headerJson: source.headerJson,
-        headers: spec.headers,
-        method: spec.method,
-        body: spec.body,
-      })
-      const base = resp.finalUrl || spec.url
-      const runtime = runtimeRef.current ?? createRuleRuntimeContext(source, base, 1)
-      runtime.baseUrl = base
-      const parsed = await parseRuleContentAsync(resp.body, base, source.rules?.content, runtime)
-      setArticleRenderMode(parsed.mode)
-      setArticleHtml(parsed.html || '<p>未能自动提取正文，请点击上方按钮在隔离窗口查看原网页。</p>')
-    } catch (e) {
-      const msg = typeof e === 'string' ? e : e instanceof Error ? e.message : '加载失败'
-      setArticleRenderMode('clean')
-      setArticleHtml(`<p>正文加载失败（${msg}），请点击上方按钮在隔离窗口查看原网页。</p>`)
-    } finally {
-      setLoadingArticle(false)
+      if (!active) return
+      setArticleBase(base)
+      setArticleRenderMode(result.mode)
+      setArticleHtml(result.html)
+      if (!result.html) setArticleError('未能提取正文，可在更多菜单中打开原网页。')
+    }
+    void load().catch(err => {
+      if (active) setArticleError(typeof err === 'string' ? err : err instanceof Error ? err.message : '正文加载失败')
+    }).finally(() => { if (active) setLoadingArticle(false) })
+    return () => { active = false }
+  }, [activeArticle, source, isWebviewMode, articleRevision])
+
+  useEffect(() => {
+    if (!isTauri() || !isWebviewMode || !stageRef.current || detachedNotice || !menuOpen) return
+    void hideEmbeddedContainer()
+    return () => { if (stageRef.current) void showEmbeddedContainer() }
+  }, [menuOpen, isWebviewMode, detachedNotice])
+
+  const downloadAttachment = async (link: HTMLAnchorElement) => {
+    const url = new URL(link.href)
+    const name = (link.download || url.pathname.split('/').pop() || '附件').replace(/[\\\\/:*?"<>|]/g, '_')
+    const blocked = /\.(?:apk|exe|msi|bat|cmd|com|scr|dll|sh|vbs|js|jar|ps1|pif|reg|lnk|hta)$/i
+    if (blocked.test(name) || blocked.test(url.pathname)) {
+      useUi.getState().toast('已拦截高风险文件下载')
+      return
+    }
+    try {
+      const response = await fetch(url, { credentials: 'omit' })
+      if (!response.ok) throw new Error('下载失败')
+      const path = await saveBlob(await response.blob(), name)
+      useUi.getState().toast(`已保存至 ${path}`)
+    } catch (error) {
+      if (isSaveCancelled(error)) return
+      useUi.getState().toast('此附件需从原网页下载')
+      showOriginal(articleBase || url.href)
     }
   }
 
@@ -416,7 +464,7 @@ export function SubscriptionViewPage() {
       await clearContainerBrowsingData()
       useUi.getState().toast('已清理订阅源隔离容器 Cookie 与缓存')
       if (isTauri() && isWebviewMode && !detachedNotice) {
-        openedKeyRef.current = ''
+        setContainerRevision(n => n + 1)
       }
     } catch {
       useUi.getState().toast('清理缓存失败')
@@ -430,7 +478,7 @@ export function SubscriptionViewPage() {
 
     let disposed = false
     const cleanups: Array<() => void> = []
-    const referer = activeArticle?.link || source.url
+    const referer = articleBase || source.url
 
     if (isTauri() || isNative()) {
       for (const img of Array.from(container.querySelectorAll('img'))) {
@@ -474,7 +522,7 @@ export function SubscriptionViewPage() {
       disposed = true
       for (const fn of cleanups) fn()
     }
-  }, [articleHtml, articleRenderMode, activeArticle?.link, source?.url])
+  }, [articleHtml, articleRenderMode, articleBase, loadingArticle, isWebviewMode, source?.url])
 
   if (source === undefined) {
     return <div className="p-6 text-sm text-on-surface-2">加载订阅源…</div>
@@ -491,117 +539,47 @@ export function SubscriptionViewPage() {
 
   const readSet = new Set(cached?.readLinks ?? [])
 
+  const embedded = isWebviewMode && isTauri() && !detachedNotice
+  const detail = !isWebviewMode && activeArticle
+  const originalUrl = activeArticle ? parseLegadoRequestSpec(activeArticle.link, source.url)?.url : activeCategory?.url
+  const displayedUrl = isWebviewMode ? currentUrl : detail ? articleBase || originalUrl : activeCategory?.url
+  const reload = () => {
+    if (embedded) void navigateEmbeddedContainer('reload')
+    else if (detail) setArticleRevision(n => n + 1)
+    else if (pageNum !== 1) setPageNum(1)
+    else if (!source.rules?.content || source.rules.articles || source.kind === 'rss') void loadFeed(source, rawCategorySpec, 1, false, activeCategory?.name)
+  }
+
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-canvas">
       <TopProgressLine active={topProg.visible} progress={topProg.progress} label="页面加载进度" />
-      <header className="flex shrink-0 items-center gap-1.5 border-b border-outline bg-surface px-2.5 py-2 md:px-4">
-        <button
-          type="button"
-          onClick={() => navigate('/tools')}
-          aria-label="返回工具页"
-          className="grid size-8 shrink-0 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-        >
-          <ArrowLeft size={16} />
-        </button>
-
-        {isWebviewMode && isTauri() && !detachedNotice && (
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => void navigateEmbeddedContainer('back')}
-              aria-label="后退"
-              className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-            >
-              <ArrowLeft size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void navigateEmbeddedContainer('forward')}
-              aria-label="前进"
-              className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-            >
-              <ArrowRight size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void navigateEmbeddedContainer('reload')}
-              aria-label="刷新"
-              className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-        )}
-
-        <SubscriptionIcon name={source.name} icon={source.icon} kind={source.kind} size="sm" className="size-7 rounded-lg" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-on-surface leading-tight">{source.name}</div>
-          <div className="truncate text-[11px] text-on-surface-2">{hostOf(currentUrl || source.url)}</div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          {source.injectJs && (
-            <button
-              type="button"
-              onClick={() => void handleToggleScript()}
-              title={source.allowInjectJs ? '已允许自定义脚本（点击关闭）' : '已拦截自定义脚本（点击允许）'}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium border transition-colors',
-                source.allowInjectJs
-                  ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                  : 'border-ok/30 bg-ok/10 text-ok',
-              )}
-            >
-              {source.allowInjectJs ? <ShieldAlert size={12} /> : <ShieldCheck size={12} />}
-              <span className="hidden sm:inline">{source.allowInjectJs ? '脚本已开' : '脚本已关'}</span>
-            </button>
-          )}
-
-          {source.kind !== 'webview' && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setViewModeOverride(isWebviewMode ? 'reader' : 'webview')}
-            >
-              {isWebviewMode ? '规则视图' : '原网页'}
-            </Button>
-          )}
-
-          {isWebviewMode && isTauri() && !detachedNotice && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={detaching}
-              onClick={() => void handleDetach()}
-              title="拆出独立轻应用窗口（支持多开）"
-            >
-              <PictureInPicture2 size={14} />
-              <span className="hidden sm:inline">{detaching ? '拆出中…' : '拆出独立窗'}</span>
-            </Button>
-          )}
-
-          {(isTauri() || isNative()) && (
-            <button
-              type="button"
-              onClick={() => void handleClearCookies()}
-              title="清理隔离容器 Cookie 与缓存"
-              aria-label="清理容器缓存"
-              className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => navigate('/tools')}
-            aria-label="关闭"
-            className="grid size-8 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 hover:text-on-surface"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      </header>
+      <SubscriptionBrowserBar
+        title={detail ? activeArticle.title : source.name}
+        address={displayedUrl || source.url}
+        icon={<SubscriptionIcon name={source.name} icon={source.icon} kind={source.kind} size="sm" className="size-7 rounded-lg" />}
+        exitLabel="退出小工具"
+        onExit={() => navigate('/tools')}
+        onBack={embedded ? () => void navigateEmbeddedContainer('back') : !isWebviewMode && readerIndex ? () => navigate(-1) : undefined}
+        onForward={embedded ? () => void navigateEmbeddedContainer('forward') : !isWebviewMode && readerIndex < forwardLimit.current ? () => navigate(1) : undefined}
+        onReload={(isWebviewMode ? embedded : !loadingFeed && !(detail && loadingArticle)) ? reload : undefined}
+        menuOpen={menuOpen}
+        onMenuOpenChange={setMenuOpen}
+      >
+        {hasRuleView && <MenuItem onSelect={() => isWebviewMode
+          ? setViewModeOverride('reader')
+          : showOriginal(originalUrl && /^https?:/i.test(originalUrl) ? originalUrl : source.url)}>
+          {isWebviewMode ? <List size={15} /> : <Globe size={15} />}
+          {isWebviewMode ? '规则视图' : '打开原网页'}
+        </MenuItem>}
+        <MenuItem onSelect={() => showOriginal(source.url)}><Globe size={15} />打开源首页</MenuItem>
+        {embedded && <MenuItem onSelect={() => void handleDetach()}><PictureInPicture2 size={15} />拆出独立窗口</MenuItem>}
+        {source.injectJs && <MenuItem onSelect={() => void handleToggleScript()}>
+          <ShieldCheck size={15} />{source.allowInjectJs ? '关闭自定义脚本' : '启用自定义脚本'}
+        </MenuItem>}
+        {(isTauri() || isNative()) && <MenuItem onSelect={() => void handleClearCookies()}>
+          <Trash2 size={15} />清理容器缓存
+        </MenuItem>}
+      </SubscriptionBrowserBar>
 
       {isWebviewMode ? (
         isTauri() ? (
@@ -622,7 +600,7 @@ export function SubscriptionViewPage() {
               {containerError ? (
                 <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                   <p className="text-sm text-danger">{containerError}</p>
-                  <Button variant="outline" onClick={() => window.open(source.url, '_blank', 'noopener,noreferrer')}>
+                  <Button variant="outline" onClick={() => window.open(webviewTargetUrl || source.url, '_blank', 'noopener,noreferrer')}>
                     用系统浏览器打开
                   </Button>
                 </div>
@@ -644,7 +622,7 @@ export function SubscriptionViewPage() {
               <Button
                 variant="primary"
                 onClick={() => void openNativeContainer({
-                  url: source.url,
+                  url: webviewTargetUrl || source.url,
                   title: source.name,
                   userAgent: source.customUa,
                   enableJs: source.enableJs,
@@ -667,7 +645,7 @@ export function SubscriptionViewPage() {
             <div className="flex gap-2">
               <Button
                 variant="primary"
-                onClick={() => window.open(source.url, '_blank', 'noopener,noreferrer')}
+                onClick={() => window.open(webviewTargetUrl || source.url, '_blank', 'noopener,noreferrer')}
               >
                 <ExternalLink size={15} />
                 在新标签页打开
@@ -677,7 +655,7 @@ export function SubscriptionViewPage() {
           </div>
         )
       ) : (
-        <div className="flex-1 overflow-y-auto px-3.5 py-4 md:px-6">
+        <div hidden={Boolean(detail)} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 md:px-6">
           <div className="mx-auto max-w-3xl flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {categories.length > 0 && categories.map((cat, idx) => (
@@ -699,18 +677,6 @@ export function SubscriptionViewPage() {
                   {cat.name}
                 </button>
               ))}
-              <button
-                type="button"
-                disabled={loadingFeed}
-                onClick={() => {
-                  setPageNum(1)
-                  void loadFeed(source, rawCategorySpec, 1, false, activeCategory?.name)
-                }}
-                className="ml-auto inline-flex items-center gap-1 rounded-full border border-outline bg-surface px-2.5 py-1 text-xs text-on-surface-2 hover:text-on-surface"
-              >
-                <RefreshCw size={12} className={loadingFeed ? 'animate-spin' : ''} />
-                {loadingFeed ? '加载中…' : '刷新'}
-              </button>
             </div>
 
             {feedError && (
@@ -793,50 +759,20 @@ export function SubscriptionViewPage() {
         </div>
       )}
 
-      <Sheet
-        open={Boolean(activeArticle)}
-        onOpenChange={(open) => { if (!open) setActiveArticle(null) }}
-        title={activeArticle?.title ?? '阅读正文'}
-      >
-        {activeArticle && (
-          <div className="relative flex flex-col gap-3 p-5 overflow-y-auto flex-1">
-            <TopProgressLine active={articleProg.visible} progress={articleProg.progress} label="正在提取正文" />
-            <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-outline">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const cleanUrl = parseLegadoRequestSpec(activeArticle.link, source.url, 1)?.url ?? activeArticle.link
-                  void openDetachedWindow({ url: cleanUrl, title: activeArticle.title, userAgent: source.customUa })
-                }}
-              >
-                <ExternalLink size={13} />
-                隔离窗看此页
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setActiveArticle(null)
-                  setWebviewTargetUrl(source.url)
-                  setCurrentUrl(source.url)
-                  setViewModeOverride('webview')
-                }}
-              >
-                <Globe size={13} />
-                内嵌打开源首页
-              </Button>
-              {activeArticle.pubDate && (
-                <span className="text-xs text-on-surface-2 ml-auto">{activeArticle.pubDate}</span>
-              )}
-            </div>
+      {detail && (
+        <section key={activeArticle.link} aria-label="阅读正文" className="relative min-h-0 flex-1 overflow-y-auto bg-surface">
+          <TopProgressLine active={articleProg.visible} progress={articleProg.progress} label="正在提取正文" />
+          <div className={cn('mx-auto flex w-full flex-col gap-3 p-4 md:p-6', articleRenderMode === 'clean' && 'max-w-5xl')}>
+            {activeArticle.pubDate && <div className="text-xs text-on-surface-2">{activeArticle.pubDate}</div>}
             {loadingArticle ? (
               <div className="py-10 text-center text-xs text-on-surface-2">正在解析无广告正文…</div>
+            ) : articleError ? (
+              <p role="status" className="text-sm text-on-surface-2">{articleError}</p>
             ) : articleRenderMode === 'rich' ? (
               <RichHtmlSandboxFrame
                 title={activeArticle.title}
                 html={articleHtml}
-                baseUrl={parseLegadoRequestSpec(activeArticle.link, source.url, 1)?.url ?? source.url}
+                baseUrl={articleBase}
                 headerJson={source.headerJson}
                 onNavigateLink={(nextUrl) => {
                   void openArticleDetail({ ...activeArticle, link: nextUrl, content: undefined })
@@ -845,13 +781,20 @@ export function SubscriptionViewPage() {
             ) : (
               <article
                 ref={articleRef}
+                onClick={event => {
+                  const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+                  if (!(link instanceof HTMLAnchorElement)) return
+                  event.preventDefault()
+                  if (link.hasAttribute('download')) void downloadAttachment(link)
+                  else openArticleDetail({ ...activeArticle, title: link.textContent?.trim() || activeArticle.title, link: link.href, content: undefined })
+                }}
                 className="prose prose-sm dark:prose-invert max-w-none break-words [&_img]:rounded-lg [&_img]:max-w-full [&_img]:my-2 [&_video]:w-full [&_video]:rounded-lg [&_video]:bg-black [&_iframe]:w-full [&_iframe]:aspect-video [&_iframe]:rounded-lg [&_iframe]:border-0 [&_iframe]:bg-black"
                 dangerouslySetInnerHTML={{ __html: articleHtml }}
               />
             )}
           </div>
-        )}
-      </Sheet>
+        </section>
+      )}
     </div>
   )
 }

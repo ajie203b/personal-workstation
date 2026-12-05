@@ -34,6 +34,7 @@ function normalizeArticleTitle(raw: string): string {
 function extractImageUrl(raw: string | undefined, baseUrl: string): string {
   if (!raw?.trim()) return ''
   const trimmed = raw.trim()
+  if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) return trimmed
   const bgMatch = trimmed.match(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/i)
   const target = bgMatch ? bgMatch[1] : trimmed
   return resolveUrl(target, baseUrl)
@@ -45,7 +46,7 @@ export function sanitizeArticleHtml(html: string, baseUrl: string): string {
   const parser = new DOMParser()
   const doc = parser.parseFromString(html, 'text/html')
 
-  for (const bad of doc.querySelectorAll('script, style, object, embed, form, meta, link')) {
+  for (const bad of doc.querySelectorAll('script, style, object, embed, form, meta, link, base, svg, math, template, noscript')) {
     bad.remove()
   }
 
@@ -75,7 +76,7 @@ export function sanitizeArticleHtml(html: string, baseUrl: string): string {
       const resolved = resolveUrl(rawSrc, baseUrl)
       if (resolved && resolved.startsWith('https://')) {
         el.setAttribute('src', resolved)
-        el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation allow-popups')
+        el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation')
         el.setAttribute('allowfullscreen', '')
         el.setAttribute('referrerpolicy', 'no-referrer')
         el.setAttribute('loading', 'lazy')
@@ -89,13 +90,13 @@ export function sanitizeArticleHtml(html: string, baseUrl: string): string {
       const resolved = resolveUrl(el.getAttribute('href') ?? undefined, baseUrl)
       if (resolved) {
         el.setAttribute('href', resolved)
-        el.setAttribute('target', '_blank')
+        el.removeAttribute('target')
         el.setAttribute('rel', 'noopener noreferrer')
       } else {
         el.removeAttribute('href')
       }
     }
-    if (el.tagName === 'IMG') {
+    if (el.tagName === 'IMG' || (el.tagName === 'SOURCE' && el.parentElement?.tagName === 'PICTURE')) {
       const rawSrc =
         el.getAttribute('z-image-loader-url')
         || el.getAttribute('data-original')
@@ -104,10 +105,17 @@ export function sanitizeArticleHtml(html: string, baseUrl: string): string {
         || el.getAttribute('data-lazy')
         || el.getAttribute('data-echo')
         || el.getAttribute('data-url')
+        || (el.getAttribute('data-srcset') || el.getAttribute('srcset'))?.trim().split(/[\s,]+/)[0]
         || el.getAttribute('lay-src')
         || el.getAttribute('src')
         || undefined
       const resolved = extractImageUrl(rawSrc, baseUrl)
+      el.removeAttribute('srcset')
+      if (el.tagName === 'SOURCE') {
+        if (resolved) el.setAttribute('srcset', resolved)
+        else el.remove()
+        continue
+      }
       if (resolved) {
         el.setAttribute('src', resolved)
         el.setAttribute('loading', 'lazy')
@@ -117,7 +125,7 @@ export function sanitizeArticleHtml(html: string, baseUrl: string): string {
       }
     }
     if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') {
-      const rawSrc = el.getAttribute('src') || undefined
+      const rawSrc = el.getAttribute('data-src') || el.getAttribute('src') || undefined
       if (rawSrc) {
         const resolved = resolveUrl(rawSrc, baseUrl)
         if (resolved) el.setAttribute('src', resolved)
@@ -134,7 +142,7 @@ export function sanitizeArticleHtml(html: string, baseUrl: string): string {
       el.setAttribute('preload', 'metadata')
     }
     if (el.tagName === 'SOURCE') {
-      const rawSrc = el.getAttribute('src') || undefined
+      const rawSrc = el.getAttribute('data-src') || el.getAttribute('src') || undefined
       const resolved = resolveUrl(rawSrc, baseUrl)
       if (resolved) el.setAttribute('src', resolved)
       else el.remove()
@@ -154,6 +162,22 @@ function stableItemId(link: string, title: string, idx: number): string {
 }
 
 /** 解析标准 RSS 2.0 / Atom 1.0 / JSON Feed */
+function feedContent(html: string, entry: Element, baseUrl: string): string | undefined {
+  const attachments = Array.from(entry.children).filter(el =>
+    el.localName === 'enclosure' || (el.localName === 'link' && el.getAttribute('rel') === 'enclosure') ||
+    (el.localName === 'content' && el.hasAttribute('url')))
+  const media = attachments.flatMap(el => {
+    const src = resolveUrl(el.getAttribute('url') || el.getAttribute('href') || undefined, baseUrl)
+    const type = el.getAttribute('type')?.split('/')[0] || el.getAttribute('medium')
+    const tag = type === 'image' ? 'img' : type === 'video' || type === 'audio' ? type : undefined
+    if (!src || !tag || html.includes(src)) return []
+    const node = document.createElement(tag)
+    node.setAttribute('src', src)
+    return [node.outerHTML]
+  })
+  return sanitizeArticleHtml([html, ...media].join('\n'), baseUrl) || undefined
+}
+
 export function parseFeedText(text: string, baseUrl: string): RssArticleItem[] {
   const trimmed = text.trim()
   if (!trimmed) return []
@@ -204,7 +228,7 @@ export function parseFeedText(text: string, baseUrl: string): RssArticleItem[] {
       const desc = el.querySelector('description')?.textContent?.trim()
       const encoded = Array.from(el.children).find((c) => c.localName === 'encoded')?.textContent?.trim()
       const enclosureImg = el.querySelector('enclosure[type^="image"]')?.getAttribute('url') ?? undefined
-      const mediaImg = Array.from(el.children).find((c) => c.localName === 'thumbnail' || c.localName === 'content')?.getAttribute('url') ?? undefined
+      const mediaImg = Array.from(el.children).find((c) => c.localName === 'thumbnail' || (c.localName === 'content' && (c.getAttribute('medium') === 'image' || c.getAttribute('type')?.startsWith('image/'))))?.getAttribute('url') ?? undefined
       const rawHtml = encoded || desc || ''
       return {
         id: stableItemId(link, title, idx),
@@ -213,7 +237,7 @@ export function parseFeedText(text: string, baseUrl: string): RssArticleItem[] {
         pubDate,
         image: resolveUrl(enclosureImg || mediaImg, link) || undefined,
         description: desc ? stripTags(desc).slice(0, 260) : undefined,
-        content: rawHtml ? sanitizeArticleHtml(rawHtml, link) : undefined,
+        content: feedContent(rawHtml, el, link),
       }
     })
   }
@@ -235,7 +259,7 @@ export function parseFeedText(text: string, baseUrl: string): RssArticleItem[] {
         link,
         pubDate,
         description: summary ? stripTags(summary).slice(0, 260) : content ? stripTags(content).slice(0, 260) : undefined,
-        content: rawHtml ? sanitizeArticleHtml(rawHtml, link) : undefined,
+        content: feedContent(rawHtml, el, link),
       }
     })
   }
@@ -426,7 +450,7 @@ function selectByXPath(doc: Document, contextNode: Node, rawExpr: string): Node[
 
 const ATTR_TOKEN_RE = /^(?:text|textNodes|ownText|html|all|href|src|srcset|content|title|alt|value|poster|style|id|class|name|rel|type|role|z-image-loader-url|aria-[a-z0-9_-]+|data-[a-z0-9_-]+)$/i
 
-function extractValueFromDomSingle(doc: Document, scope: Element | Document, rawRule: string): string {
+function extractValueFromDomSingle(doc: Document, scope: Element | Document, rawRule: string, content = false): string {
   const { core, transformed } = applyRegexReplace(rawRule)
   if (!core) return ''
 
@@ -435,9 +459,10 @@ function extractValueFromDomSingle(doc: Document, scope: Element | Document, raw
     const nodes = selectByXPath(doc, scope, core)
     // 若 XPath 指向属性（如 /@href、/@src、/@data-original），取首个非空值避免多 URL 换行拼坏
     if (nodes.length > 0 && nodes.every((n) => n instanceof Attr)) {
-      value = nodes.map((n) => (n as Attr).value.trim()).find(Boolean) ?? ''
+      const values = nodes.map((n) => (n as Attr).value.trim()).filter(Boolean)
+      value = content ? values.join('\n') : values[0] ?? ''
     } else {
-      value = nodes.map((n) => (n instanceof Attr ? n.value : n.textContent ?? '').trim()).filter(Boolean).join('\n').trim()
+      value = nodes.map((n) => (n instanceof Attr ? n.value : content && n instanceof Element ? n.outerHTML : n.textContent ?? '').trim()).filter(Boolean).join('\n').trim()
     }
   } else {
     const tokens = core.replace(/^@?css:/i, '').split('@').map((t) => t.trim()).filter(Boolean)
@@ -458,7 +483,8 @@ function extractValueFromDomSingle(doc: Document, scope: Element | Document, raw
       } else if (attrMode === 'text' || attrMode === 'textnodes' || attrMode === 'owntext') {
         value = targets.map((el) => el.textContent?.trim() ?? '').filter(Boolean).join('\n').trim()
       } else {
-        value = targets.map((el) => el.getAttribute(attrMode) ?? '').find(Boolean)?.trim() ?? ''
+        const values = targets.map((el) => el.getAttribute(attrMode)?.trim()).filter(Boolean)
+        value = content ? values.join('\n') : values[0] ?? ''
       }
     }
   }
@@ -467,12 +493,12 @@ function extractValueFromDomSingle(doc: Document, scope: Element | Document, raw
 }
 
 /** 支持 `ruleA || ruleB` 备选与 `ruleA && ruleB` 拼接 */
-function extractValueFromDom(doc: Document, scope: Element | Document, rawRule?: string): string {
+function extractValueFromDom(doc: Document, scope: Element | Document, rawRule?: string, content = false): string {
   if (!rawRule?.trim()) return ''
   const trimmed = rawRule.trim()
   if (trimmed.includes('||')) {
     for (const part of trimmed.split('||')) {
-      const val = extractValueFromDom(doc, scope, part)
+      const val = extractValueFromDom(doc, scope, part, content)
       if (val) return val
     }
     return ''
@@ -480,11 +506,11 @@ function extractValueFromDom(doc: Document, scope: Element | Document, rawRule?:
   if (trimmed.includes('&&')) {
     return trimmed
       .split('&&')
-      .map((part) => extractValueFromDomSingle(doc, scope, part))
+      .map((part) => extractValueFromDomSingle(doc, scope, part, content))
       .filter(Boolean)
       .join('\n')
   }
-  return extractValueFromDomSingle(doc, scope, trimmed)
+  return extractValueFromDomSingle(doc, scope, trimmed, content)
 }
 
 function collectDescendantKey(node: unknown, key: string, out: unknown[], depth = 0): void {
@@ -587,20 +613,20 @@ function evalJsonPath(root: unknown, rawPath: string): unknown[] {
   return current
 }
 
-function extractJsonFieldSingle(item: unknown, rawRule: string): string {
+function extractJsonFieldSingle(item: unknown, rawRule: string, content = false): string {
   const { core, transformed } = applyRegexReplace(rawRule)
   const values = evalJsonPath(item, core)
-  const first = values.find((v) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
-  const strVal = first !== undefined ? String(first).trim() : ''
+  const primitives = (content ? values.flat() : values).filter((v) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+  const strVal = content ? primitives.join('\n') : String(primitives[0] ?? '').trim()
   return transformed ? transformed(strVal) : strVal
 }
 
-function extractJsonField(item: unknown, rawRule?: string): string {
+function extractJsonField(item: unknown, rawRule?: string, content = false): string {
   if (!rawRule?.trim()) return ''
   const trimmed = rawRule.trim()
   if (trimmed.includes('||')) {
     for (const part of trimmed.split('||')) {
-      const val = extractJsonField(item, part)
+      const val = extractJsonField(item, part, content)
       if (val) return val
     }
     return ''
@@ -608,11 +634,11 @@ function extractJsonField(item: unknown, rawRule?: string): string {
   if (trimmed.includes('&&')) {
     return trimmed
       .split('&&')
-      .map((part) => extractJsonFieldSingle(item, part))
+      .map((part) => extractJsonFieldSingle(item, part, content))
       .filter(Boolean)
       .join(' ')
   }
-  return extractJsonFieldSingle(item, trimmed)
+  return extractJsonFieldSingle(item, trimmed, content)
 }
 
 /* ==================== 受控 Legado 规则 JS 沙箱兼容层 ==================== */
@@ -1246,7 +1272,7 @@ export async function resolveSortCategoriesAsync(
     for (const code of jsBlocks) {
       out = await runSandboxedJs(code, out, runtime)
     }
-    raw = typeof out === 'string' ? out.trim() : ''
+    raw = Array.isArray(out) ? JSON.stringify(out) : typeof out === 'string' ? out.trim() : ''
     if (!raw) return []
   }
 
@@ -1578,16 +1604,16 @@ export async function parseRuleContentAsync(
 
   if (contentRule?.trim()) {
     const { prefix, jsBlocks } = splitRuleAndJs(contentRule)
-    const normalizedPrefix = prefix && !jsBlocks.length && doc && !/@(?:html|all|text|textNodes|src|href)$/i.test(prefix) && !/^@?xpath:|^\/\//i.test(prefix) && !prefix.includes('{{')
+    const normalizedPrefix = prefix && !jsBlocks.length && doc && !ATTR_TOKEN_RE.test(prefix.split('@').pop() ?? '') && !/^@?xpath:|^\/\//i.test(prefix) && !prefix.includes('{{')
       ? `${prefix}@html`
       : prefix
 
     let result: unknown = trimmed
     if (normalizedPrefix) {
       if (parsedJson !== undefined && !/^@?(?:css|xpath):|^\/\//i.test(normalizedPrefix)) {
-        result = extractJsonField(parsedJson, normalizedPrefix)
+        result = extractJsonField(parsedJson, normalizedPrefix, true)
       } else if (doc) {
-        result = extractValueFromDom(doc, doc, normalizedPrefix)
+        result = extractValueFromDom(doc, doc, normalizedPrefix, true)
       }
     }
     for (const code of jsBlocks) {
@@ -1595,11 +1621,21 @@ export async function parseRuleContentAsync(
     }
     const strRes = typeof result === 'string' ? result.trim() : result ? String(result).trim() : ''
     if (strRes) {
-      if (/^https?:\/\/[^\s"'<>]+\.(?:mp4|webm|m3u8)(?:\?[^\s"'<>]*)?$/i.test(strRes)) {
-        return {
-          mode: 'clean',
-          html: sanitizeArticleHtml(`<video src="${strRes}" controls playsinline></video>`, pageUrl),
-        }
+      const lines = strRes.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      const media = lines.map(line => {
+        if (/[\s"'<>]/.test(line)) return null
+        const url = resolveUrl(line, pageUrl)
+        if (!url) return null
+        const path = new URL(url).pathname
+        const tag = /\.(?:mp4|webm|m3u8)$/i.test(path) ? 'video'
+          : /\.(?:png|jpe?g|webp|avif|gif|bmp)$/i.test(path) ? 'img' : null
+        if (!tag) return null
+        const el = document.createElement(tag)
+        el.setAttribute('src', url)
+        return el.outerHTML
+      })
+      if (media.length && media.every(Boolean)) {
+        return { mode: 'clean', html: sanitizeArticleHtml(media.join('\n'), pageUrl) }
       }
       if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(strRes) || /<(?:style|script)\b/i.test(strRes)) {
         return { mode: 'rich', html: strRes }

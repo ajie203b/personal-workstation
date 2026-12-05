@@ -21,11 +21,11 @@ function escapeHtmlAttr(s: string): string {
  * 3) 受控 `window.fetch` CORS 穿透桥（遇 CORS 失败自动经 postMessage 走父页防 SSRF 原生代理，解决 sandbox iframe 下 `Origin: null` 拿不到播放地址的问题）；
  * 4) 拦截页面内 `a[href]` 选集跳转交由父页平滑切集。
  */
-function buildSandboxedDocument(rawHtml: string, baseUrl: string): string {
+export function buildSandboxedDocument(rawHtml: string, baseUrl: string): string {
   const safeBase = escapeHtmlAttr(baseUrl)
   const safeBaseJson = JSON.stringify(baseUrl)
 
-  const headPatch = `<base href="${safeBase}" />
+  const headPatch = String.raw`<base href="${safeBase}" />
 <style data-kairos-base>
 html,body{margin:0;padding:0;color:#1e293b;background:#ffffff;font-family:system-ui,-apple-system,sans-serif;line-height:1.55;}
 img,video{max-width:100%;height:auto;}
@@ -122,7 +122,7 @@ a{color:#2563eb;}
 
   window.addEventListener('click', (ev) => {
     const a = ev.target instanceof Element ? ev.target.closest('a[href]') : null;
-    if (!a) return;
+    if (!a || a.hasAttribute('download')) return;
     const rawHref = a.getAttribute('href') || '';
     if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) return;
     try {
@@ -136,13 +136,17 @@ a{color:#2563eb;}
 })();
 </script>`
 
-  if (/<head(?:\s[^>]*)?>/i.test(rawHtml)) {
-    return rawHtml.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}\n${headPatch}`)
+  const doc = new DOMParser().parseFromString(rawHtml, 'text/html')
+  // srcdoc inherits the host's base-uri policy. Resolve media paths before the frame loads.
+  for (const el of doc.querySelectorAll('[src], [poster], a[href], link[href]')) {
+    for (const attr of ['src', 'poster', 'href']) {
+      const value = el.getAttribute(attr)
+      if (!value || value.startsWith('#')) continue
+      try { el.setAttribute(attr, new URL(value, baseUrl).href) } catch { /* Invalid source URL */ }
+    }
   }
-  if (/<html(?:\s[^>]*)?>/i.test(rawHtml)) {
-    return rawHtml.replace(/<html(?:\s[^>]*)?>/i, (m) => `${m}\n<head>${headPatch}</head>`)
-  }
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />${headPatch}</head><body>${rawHtml}</body></html>`
+  doc.head.insertAdjacentHTML('afterbegin', headPatch)
+  return `<!doctype html>${doc.documentElement.outerHTML}`
 }
 
 export function RichHtmlSandboxFrame({ title, html, baseUrl, headerJson, onNavigateLink }: Props) {
@@ -206,7 +210,7 @@ export function RichHtmlSandboxFrame({ title, html, baseUrl, headerJson, onNavig
       ref={iframeRef}
       title={title}
       srcDoc={docHtml}
-      sandbox="allow-scripts allow-forms allow-popups allow-presentation"
+      sandbox="allow-scripts allow-forms allow-downloads allow-presentation"
       referrerPolicy="no-referrer"
       className="w-full min-h-[70dvh] flex-1 rounded-lg border border-outline bg-surface"
     />
