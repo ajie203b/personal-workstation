@@ -8,9 +8,48 @@ import {
   parseRuleContent,
   parseRuleContentAsync,
   sanitizeArticleHtml,
+  resolveBookTocUrl,
 } from './ruleEngine'
 
 describe('ruleEngine', () => {
+  const base = 'https://reader.example.org/page'
+  const runtime = () => createRuleRuntimeContext({ id: 'test', name: 'test', url: base })
+
+  it('书籍详情可以指向另一个目录地址', async () => {
+    expect(await resolveBookTocUrl('<a class="toc" href="/chapters">目录</a>', '.toc@href', runtime()))
+      .toBe('https://reader.example.org/chapters')
+  })
+
+  it('没有直链的动态播放器给出原网页入口，支持媒体元数据中的 HLS', async () => {
+    const html = '<nav>导航</nav><div id="player"><video></video></div>'
+    expect(await parseRuleContentAsync(html, base, undefined, runtime())).toMatchObject({ mode: 'clean', needsOriginalPlayer: true })
+    const stream = await parseRuleContentAsync('<meta property="og:video" content="/watch.m3u8">' + html, base, undefined, runtime())
+    expect(stream.html).toContain('src="https://reader.example.org/watch.m3u8"')
+  })
+
+  it('自动阅读识别内容链接，合并同一封面和标题并排除导航', async () => {
+    const page = '<nav><a href="/login">登录</a></nav><main><a href="/1"><img alt="书名" src="/cover.jpg"></a><a href="/1">书名</a><a href="#top">返回顶部</a></main>'
+    const items = await parseRuleArticlesAsync(page, base, undefined, runtime())
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ title: '书名', link: 'https://reader.example.org/1', image: 'https://reader.example.org/cover.jpg' })
+  })
+
+  it('提取原页视频而不渲染整站导航，保留嵌套 source 并消除重复播放器', async () => {
+    const html = '<html><head><style>body{}</style></head><body><nav>站点菜单</nav><main><video><source src="/clip.mp4"></video></main><script>var x=1</script></body></html>'
+    for (const rule of ['@js:result', 'body@html', 'video', undefined]) {
+      const res = await parseRuleContentAsync(html, base, rule, runtime())
+      expect(res.mode).toBe('clean')
+      const doc = new DOMParser().parseFromString(res.html, 'text/html')
+      expect(doc.querySelectorAll('video')).toHaveLength(1)
+      expect(doc.querySelector('video source')?.getAttribute('src')).toBe('https://reader.example.org/clip.mp4')
+      expect(doc.body.textContent).not.toContain('站点菜单')
+    }
+  })
+
+  it('保留规则生成的交互播放器', async () => {
+    const res = await parseRuleContentAsync('{}', base, `@js:'<html><body><button>选集</button><script>var ep=1</script></body></html>'`, runtime())
+    expect(res.mode).toBe('rich')
+  })
   it('将规则提取的多个相对图片地址渲染成图集，支持懒加载视频', async () => {
     const base = 'https://gallery.example.org/posts/1'
     const ctx = createRuleRuntimeContext({ id: 'demo', name: 'demo', url: base })

@@ -7,6 +7,7 @@ import type {
   StoredReadingSourceRow,
 } from './legacyPrivateSchema'
 import type { MathNotePage } from '@/modules/tools/mathnotes/types'
+import { restoreImportedRules } from '@/modules/tools/subscriptions/legadoParser'
 import type { RssArticlesCacheRow, RssMarket, RssSource } from '@/modules/tools/subscriptions/types'
 import { indexWikiLinks } from '@/modules/docs/wikiLinks'
 import { canStoreQrHistory } from '@/lib/qrPrivacy'
@@ -499,6 +500,9 @@ class WorkstationDB extends Dexie {
       rssMarkets: 'id, updatedAt',
       rssArticlesCache: 'sourceId, fetchedAt',
     })
+    this.version(17).stores({}).upgrade(tx => tx.table<RssSource>('rssSources')
+      .filter(row => row.kind === 'webview' && !row.rules && Boolean(row.rawJson))
+      .modify(row => { Object.assign(row, restoreImportedRules(row)) }))
     trackSyncClocks(this.tasks, row => row.updatedAt ?? row.createdAt)
     trackSyncClocks(this.docs, row => row.updatedAt ?? row.addedAt)
     trackSyncClocks(this.positions, row => row.updatedAt)

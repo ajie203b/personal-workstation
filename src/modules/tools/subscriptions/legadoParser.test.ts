@@ -6,10 +6,32 @@ import {
   parseSafeHeaders,
   parseSortUrls,
   parseSubscriptionInput,
+  restoreImportedRules,
 } from './legadoParser'
 import type { RssSource } from './types'
 
 describe('legadoParser', () => {
+  it('导入书源时保留发现、目录和章节规则，也识别嵌套的订阅规则', () => {
+    const [book, feed] = parseSubscriptionInput(JSON.stringify([{
+      bookSourceUrl: 'https://books.example.org', exploreUrl: '推荐::/new',
+      ruleExplore: { bookList: '.book', name: 'a@text', bookUrl: 'a@href' },
+      ruleToc: { chapterList: '.chapter', chapterName: 'text', chapterUrl: 'href' },
+      ruleContent: { content: '#chapter@html' },
+    }, {
+      sourceUrl: 'https://posts.example.org', singleUrl: true,
+      rules: { articles: '.post', title: 'a@text', link: 'a@href' },
+    }])).candidates
+    expect(book.source).toMatchObject({ kind: 'rule', sortUrl: '推荐::/new', rules: {
+      articles: '.book', link: 'a@href', content: '#chapter@html', toc: { articles: '.chapter', link: 'href' },
+    } })
+    expect(feed.source).toMatchObject({ kind: 'rule', rules: { articles: '.post' } })
+    const stored = { ...book.source, kind: 'webview' as const, rules: undefined, sortUrl: undefined,
+      id: 'old-book', createdAt: 1, updatedAt: 2, enabled: false, name: '自定义名称' }
+    const upgraded = restoreImportedRules(stored)
+    expect(upgraded).toMatchObject({ id: 'old-book', kind: 'rule', name: '自定义名称', enabled: false, rules: book.source.rules })
+    const exported = parseSubscriptionInput(exportLegadoJson([upgraded]))
+    expect(exported.candidates[0].source.rules).toEqual(book.source.rules)
+  })
   it('解析 Legado 订阅源 JSON 数组并标注脚本风险与兼容级别', () => {
     const json = JSON.stringify([
       {

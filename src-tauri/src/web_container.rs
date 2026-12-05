@@ -265,7 +265,7 @@ fn wrap_user_inject_script(script: &str) -> String {
 
 fn emit_to_main<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
     if let Some(main) = app.get_webview("main") {
-        let _ = main.emit(event, payload);
+        let _ = main.emit_to("main", event, payload);
     }
 }
 
@@ -342,7 +342,16 @@ fn handle_navigation(app: &AppHandle, url: &Url, track_embedded: bool) -> bool {
 }
 
 fn handle_download(app: &AppHandle, event: DownloadEvent) -> bool {
-    if let DownloadEvent::Finished { path, success, .. } = event {
+    if let DownloadEvent::Finished { url, path, success, .. } = event {
+        if !success
+            && (is_blocked_download_url(&url)
+                || url.path().to_ascii_lowercase().ends_with(".json")
+                || !(is_safe_http_url(&url)
+                    || (url.scheme() == "blob"
+                        && Url::parse(url.path()).is_ok_and(|origin| is_safe_http_url(&origin)))))
+        {
+            return true;
+        }
         let message = if success {
             path.map(|path| format!("已下载至 {}", path.display()))
                 .unwrap_or_else(|| "文件已下载".to_owned())
@@ -379,8 +388,11 @@ fn handle_download(app: &AppHandle, event: DownloadEvent) -> bool {
             focus_main_window(app);
             return false;
         }
-        return is_safe_http_url(&url) || (url.scheme() == "blob"
+        let allowed = is_safe_http_url(&url) || (url.scheme() == "blob"
             && Url::parse(url.path()).is_ok_and(|origin| is_safe_http_url(&origin)));
+        let message = if allowed { "正在下载文件…" } else { "下载地址不受支持" };
+        emit_to_main(app, "web-container-download", message);
+        return allowed;
     }
     true
 }
@@ -392,6 +404,10 @@ const DETACHED_SHORTCUTS_JS: &str = r#"(() => {
     else if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) { e.preventDefault(); location.reload(); }
   });
 })();"#;
+
+// Keep the original click and form submission inside WebView2 so the site retains
+// its referrer, cookies and POST body. Scripted popups still use on_new_window.
+const SAME_VIEW_LINKS_JS: &str = include_str!("web_container_links.js");
 
 fn open_detached_window_inner(
     app: &AppHandle,
@@ -420,6 +436,7 @@ fn open_detached_window_inner(
         .background_color(Color(245, 246, 248, 255))
         .data_directory(profile)
         .devtools(false)
+        .initialization_script(SAME_VIEW_LINKS_JS)
         .initialization_script(DETACHED_SHORTCUTS_JS)
         .on_navigation(move |target| handle_navigation(&nav_app, target, false))
         .on_new_window(move |target, _| {
@@ -511,6 +528,7 @@ pub async fn web_container_control(
                 .background_color(Color(245, 246, 248, 255))
                 .data_directory(profile)
                 .devtools(false)
+                .initialization_script(SAME_VIEW_LINKS_JS)
                 .on_navigation(move |target| handle_navigation(&nav_app, target, true))
                 .on_page_load(move |_, payload| {
                     let loading = matches!(payload.event(), PageLoadEvent::Started);

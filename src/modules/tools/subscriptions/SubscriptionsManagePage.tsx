@@ -115,9 +115,11 @@ export function SubscriptionsManagePage() {
       useUi.getState().toast('请输入合法的 http:// 或 https:// 网址')
       return
     }
-    const safeIcon = draft.icon.trim() ? normalizeHttpUrl(draft.icon) ?? undefined : undefined
+    const previous = sources.find(s => s.id === draft.id)
+    const safeIcon = draft.icon === previous?.icon ? previous.icon : normalizeHttpUrl(draft.icon) ?? undefined
     const rules = draft.kind === 'rule'
       ? {
+          ...previous?.rules,
           articles: draft.ruleArticles.trim() || undefined,
           title: draft.ruleTitle.trim() || undefined,
           link: draft.ruleLink.trim() || undefined,
@@ -125,21 +127,22 @@ export function SubscriptionsManagePage() {
         }
       : undefined
     await upsertRssSource({
+      ...previous,
       id: draft.id,
       name: draft.name.trim() || new URL(safeUrl).hostname,
       url: safeUrl,
       icon: safeIcon,
       group: draft.group.trim() || undefined,
-      enabled: true,
+      enabled: previous?.enabled ?? true,
       kind: draft.kind,
       singleUrl: draft.kind === 'webview',
       customUa: draft.customUa.trim() || undefined,
-      enableJs: true,
+      enableJs: previous?.enableJs ?? true,
       injectJs: draft.injectJs.trim() || undefined,
       allowInjectJs: Boolean(draft.injectJs.trim()) && draft.allowInjectJs,
       sortUrl: draft.sortUrl.trim() || undefined,
       rules,
-      compatStatus: 'full',
+      compatStatus: previous?.compatStatus ?? 'full',
     })
     setEditOpen(false)
     useUi.getState().toast(draft.id ? '已更新订阅源' : '已创建订阅源')

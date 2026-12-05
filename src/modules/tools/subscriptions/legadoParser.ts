@@ -32,6 +32,10 @@ function str(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+function ruleObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
 function bool(value: unknown, fallback: boolean): boolean {
   if (typeof value === 'boolean') return value
   if (typeof value === 'number') return value !== 0
@@ -303,7 +307,8 @@ function extractSourceListFromJson(parsed: unknown, depth = 0): unknown[] {
 function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): ParsedImportCandidate | null {
   const isBookSource = !str(raw.sourceUrl) && Boolean(str(raw.bookSourceUrl))
   const rawUrl = str(raw.sourceUrl) ?? str(raw.bookSourceUrl) ?? str(raw.url) ?? str(raw.exploreUrl)
-  const sortUrl = Array.isArray(raw.sortUrl) ? JSON.stringify(raw.sortUrl) : str(raw.sortUrl)
+  const categories = raw.sortUrl ?? (isBookSource ? raw.exploreUrl : undefined)
+  const sortUrl = Array.isArray(categories) ? JSON.stringify(categories) : str(categories)
   const categoryUrl = parseSortUrls(sortUrl, '').find((cat) => normalizeHttpUrl(cat.url))?.url
   const url = (rawUrl && normalizeHttpUrl(rawUrl)) || categoryUrl
   if (!url) return null
@@ -322,18 +327,25 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
   const enableJs = bool(raw.enableJs, true)
   const enabled = bool(raw.enabled, true)
 
+  const nested = ruleObject(raw.rules)
+  const explore = isBookSource ? ruleObject(raw.ruleExplore) : {}
+  const toc = isBookSource ? ruleObject(raw.ruleToc) : {}
   const rules: RssSourceRules = {
-    articles: str(raw.ruleArticles),
-    title: str(raw.ruleTitle),
-    link: str(raw.ruleLink),
-    pubDate: str(raw.rulePubDate),
-    image: str(raw.ruleImage),
-    description: str(raw.ruleDescription),
-    content: str(raw.ruleContent),
-    nextUrl: str(raw.ruleNextPage),
+    articles: str(raw.ruleArticles) ?? str(nested.articles) ?? str(explore.bookList),
+    title: str(raw.ruleTitle) ?? str(nested.title) ?? str(explore.name),
+    link: str(raw.ruleLink) ?? str(nested.link) ?? str(explore.bookUrl),
+    pubDate: str(raw.rulePubDate) ?? str(nested.pubDate),
+    image: str(raw.ruleImage) ?? str(nested.image) ?? str(explore.coverUrl),
+    description: str(raw.ruleDescription) ?? str(nested.description) ?? str(explore.intro),
+    content: str(raw.ruleContent) ?? str(nested.content) ?? str(ruleObject(raw.ruleContent).content),
+    nextUrl: str(raw.ruleNextPage) ?? str(nested.nextUrl),
   }
-  const hasAnyRule = !isBookSource && Object.values(rules).some(Boolean)
-  const singleUrl = isBookSource ? true : bool(raw.singleUrl, !hasAnyRule && !looksLikeFeedUrl(url))
+  if (str(toc.chapterList)) {
+    rules.toc = { articles: str(toc.chapterList), title: str(toc.chapterName), link: str(toc.chapterUrl) }
+    rules.tocUrl = str(ruleObject(raw.ruleBookInfo).tocUrl)
+  }
+  const hasAnyRule = isBookSource ? Boolean(rules.articles && rules.link) : Object.values(rules).some(Boolean)
+  const singleUrl = bool(raw.singleUrl, !hasAnyRule && !looksLikeFeedUrl(url))
 
   const allRuleText = [
     sortUrl,
@@ -345,8 +357,8 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
   ].filter(Boolean).join('\n')
 
   const compatNotes: string[] = []
-  if (isBookSource) {
-    compatNotes.push('识别为阅读书源，已转为轻应用容器打开其原站')
+  if (isBookSource && !hasAnyRule) {
+    compatNotes.push('未提供可用的发现列表，可打开原网页或尝试自动阅读')
   }
 
   let rhinoHit = false
@@ -372,7 +384,7 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
   }
 
   let kind: RssSourceKind
-  if (isBookSource || (singleUrl && !rules.articles && !rules.content)) {
+  if ((isBookSource && !hasAnyRule) || (singleUrl && !rules.articles && !rules.content)) {
     kind = 'webview'
   } else if (hasAnyRule) {
     kind = 'rule'
@@ -557,7 +569,16 @@ export function parseSubscriptionInput(
   return { candidates, skipped }
 }
 
-/** 导出为 Legado 兼容的订阅源 JSON 数组 */
+/** 旧版将带有发现规则的书源和嵌套规则源保存为原网页。 */
+export function restoreImportedRules(stored: RssSource): RssSource {
+  if (stored.kind !== 'webview' || stored.rules || !stored.rawJson) return stored
+  const restored = parseSubscriptionInput(stored.rawJson).candidates[0]?.source
+  if (restored?.kind !== 'rule') return stored
+  return { ...stored, kind: restored.kind, singleUrl: restored.singleUrl, rules: restored.rules,
+    sortUrl: stored.sortUrl ?? restored.sortUrl, compatStatus: restored.compatStatus, compatNotes: restored.compatNotes }
+}
+
+/** 导出时保留书源和订阅源各自的格式。 */
 export function exportLegadoJson(sources: RssSource[]): string {
   const list = sources.map((s) => {
     let base: Record<string, unknown> = {}
@@ -569,6 +590,22 @@ export function exportLegadoJson(sources: RssSource[]): string {
         }
       } catch {
         base = {}
+      }
+    }
+    if (base.bookSourceUrl && !base.sourceUrl) {
+      return {
+        ...base,
+        bookSourceName: s.name,
+        bookSourceUrl: s.url,
+        enabled: s.enabled,
+        bookSourceGroup: s.group,
+        bookSourceComment: s.comment,
+        header: s.headerJson ?? base.header,
+        exploreUrl: s.sortUrl ?? base.exploreUrl,
+        ruleExplore: s.rules?.articles
+          ? { ...ruleObject(base.ruleExplore), bookList: s.rules.articles, name: s.rules.title, bookUrl: s.rules.link }
+          : base.ruleExplore,
+        ruleContent: s.rules?.content ? { ...ruleObject(base.ruleContent), content: s.rules.content } : base.ruleContent,
       }
     }
     return {

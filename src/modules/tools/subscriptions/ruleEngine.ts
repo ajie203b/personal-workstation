@@ -479,7 +479,8 @@ function extractValueFromDomSingle(doc: Document, scope: Element | Document, raw
 
     if (targets.length > 0) {
       if (attrMode === 'html' || attrMode === 'all') {
-        value = targets.map((el) => el.innerHTML).join('\n').trim()
+        value = targets.map(el => attrMode === 'all' || (content && el.matches('video,audio,iframe,img,picture'))
+          ? el.outerHTML : el.innerHTML).join('\n').trim()
       } else if (attrMode === 'text' || attrMode === 'textnodes' || attrMode === 'owntext') {
         value = targets.map((el) => el.textContent?.trim() ?? '').filter(Boolean).join('\n').trim()
       } else {
@@ -646,6 +647,8 @@ function extractJsonField(item: unknown, rawRule?: string, content = false): str
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
   ...args: string[]
 ) => (...values: unknown[]) => Promise<unknown>
+
+class RuleScriptUnavailable extends Error {}
 
 export interface RuleRuntimeContext {
   source: Pick<RssSource, 'id' | 'url' | 'name' | 'headerJson' | 'icon' | 'jsLib' | 'rawJson'>
@@ -1177,7 +1180,8 @@ async function runSandboxedJs(
       '__scope__',
       `with (__scope__) {\nreturn (async function() {\n${fullScript}\n}).call(__scope__);\n}`,
     )
-  } catch {
+  } catch (error) {
+    if (error instanceof EvalError) throw new RuleScriptUnavailable('此客户端无法执行这段动态规则脚本')
     // 兜底：若复杂嵌套函数内的 await 转译导致语法错，降级为无 await 原始脚本编译
     const fallbackScript = `${jsLibCode ? `${jsLibCode}\n` : ''}${code.replace(/\bthis\.(java|source|cache|cookie)\b/g, '$1')}`
     try {
@@ -1404,7 +1408,31 @@ export async function parseRuleArticlesAsync(
     if (feedItems.length > 0) return feedItems
   }
 
-  if (!rules?.articles) return []
+  if (!rules?.articles) {
+    if (!trimmed.startsWith('<')) return []
+    const doc = new DOMParser().parseFromString(trimmed, 'text/html')
+    const root = doc.querySelector('main, [role=main]') ?? doc.body
+    const items = new Map<string, RssArticleItem>()
+    for (const anchor of root.querySelectorAll('a[href]')) {
+      if (anchor.closest('header,nav,footer,aside,[role=navigation]')) continue
+      const href = anchor.getAttribute('href')?.trim()
+      if (!href || href.startsWith('#')) continue
+      const link = resolveUrl(href, baseUrl)
+      if (!link || link === baseUrl) continue
+      const img = anchor.querySelector('img')
+      const title = normalizeArticleTitle(anchor.getAttribute('title') || anchor.textContent?.trim() || img?.alt || '')
+      if (!title) continue
+      const image = extractImageUrl(img?.dataset.src || img?.dataset.original || img?.getAttribute('src') || '', baseUrl)
+      const existing = items.get(link)
+      if (existing) {
+        existing.image ||= image || undefined
+        continue
+      }
+      items.set(link, { id: stableItemId(link, title, items.size), title, link, image: image || undefined })
+      if (items.size >= 300) break
+    }
+    return Array.from(items.values())
+  }
 
   const { prefix: listPrefix, jsBlocks: listJs } = splitRuleAndJs(rules.articles)
 
@@ -1555,6 +1583,44 @@ export interface ParsedArticleContent {
   /** 'rich' = 完整自包含 HTML 交互页（如短剧选集播放器），需放入无同源权限的 sandbox iframe；'clean' = 净化图文 */
   mode: 'rich' | 'clean'
   html: string
+  needsOriginalPlayer?: boolean
+}
+
+export async function resolveBookTocUrl(body: string, rule: string, ctx: RuleRuntimeContext) {
+  let json: unknown
+  try { json = JSON.parse(body) } catch { /* HTML book detail */ }
+  const doc = json === undefined ? new DOMParser().parseFromString(body, 'text/html') : undefined
+  const value = await evalFieldRuleAsync(rule, ctx, { rawValue: body, json, doc, el: doc })
+  return resolveUrl(value, ctx.baseUrl)
+}
+
+function cleanContent(fragment: string, pageUrl: string, original: string, page: Document | undefined): ParsedArticleContent {
+  const doc = new DOMParser().parseFromString(fragment, 'text/html')
+  for (const el of doc.querySelectorAll('nav,footer,aside,[role=navigation],.navbar')) el.remove()
+  for (const header of doc.querySelectorAll('header')) {
+    if (!header.closest('article,main')) header.remove()
+  }
+  for (const frame of doc.querySelectorAll('iframe')) {
+    if (resolveUrl(frame.getAttribute('src') ?? undefined, pageUrl) === pageUrl) frame.remove()
+  }
+  for (const player of doc.querySelectorAll('video:not([src]):not([data-src])')) {
+    if (!player.querySelector('source[src],source[data-src]')) player.remove()
+  }
+  const root = doc.querySelector('article,main,[role=main]') ?? doc.body
+  const html = sanitizeArticleHtml(root.innerHTML, pageUrl)
+  if (/<(?:video|audio|iframe)\b/i.test(html)) return { mode: 'clean', html }
+
+  // A description-only rule can omit the player. Prefer the site's explicit media
+  // element (including extensionless URLs and <source type=...>) over script hints.
+  const player = page?.querySelector('video[src],video[data-src],video:has(source[src]),video:has(source[data-src])')
+  if (player) return { mode: 'clean', html: sanitizeArticleHtml(player.outerHTML, pageUrl) + html }
+  const metadata = page?.querySelector('meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[property="og:video"],meta[itemprop="contentUrl"]')
+  const metadataUrl = resolveUrl(metadata?.getAttribute('content') ?? undefined, pageUrl)
+  const src = /\.(?:mp4|webm|m3u8)(?:[?#]|$)/i.test(metadataUrl) ? metadataUrl : probeEmbeddedVideoUrl(original, pageUrl)
+  if (!src) return { mode: 'clean', html, needsOriginalPlayer: Boolean(page?.querySelector('video,#player,.video-js,meta[property="og:video"]')) }
+  const video = doc.createElement('video')
+  video.setAttribute('src', src)
+  return { mode: 'clean', html: sanitizeArticleHtml(video.outerHTML, pageUrl) + html }
 }
 
 /** 从动漫/影视详情页常见脚本（如苹果 CMS player_aaaa）里兜底探测直链视频流 */
@@ -1616,8 +1682,13 @@ export async function parseRuleContentAsync(
         result = extractValueFromDom(doc, doc, normalizedPrefix, true)
       }
     }
-    for (const code of jsBlocks) {
-      result = await runSandboxedJs(code, result, ctx, { doc, el: doc, json: parsedJson })
+    try {
+      for (const code of jsBlocks) {
+        result = await runSandboxedJs(code, result, ctx, { doc, el: doc, json: parsedJson })
+      }
+    } catch (error) {
+      if (!(error instanceof RuleScriptUnavailable) || !doc) throw error
+      return cleanContent(doc.body.innerHTML, pageUrl, trimmed, doc)
     }
     const strRes = typeof result === 'string' ? result.trim() : result ? String(result).trim() : ''
     if (strRes) {
@@ -1637,37 +1708,13 @@ export async function parseRuleContentAsync(
       if (media.length && media.every(Boolean)) {
         return { mode: 'clean', html: sanitizeArticleHtml(media.join('\n'), pageUrl) }
       }
-      if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(strRes) || /<(?:style|script)\b/i.test(strRes)) {
+      if (jsBlocks.length && strRes !== trimmed && !trimmed.includes(strRes)
+          && /<(?:html|style|script)\b/i.test(strRes)) {
         return { mode: 'rich', html: strRes }
       }
-      const cleanHtml = sanitizeArticleHtml(strRes, pageUrl)
-      // 若规则抓出了纯文字但未含视频，尝试顺带探测页面里的直链视频置顶播放
-      if (!/<(?:video|iframe)\b/i.test(cleanHtml)) {
-        const videoUrl = probeEmbeddedVideoUrl(trimmed, pageUrl)
-        if (videoUrl) {
-          return {
-            mode: 'clean',
-            html: `${sanitizeArticleHtml(`<video src="${videoUrl}" controls playsinline></video>`, pageUrl)}${cleanHtml}`,
-          }
-        }
-      }
-      return { mode: 'clean', html: cleanHtml }
+      return cleanContent(strRes, pageUrl, trimmed, doc)
     }
   }
 
-  // 若无 contentRule 或未命中，先探测页面是否含直链视频，再回退干净正文
-  const detectedVideo = probeEmbeddedVideoUrl(trimmed, pageUrl)
-  const videoBlock = detectedVideo
-    ? sanitizeArticleHtml(`<video src="${detectedVideo}" controls playsinline></video>`, pageUrl)
-    : ''
-
-  if (doc) {
-    for (const noise of doc.querySelectorAll('header, nav, footer, aside')) {
-      noise.remove()
-    }
-    const fallback = doc.querySelector('article') ?? doc.querySelector('main') ?? doc.body
-    const bodyHtml = fallback ? sanitizeArticleHtml(fallback.innerHTML, pageUrl) : ''
-    return { mode: 'clean', html: `${videoBlock}${bodyHtml}` }
-  }
-  return { mode: 'clean', html: videoBlock }
+  return cleanContent(doc?.body.innerHTML ?? '', pageUrl, trimmed, doc)
 }

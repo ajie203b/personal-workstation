@@ -11,6 +11,8 @@ export interface RssSourceRules {
   description?: string
   content?: string
   nextUrl?: string
+  toc?: Pick<RssSourceRules, 'articles' | 'title' | 'link'>
+  tocUrl?: string
 }
 
 export interface RssSource {
@@ -59,6 +61,7 @@ export interface PresetSubscriptionMarket {
 }
 
 export interface RssArticleItem {
+  bookStage?: 'book' | 'chapter'
   id: string
   title: string
   link: string
