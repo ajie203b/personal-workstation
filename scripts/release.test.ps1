@@ -28,6 +28,18 @@ function script:git {
         return
     }
     switch -Wildcard ($command) {
+        '-C * status --porcelain' {
+            if ($global:ReleaseTest.options.DirtyPrivateTools -and -not $global:ReleaseTest.remote.PrivateCommitted) { ' M src/index.ts' }
+            return
+        }
+        '-C * add -A' { return }
+        '-C * commit -m *' {
+            if ($global:ReleaseTest.options.PrivateCommitFails) { 'fatal: unable to commit'; $global:LASTEXITCODE = 1; return }
+            $global:ReleaseTest.remote.PrivateCommitted = $true
+            'mock private commit'
+            return
+        }
+        '-C * rev-parse --short HEAD' { 'deadbee'; return }
         'status --porcelain' { return }
         'checkout main' { return }
         'pull*' {
@@ -250,6 +262,11 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
         New-Item -ItemType Directory -Force (Join-Path $fixture 'src-tauri') | Out-Null
         Set-Content (Join-Path $fixture 'src-tauri/tauri.conf.json') '{"plugins":{"updater":{"pubkey":"fixture-key"}}}'
     }
+    if ($Options.DirtyPrivateTools) {
+        New-Item -ItemType Directory -Force (Join-Path $fixture 'extensions/private-tools/src') | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $fixture 'extensions/private-tools/.git') | Out-Null
+        Set-Content (Join-Path $fixture 'extensions/private-tools/src/index.ts') 'export const privateTools = {}'
+    }
     if ($Options.TrackedPrivateLeak) {
         New-Item -ItemType Directory -Force (Join-Path $fixture 'src-tauri/capabilities') | Out-Null
         Set-Content (Join-Path $fixture 'src-tauri/capabilities/archive.json') '{}'
@@ -436,6 +453,17 @@ try {
         'private tools track-leak guard blocks publish if private capability is tracked' = {
             $result = Invoke-Scenario 'private-leak-guard' @{ TrackedPrivateLeak = $true } -CliMode default
             Assert ($result.Code -eq 1 -and $result.Json.error -match '私有扩展文件被公开主仓' -and -not $result.Events.Contains('npm install')) "Leak guard did not block publish: $($result.Messages)"
+        }
+        'dirty private-tools repo is auto-committed locally without blocking publish' = {
+            $result = Invoke-Scenario 'private-auto-commit' @{ DirtyPrivateTools = $true } -CliMode default
+            Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Json.privateTools -eq $true -and $result.Json.privateToolsCommitted -eq 'deadbee') "Expected privateToolsCommitted: $($result.Messages)"
+            Assert (@($result.Events | Where-Object { $_ -like 'git -C * add -A' }).Count -eq 1) 'Private repo add -A was not invoked'
+            Assert (@($result.Events | Where-Object { $_ -like 'git -C * commit -m *' }).Count -eq 1) 'Private repo commit was not invoked'
+            Assert (@($result.Events | Where-Object { $_ -like 'git -C * push*' }).Count -eq 0) 'Private repo must never be pushed automatically'
+        }
+        'failed private-tools auto-commit falls back to warning without blocking publish' = {
+            $result = Invoke-Scenario 'private-commit-warn' @{ DirtyPrivateTools = $true; PrivateCommitFails = $true } -CliMode default
+            Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Json.privateToolsWarning -match '自动提交失败') "Expected fallback privateToolsWarning: $($result.Messages)"
         }
         'missing or mismatched lockfile stops before build and tag' = {
             foreach ($option in @('MissingLock', 'WrongLockVersion', 'WrongLockRootVersion')) {

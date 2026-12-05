@@ -312,14 +312,21 @@ if (Test-Path -LiteralPath $privateToolsEntry -PathType Leaf) {
     $Result.privateTools = $privateToolsEnabled
     Write-Host "私有工具扩展：$(if ($privateToolsEnabled) { '已启用（打进本机构建，不入公开主仓）' } else { '已禁用（KAIROS_PUBLIC_ONLY=1 纯公开构建）' })"
     $privateRepoDir = Join-Path $Root 'extensions/private-tools'
-    if (Test-Path -LiteralPath (Join-Path $privateRepoDir '.git')) {
+    if ($privateToolsEnabled -and -not $Resume -and (Test-Path -LiteralPath (Join-Path $privateRepoDir '.git'))) {
         try {
-            $privateDirty = Run git @('-C', $privateRepoDir, 'status', '--porcelain') -Capture
-            if ($privateDirty) {
-                $Result.privateToolsWarning = 'extensions/private-tools 有未提交改动（不影响公开主仓发版，建议单独提交备份）'
-                Write-Host "提示：$($Result.privateToolsWarning)" -ForegroundColor Yellow
+            $privateDirty = @(Run git @('-C', $privateRepoDir, 'status', '--porcelain') -Capture | Where-Object { $_.Trim() })
+            if ($privateDirty.Count -gt 0) {
+                Step '自动提交私有工具本地仓库改动'
+                Run git @('-C', $privateRepoDir, 'add', '-A')
+                Run git @('-C', $privateRepoDir, 'commit', '-m', "chore(private-tools): auto-commit before release ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))")
+                $privateSha = ((Run git @('-C', $privateRepoDir, 'rev-parse', '--short', 'HEAD') -Capture) | Out-String).Trim()
+                $Result.privateToolsCommitted = if ($privateSha) { $privateSha } else { $true }
+                Write-Host "已自动本地提交 extensions/private-tools 改动（$($Result.privateToolsCommitted)，仅本地独立仓库，不入公开主仓）" -ForegroundColor Green
             }
-        } catch {}
+        } catch {
+            $Result.privateToolsWarning = "extensions/private-tools 自动提交失败（$($_.Exception.Message)），不影响公开主仓发版，建议手动检查提交"
+            Write-Host "提示：$($Result.privateToolsWarning)" -ForegroundColor Yellow
+        }
     }
 }
 if ($Publish) {
