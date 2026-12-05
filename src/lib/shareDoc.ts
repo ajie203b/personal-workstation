@@ -11,7 +11,7 @@ function safeName(title: string): string {
  * 把 Markdown 文档分享出去，返回一句可展示的落点说明；用户取消时返回空串。
  * - Windows 桌面：弹「另存为」导出 .md（系统没有通用分享面板）
  * - 安卓 App：调起系统分享面板，把 .md 作为附件发给其他应用
- * - 浏览器 / PWA：优先系统分享（文件或文本），都不支持时落到下载目录
+ * - 浏览器开发预览：优先系统分享（文件或文本），都不支持时落到下载目录
  */
 export async function shareMarkdown(title: string, markdown: string): Promise<string> {
   const name = safeName(title)

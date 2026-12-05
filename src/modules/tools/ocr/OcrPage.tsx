@@ -22,6 +22,8 @@ import { IconToolOcr } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { BackButton } from '@/shared/ui/BackButton'
 import { Button, useAsyncButton } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
+import { FirstUseHint } from '@/shared/ui/FirstUseHint'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { Segmented } from '@/shared/ui/Segmented'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
@@ -571,9 +573,6 @@ export function OcrPage() {
         <ToolIconTile icon={IconToolOcr} />
         <div className="min-w-0">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">本地 OCR</h1>
-          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">
-            拍照 / 截图取文字，支持分栏与表格排版、多图连续识别追加，点框复制、存为文档
-          </p>
         </div>
       </header>
 
@@ -645,6 +644,7 @@ export function OcrPage() {
             </>
           )}
           <p className="hidden md:block text-xs text-on-surface-2 leading-relaxed">也可以直接 Ctrl+V 粘贴截图</p>
+          <InfoTip label="OCR 本地处理说明">识别在本地完成，图片不上传。首次使用需下载约 16MB 模型，之后可离线使用。</InfoTip>
         </div>
       </section>
 
@@ -774,16 +774,16 @@ export function OcrPage() {
                 </svg>
               )}
             </div>
+            {activeLines.length > 0 && (
+              <FirstUseHint hintKey="ocr-box-actions">点框复制该行，或选中公式行后识别 LaTeX；黄色为低置信度（&lt; 0.75）。</FirstUseHint>
+            )}
             <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
               <p className="text-xs text-on-surface-2 leading-relaxed px-1 min-w-0 flex-1">
-                {activeLines.length > 0 ? (
-                  <>
-                    点框复制该行，或选中公式行后识别 LaTeX；黄色为低置信度（&lt; 0.75）
-                    {lowConfidence > 0 && <span className="text-amber-600 dark:text-amber-400"> · {lowConfidence} 行偏低</span>}
-                  </>
-                ) : (
-                  '识别完成后，文本框会叠加在图上'
-                )}
+                {activeLines.length === 0
+                  ? '识别完成后，文本框会叠加在图上'
+                  : lowConfidence > 0
+                    ? <span className="text-amber-600 dark:text-amber-400">{lowConfidence} 行置信度偏低</span>
+                    : null}
               </p>
               <Button
                 size="sm"
@@ -795,6 +795,7 @@ export function OcrPage() {
                 {formulaBusy ? <Loader2 size={16} className="animate-spin" /> : <Sigma size={16} />}
                 {selectedBoxIdx != null ? '识别选中框公式' : '识别整图公式'}
               </Button>
+              <InfoTip label="公式识别说明">公式识别共享手写计算引擎；低置信度时可能按你的设置使用云端增强。</InfoTip>
             </div>
             {formulaStatus && <p className="text-xs text-primary px-1">{formulaStatus}</p>}
             {formulaError && <p role="alert" className="text-xs text-danger px-1">{formulaError}</p>}
@@ -845,7 +846,9 @@ export function OcrPage() {
           <section className="card p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
-                <h2 className="text-caption font-semibold">识别结果</h2>
+                <h2 className="text-caption font-semibold inline-flex items-center gap-1">识别结果
+                  <InfoTip label="识别结果操作说明">「智能排版」自动分栏并合并折行；「Markdown 表格」对齐多列；「转任务」以前 30 字为标题、全文写入备注。</InfoTip>
+                </h2>
                 {totalLinesCount > 0 && (
                   <span className="text-xs text-on-surface-2 tabular-nums">
                     {pages.length > 1 ? `${pages.length} 张 · ` : ''}{totalLinesCount} 行
@@ -958,9 +961,6 @@ export function OcrPage() {
                 {savingTask ? <Loader2 size={16} className="animate-spin" /> : <ListTodo size={16} />} 转任务
               </Button>
             </div>
-            <p className="text-xs text-on-surface-2 leading-relaxed">
-              「智能排版」自动分栏并合并自然段折行；「Markdown 表格」对齐多列成表；「转任务」把前 30 字作标题、全文写入备注。
-            </p>
           </section>
         </div>
       ) : (
@@ -973,10 +973,6 @@ export function OcrPage() {
           />
         )
       )}
-
-      <p className="text-xs text-on-surface-2 leading-relaxed px-1">
-        识别在本地完成，图片不上传。首次使用需下载模型（约 16MB，缓存在本机），之后离线可用。
-      </p>
     </div>
   )
 }

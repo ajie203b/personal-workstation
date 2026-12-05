@@ -166,9 +166,11 @@ export function PdfToImagesPanel() {
         />
       </Field>
       {format === 'jpeg' && <Field label="JPEG 质量"><SelectMenu ariaLabel="JPEG 质量" value={quality} onChange={setQuality} options={[{ value: '70', label: '70% · 较小' }, { value: '90', label: '90% · 清晰' }, { value: '100', label: '100% · 最高' }]} /></Field>}
-      <p className="text-xs text-on-surface-2 leading-relaxed">
-        300 DPI 较占内存，建议先选一页试效果。超大页面会按设备画布上限适配，避免导出失败。
-      </p>
+      {dpi === '300' && (
+        <p className="text-xs text-p1 leading-relaxed">
+          300 DPI 较占内存，建议先选一页试效果。超大页面会按设备画布上限适配，避免导出失败。
+        </p>
+      )}
 
       <Field label="文件名">
         <input

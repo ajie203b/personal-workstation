@@ -7,6 +7,7 @@ import { useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { fmtDate, fmtDue, fmtMonth, isFutureTask, toDateStr } from '@/lib/date'
 import { CheckCircle } from '@/shared/ui/CheckCircle'
+import { FirstUseHint } from '@/shared/ui/FirstUseHint'
 
 interface Props {
   tasks: Task[]
@@ -248,7 +249,7 @@ export function CalendarView({ tasks, onOpenTask, onToggleDone }: Props) {
                 )}
               </div>
             ))}
-            <p className="text-xs text-on-surface-2/70 px-1">提示：按住任务拖到上方日期格，可直接改期</p>
+            <FirstUseHint hintKey="calendar-drag-reschedule" className="mt-2">按住任务拖到上方日期格，可直接改期。</FirstUseHint>
           </div>
         )}
       </div>

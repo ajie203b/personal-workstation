@@ -9,6 +9,7 @@ import { PRIORITY_LABEL, PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type Re
 import { Dialog } from '@/shared/ui/Sheet'
 import { Segmented } from '@/shared/ui/Segmented'
 import { Button, useAsyncButton } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { DateTimeField } from '@/shared/ui/TimePicker'
 import { HabitTimesField } from './HabitTimesField'
 import { TASK_TEMPLATES, type TaskTemplate } from './taskTemplates'
@@ -294,6 +295,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
                 <span className="text-on-surface-2">这是什么类型的任务？</span>
               </>
             )}
+            <InfoTip label="打卡任务说明">每点一次勾记一次，打满「次数」才归档并生成下一周期；可设置多个时间点，例如早 8 点、晚 9 点。</InfoTip>
           </div>
           <Segmented
             value={mode}
@@ -339,11 +341,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
               </label>
             </div>
           )}
-          <p className="text-xs text-on-surface-2 leading-relaxed">
-            {mode === 'repeat'
-              ? '打卡任务：每点一次勾记一次，打满「次数」才归档并生成下一周期；时间点可填多个（如早 8 点、晚 9 点）。'
-              : '单次任务：完成后进入日志归档。'}
-          </p>
         </div>
 
         <div className="flex justify-end gap-2">

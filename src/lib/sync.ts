@@ -39,8 +39,8 @@ import { parseGridState, TOOL_GRID_STATE_KEY, TOOL_VISITS_KEY } from '@/modules/
  *   blobs/<hash>.b64     文档本体（base64 存文本，避免 WebView 里传二进制要过 CORS / 原生插件）
  *
  * 合并规则在 syncMerge.ts（纯函数、有单测）。文档本体按 hash 寻址：只传缺的那几份。
- * 网页版受浏览器跨域限制，需要 WebDAV 服务端给 CORS；安卓壳内走 CapacitorHttp，
- * 由原生发请求，不吃 CORS。
+ * 安卓壳内走 CapacitorHttp、Windows 桌面版走原生请求，不受浏览器 CORS 限制；
+ * 开发预览仅用于界面与测试，不作为正式同步端。
  */
 
 export interface WebdavConfig {
@@ -199,7 +199,7 @@ async function dav(
   try {
     res = await fetch(url, { method, headers, body })
   } catch {
-    throw new Error('网页版连不上坚果云（坚果云不允许浏览器跨域）：请用安卓 App 或 Windows 桌面版同步')
+    throw new Error('当前环境不支持直连 WebDAV，请在安卓 App 或 Windows 桌面版中同步')
   }
   return finish({ status: res.status, text: await res.text(), etag: res.headers.get('etag') ?? undefined })
 }

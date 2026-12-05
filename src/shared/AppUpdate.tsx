@@ -29,7 +29,7 @@ function discardUnusedUpdate(update: AvailableUpdate) {
 }
 
 /**
- * 全局挂载：安卓 App / 桌面版启动后静默检查一次，有新版弹窗；网页版什么都不渲染。
+ * 全局挂载：安卓 App / 桌面版启动后静默检查一次，有新版弹窗；开发预览不渲染。
  */
 export function AppUpdateHost() {
   const supported = supportsInAppUpdate()

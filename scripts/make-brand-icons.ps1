@@ -1,4 +1,4 @@
-# Generate all app icons from a brand image (PWA + Android launcher + splash)
+# Generate all app icons from a brand image (Web / Android launcher / splash)
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-brand-icons.ps1 -SourceImage "C:\path\to\image.jpg"
 param([string]$SourceImage = 'D:\Users\yang''jie\Downloads\IMG_20241014_001339.jpg')
 
@@ -101,11 +101,9 @@ function New-Splash {
   Save-Png $bmp $Out
 }
 
-Write-Host '--- PWA icons ---'
+Write-Host '--- Web / notification icons ---'
 New-BrandIcon -Size 512 -Out (Join-Path $webIcons 'icon-512.png') -Shape 'rounded'
 New-BrandIcon -Size 192 -Out (Join-Path $webIcons 'icon-192.png') -Shape 'rounded'
-New-BrandIcon -Size 512 -Out (Join-Path $webIcons 'icon-512-maskable.png') -Shape 'square' -Scale 1.0
-New-BrandIcon -Size 180 -Out (Join-Path $webIcons 'apple-touch-icon.png') -Shape 'square' -Scale 1.0
 
 # favicon.png (small square)
 New-BrandIcon -Size 48 -Out (Join-Path $root 'public\favicon.png') -Shape 'rounded'

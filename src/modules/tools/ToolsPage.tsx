@@ -405,7 +405,7 @@ export function ToolsPage() {
           {badge && (
             <span
               className={cn(
-                'absolute -right-1.5 -top-1.5 max-w-[68px] truncate rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none shadow-xs ring-1 ring-canvas',
+                'absolute -right-1.5 -top-1.5 max-w-[68px] truncate rounded-full px-1.5 py-0.5 text-xs font-medium leading-none shadow-xs ring-1 ring-canvas',
                 badge.tone,
               )}
             >
@@ -414,7 +414,7 @@ export function ToolsPage() {
           )}
         </div>
 
-        <span className="pointer-events-none w-full text-[12px] md:text-[13px] font-medium leading-[1.3] text-on-surface line-clamp-2 break-words">
+        <span className="pointer-events-none w-full text-xs md:text-caption font-medium leading-[1.3] text-on-surface line-clamp-2 break-words">
           {item.title}
         </span>
       </Link>

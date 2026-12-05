@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { ChevronRight, Eye, EyeOff, Lock, PlugZap } from 'lucide-react'
 import { useUi } from '@/stores/ui'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { JellySwitch } from '@/shared/ui/JellySwitch'
 import { Segmented } from '@/shared/ui/Segmented'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { fmtDateTime } from '@/lib/date'
-import { isNative, isTauri } from '@/lib/native'
 import { cn } from '@/lib/cn'
 import {
   JIANGUOYUN_URL, getLastSyncAt, getLastSyncError, getWebdavConfig, setWebdavConfig, syncNow, testWebdav,
@@ -158,6 +158,8 @@ function WebdavCard() {
       ? '正在测试 WebDAV 连接…'
       : ''
 
+  const authFailed = [note && !note.ok ? note.text : '', !note ? lastError?.message ?? '' : '']
+    .some((text) => /401|鉴权|认证|未授权|应用密码/.test(text))
   const inputCls = 'w-full h-10 px-3 rounded-sm bg-surface border border-outline text-caption outline-none focus:border-primary/60'
 
   return (
@@ -169,17 +171,7 @@ function WebdavCard() {
       />
       <div>
         <h2 className="text-sm font-semibold mb-0.5">坚果云同步</h2>
-        <p className="text-caption text-on-surface-2 leading-relaxed">
-          手机和电脑填同一个坚果云账号，就共用同一份任务、文档和批注。应用密码在坚果云网页版
-          「账户信息 → 安全选项 → 第三方应用管理」里生成，不是登录密码。
-        </p>
       </div>
-
-      {!isNative() && !isTauri() && (
-        <p className="rounded-lg bg-primary-soft px-3 py-2 text-caption leading-relaxed text-on-surface">
-          网页版受浏览器跨域限制，连不上坚果云。电脑上请安装 Windows 桌面版（GitHub Releases 里的 Kairos 安装包），手机用安卓 App。
-        </p>
-      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <label className="block">
@@ -193,10 +185,14 @@ function WebdavCard() {
             className={inputCls}
           />
         </label>
-        <label className="block">
-          <span className="block text-xs font-medium text-on-surface-2 mb-1">应用密码</span>
+        <div className="block">
+          <div className="flex items-center gap-1 mb-1">
+            <label htmlFor="webdav-password" className="text-xs font-medium text-on-surface-2">应用密码</label>
+            <InfoTip label="应用密码获取方法">在坚果云网页版「账户信息 → 安全选项 → 第三方应用管理」生成，不是登录密码。</InfoTip>
+          </div>
           <div className="relative">
             <input
+              id="webdav-password"
               value={cfg.password}
               onChange={(e) => setCfg({ ...cfg, password: e.target.value })}
               onBlur={() => patch({ password: cfg.password })}
@@ -213,12 +209,14 @@ function WebdavCard() {
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
-        </label>
+        </div>
       </div>
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-xs font-medium text-on-surface-2">文档附件同步策略</span>
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-on-surface-2">文档附件同步策略
+            <InfoTip label="附件同步策略说明">默认全量同步；文档库偏大或触发限流时，可切换「≤20MB」或「仅元数据」，超限文档阅读时按需拉取。</InfoTip>
+          </span>
           <Segmented<BlobPolicy>
             size="sm"
             ariaLabel="文档附件同步策略"
@@ -231,28 +229,29 @@ function WebdavCard() {
             ]}
           />
         </div>
-        <p className="text-xs text-on-surface-2 leading-relaxed">
-          默认全量同步兼容现有多端数据；文档库偏大或触发坚果云限流时，可切换「≤20MB」或「仅元数据」，超限文档在阅读时按需拉取。
-        </p>
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <label className="block">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-on-surface-2 mb-1">
-            <Lock size={12.5} /> 端到端加密口令（E2EE，可选）
+        <div className="block">
+          <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+            <label htmlFor="webdav-e2ee" className="inline-flex items-center gap-1.5 text-xs font-medium text-on-surface-2">
+              <Lock size={12.5} /> 端到端加密口令（可选）
+            </label>
+            <InfoTip label="端到端加密说明">任务、笔记与附件在本机以 AES-256-GCM 加密后上传，云端无法查看明文。</InfoTip>
             {cfg.e2eePassphrase?.trim() && (
               <span className="rounded-full bg-ok/15 text-ok px-1.5 py-0.5 text-xs font-semibold leading-none">
                 已启用
               </span>
             )}
-          </span>
+          </div>
           <div className="relative">
             <input
+              id="webdav-e2ee"
               value={cfg.e2eePassphrase ?? ''}
               onChange={(e) => setCfg({ ...cfg, e2eePassphrase: e.target.value })}
               onBlur={() => patch({ e2eePassphrase: cfg.e2eePassphrase?.trim() || undefined })}
               type={showE2ee ? 'text' : 'password'}
-              placeholder="留空则明文兼容旧端；填写后以 AES-256-GCM 加密上传"
+              placeholder="留空则不加密"
               autoComplete="new-password"
               className={cn(inputCls, 'pr-9')}
             />
@@ -265,17 +264,20 @@ function WebdavCard() {
               {showE2ee ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
-        </label>
-        <p className="text-xs text-on-surface-2 leading-relaxed">
-          开启后，任务、笔记与文档附件在离开本机前完成 AES-256-GCM 加密，云端无法查看明文；所有同步设备须填写相同口令，口令遗忘无法找回。
-        </p>
+        </div>
+        {cfg.e2eePassphrase?.trim() && (
+          <p className="text-xs text-p1 leading-relaxed">所有同步设备须填写相同口令，口令遗忘无法找回。</p>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <label className="flex items-center gap-2 text-caption text-on-surface-2">
-          <JellySwitch checked={cfg.auto} onChange={() => patch({ auto: !cfg.auto })} label="自动同步" />
-          打开应用时自动同步（间隔 ≥ 10 分钟，限流自动退避）
-        </label>
+        <div className="flex items-center gap-1">
+          <label className="flex items-center gap-2 text-caption text-on-surface-2">
+            <JellySwitch checked={cfg.auto} onChange={() => patch({ auto: !cfg.auto })} label="自动同步" />
+            打开应用时自动同步
+          </label>
+          <InfoTip label="自动同步频率">间隔至少 10 分钟，触发限流时自动退避。</InfoTip>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" state={testing ? 'loading' : 'idle'} disabled={busy} onClick={() => void handleTest()}>
             <PlugZap size={16} /> 测试连接
@@ -297,6 +299,11 @@ function WebdavCard() {
       {!note && lastError && (
         <p className="text-xs leading-relaxed text-danger">
           上次同步失败（{fmtDateTime(lastError.at)}）：{lastError.message}
+        </p>
+      )}
+      {authFailed && (
+        <p className="text-xs leading-relaxed text-p1">
+          请在坚果云网页版「账户信息 → 安全选项 → 第三方应用管理」生成或检查应用密码，它不是登录密码。
         </p>
       )}
       <p className="text-xs text-on-surface-2">{last ? `上次同步：${fmtDateTime(last)}` : '还没有同步过'}</p>

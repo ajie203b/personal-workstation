@@ -200,7 +200,7 @@ function DocMetaDialog({ doc, onClose, onSaved }: { doc: Doc; onClose: () => voi
   }
 
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()} title="文献信息与标签" description="维护作者、年份、期刊/DOI 元信息及标签，支持标准引文生成。">
+    <Dialog open onOpenChange={(v) => !v && onClose()} title="文献信息与标签">
       <div className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 text-xs text-on-surface-2">
           <span>文档标题</span>

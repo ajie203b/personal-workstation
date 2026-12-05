@@ -140,11 +140,9 @@ export function SplitPanel() {
           />
         </Field>
       )}
-      <p className="text-xs text-on-surface-2 leading-relaxed">
-        {mode === 'extract' && '把选中的页合成一份新 PDF。'}
-        {mode === 'groups' && '分号分段，每段出一份 PDF；多份结果打包 zip。'}
-        {mode === 'per-page' && '按固定页数切开；多份结果打包 zip。'}
-      </p>
+      {mode !== 'extract' && (
+        <p className="text-xs text-on-surface-2 leading-relaxed">多份结果自动打包为 ZIP。</p>
+      )}
 
       <Field label="文件名">
         <input

@@ -31,7 +31,7 @@ export function SubscriptionBrowserBar({ title, address, icon, exitLabel, onExit
       {icon && <span className="hidden shrink-0 sm:block">{icon}</span>}
       <div className="min-w-0 flex-1" title={address}>
         <div className="truncate text-sm font-semibold text-on-surface">{title}</div>
-        <div className="truncate text-[11px] text-on-surface-2">{host}</div>
+        <div className="truncate text-xs text-on-surface-2">{host}</div>
       </div>
       <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
         <DropdownMenuTrigger asChild>

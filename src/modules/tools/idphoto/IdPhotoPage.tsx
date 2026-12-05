@@ -8,7 +8,6 @@ import {
   Download,
   FileImage,
   Loader2,
-  Lock,
   Printer,
   RefreshCw,
   Scissors,
@@ -19,6 +18,7 @@ import { IconToolIdPhoto } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { BackButton } from '@/shared/ui/BackButton'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { JellySwitch } from '@/shared/ui/JellySwitch'
 import { Segmented } from '@/shared/ui/Segmented'
 import { ToolResultCard } from '@/shared/ui/ToolResultCard'
@@ -439,14 +439,9 @@ export function IdPhotoPage() {
 
       <header className="flex items-start gap-3.5">
         <ToolIconTile icon={IconToolIdPhoto} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex items-center gap-1.5">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">证件照 / 报名照</h1>
-          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">
-            人脸取景、抠图换底、按规格裁剪压 KB、多尺寸排版打印
-          </p>
-          <p className="inline-flex items-center gap-1 text-xs text-ok mt-1 font-medium">
-            <Lock size={16} /> 照片不上传，全程在本机处理
-          </p>
+          <InfoTip label="证件照本地处理说明">照片不上传。人脸与抠图模型首次下载后缓存在本机，之后可离线使用；定位失败时可手动调整。</InfoTip>
         </div>
       </header>
 
@@ -462,13 +457,14 @@ export function IdPhotoPage() {
               <ScanFace size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-caption font-medium">② 人脸取景</p>
+              <p className="text-caption font-medium inline-flex items-center gap-1">② 人脸取景
+                <InfoTip label="取景框说明">白框是裁剪范围，红线是眼睛应处的高度。</InfoTip>
+              </p>
               <p className="text-xs text-on-surface-2 leading-relaxed tabular-nums">
                 {faceState === 'running' && (faceMsg || '正在定位人脸…')}
                 {faceState === 'found' && faceMsg}
                 {faceState === 'none' && faceMsg}
                 {faceState === 'error' && faceMsg}
-                {faceState === 'idle' && '白框是裁剪范围，红线是眼睛应处的高度'}
               </p>
             </div>
             {faceState === 'running' && <Loader2 size={16} className="animate-spin text-on-surface-2 shrink-0" />}
@@ -576,14 +572,14 @@ export function IdPhotoPage() {
               <Scissors size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-caption font-medium">③ 抠图</p>
-              <p className="text-xs text-on-surface-2 leading-relaxed">
-                {busy === '抠图中'
-                  ? progress > 0
-                    ? `正在下载模型 / 抠图处理 · ${progress}%`
-                    : '正在准备抠图模型…'
-                  : '人像抠图（MODNet），发丝级边缘；首次会下载模型（约 25MB，缓存后不再下）'}
+              <p className="text-caption font-medium inline-flex items-center gap-1">③ 抠图
+                <InfoTip label="抠图模型说明">MODNet 精细抠图支持换底色、透明底和局部去白边；首次下载约 25MB，缓存后不再下载。</InfoTip>
               </p>
+              {busy === '抠图中' && (
+                <p className="text-xs text-on-surface-2 leading-relaxed">
+                  {progress > 0 ? `正在下载模型 / 抠图处理 · ${progress}%` : '正在准备抠图模型…'}
+                </p>
+              )}
             </div>
             <Button onClick={() => void doMatting()} disabled={actionLocked} className="h-9 px-4 shrink-0">
               {busy === '抠图中' ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
@@ -610,11 +606,9 @@ export function IdPhotoPage() {
                 已抠图（{matte.engine === 'modnet' ? '精细模型' : '降级分割'}）
                 {mattingNote && <span className="text-amber-600 dark:text-amber-400"> · {mattingNote}</span>}
               </p>
-            ) : (
-              <p className="text-xs text-on-surface-2">
-                {faceState === 'running' ? '正在定位人脸，完成后即可抠图' : '抠图后支持任意换底色、透明底及局部去白边'}
-              </p>
-            )}
+            ) : faceState === 'running' ? (
+              <p className="text-xs text-on-surface-2">正在定位人脸，完成后即可抠图</p>
+            ) : null}
             <div className="flex items-center gap-2">
               <span className="text-xs text-on-surface-2">轻度人像提亮</span>
               <JellySwitch
@@ -659,7 +653,14 @@ export function IdPhotoPage() {
               <Printer size={16} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-caption font-medium">⑤ 生成与导出</p>
+              <p className="text-caption font-medium inline-flex items-center gap-1">⑤ 生成与导出
+                <InfoTip label="相纸与文件格式说明">
+                  {sheetPreset.label}相纸 {sheetPreset.spec.width}×{sheetPreset.spec.height} @{sheetPreset.spec.dpi}dpi，带裁切线与浅灰边框。
+                  {effectiveFormat === 'png'
+                    ? ' PNG 保留透明背景，排版印制时自动铺白纸。'
+                    : ` JPEG 已写入 ${spec.dpi}dpi 打印尺寸，并移除 EXIF；请先生成证件照再保存。`}
+                </InfoTip>
+              </p>
               <p className="text-xs text-on-surface-2">
                 {spec.name} · {result ? `${result.width}×${result.height}px` : `${spec.width}×${spec.height}px`}
                 {result ? ` · 约 ${result.kb}KB` : ''}
@@ -781,19 +782,8 @@ export function IdPhotoPage() {
               <FileImage size={16} /> 导出{sheetPreset.label} PDF
             </Button>
           </div>
-          <p className="text-xs text-on-surface-2 leading-relaxed">
-            {sheetPreset.label}相纸 {sheetPreset.spec.width}×{sheetPreset.spec.height} @{sheetPreset.spec.dpi}dpi，带裁切线与浅灰边框；
-            {effectiveFormat === 'png'
-              ? 'PNG 保留透明背景（或无损画质），排版印制时自动铺白纸。'
-              : `JPEG 已按 ${spec.dpi}dpi 写入打印尺寸，重编码自然去掉 EXIF。先点「生成证件照」压到 ${spec.minKb}~${spec.maxKb}KB 再保存。`}
-          </p>
         </section>
       )}
-
-      <p className="text-xs text-on-surface-2 leading-relaxed px-1">
-        本地处理说明：抠图/人脸模型首次使用时下载到本机缓存（Cache Storage），之后离线可用；
-        照片本身不离开设备，不做任何上传。人脸定位失败时可手动拖动滑杆对位，不影响出图。
-      </p>
     </div>
   )
 }

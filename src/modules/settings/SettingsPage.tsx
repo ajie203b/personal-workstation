@@ -29,7 +29,7 @@ export function SettingsPage() {
   useLayoutEffect(() => { document.getElementById('main-scroll')?.scrollTo({ top: 0 }) }, [section])
 
   const content = tab === 'appearance' ? <AppearanceTab />
-    : tab === 'data' ? <DataTab onGoSync={() => setTab('sync')} />
+    : tab === 'data' ? <DataTab />
     : tab === 'sync' ? <SyncTab />
     : tab === 'feedback' ? <FeedbackTab />
     : <AboutTab />

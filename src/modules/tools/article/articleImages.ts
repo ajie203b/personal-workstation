@@ -1,6 +1,5 @@
-import { LOCAL_PROXY, fetchBytes } from '@/lib/netFetch'
+import { fetchBytes } from '@/lib/netFetch'
 import { fileToDataUrl } from '@/lib/image'
-import { isNative, isTauri } from '@/lib/native'
 import { mapWithConcurrency } from '@/lib/concurrency'
 
 /**
@@ -9,7 +8,6 @@ import { mapWithConcurrency } from '@/lib/concurrency'
  *
  * - 并发 4（微信图床限速温和，太多容易被掐）
  * - 画布缩到最长边 1600（复用 lib/image.ts 的 fileToDataUrl，同插入图片一套逻辑）
- * - 网页版直连跨域失败走本机代理（LOCAL_PROXY）；微信防盗链图在网页版依赖这条路径
  * - 拉不动的图保留原链接并在 title 上标注，不阻塞导出
  */
 
@@ -74,23 +72,13 @@ export function collectImageUrls(html: string): string[] {
   return externalImageUrls(doc.querySelectorAll('img[src]'))
 }
 
-/** 下载图片字节：直连失败且是网页版时走本机代理再试（原生无跨域限制，失败即失败） */
+/** 下载图片字节，保留来源页 Referer 以兼容防盗链图床 */
 async function fetchImageBytes(url: string, referer?: string): Promise<ArrayBuffer> {
-  const opts = {
+  return fetchBytes(url, {
     referer,
     accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
     timeoutMs: 30_000,
-  }
-  try {
-    return await fetchBytes(url, opts)
-  } catch (e) {
-    if (isNative() || isTauri()) throw e
-    try {
-      return await fetchBytes(LOCAL_PROXY + encodeURIComponent(url), { accept: opts.accept, timeoutMs: 30_000 })
-    } catch {
-      throw e
-    }
-  }
+  })
 }
 
 /** 字节 → dataURL；≤300KB 原样，大图画布缩到最长边 1600 */

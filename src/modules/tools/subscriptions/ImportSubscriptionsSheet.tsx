@@ -247,7 +247,7 @@ export function ImportSubscriptionsSheet({ open, onOpenChange, initialImportUrl,
             {mode === 'url' && (
               <div className="flex flex-col gap-2.5">
                 <p className="text-xs text-on-surface-2">
-                  输入远程 JSON 订阅源 / 书源地址、标准 RSS/Atom 地址，或 <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[11px]">legado://import/rssSource?...</code> 链接：
+                  输入远程 JSON 订阅源 / 书源地址、标准 RSS/Atom 地址，或 <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-xs">legado://import/rssSource?...</code> 链接：
                 </p>
                 <input
                   type="url"
@@ -289,7 +289,7 @@ export function ImportSubscriptionsSheet({ open, onOpenChange, initialImportUrl,
                 <ShieldCheck size={14} className="text-ok" />
                 安全隔离说明
               </div>
-              外部订阅源将在与工作站隔离的容器中运行，无法访问本地文件或 WebDAV 凭证。若源包含第三方 <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px]">injectJs</code> 脚本，导入时将默认关闭，可按需手动开启。
+              外部订阅源将在与工作站隔离的容器中运行，无法访问本地文件或 WebDAV 凭证。若源包含第三方 <code className="rounded bg-surface px-1 py-0.5 font-mono text-xs">injectJs</code> 脚本，导入时将默认关闭，可按需手动开启。
             </div>
 
             {error && (
@@ -314,7 +314,7 @@ export function ImportSubscriptionsSheet({ open, onOpenChange, initialImportUrl,
                   重新选择
                 </button>
               </div>
-              <div className="flex flex-wrap gap-2 text-[11px] text-on-surface-2">
+              <div className="flex flex-wrap gap-2 text-xs text-on-surface-2">
                 <span>已选 {selectedKeys.size}</span>
                 {stats.duplicates > 0 && <span>· 同名同址 {stats.duplicates}</span>}
                 {stats.scripted > 0 && <span className="text-amber-600 dark:text-amber-400">· 含脚本 {stats.scripted}（默认关闭注入）</span>}
@@ -349,7 +349,7 @@ export function ImportSubscriptionsSheet({ open, onOpenChange, initialImportUrl,
                     aria-label="重复源处理策略"
                     value={strategy}
                     onChange={(e) => setStrategy(e.target.value as ImportConflictStrategy)}
-                    className="ml-auto rounded border border-outline bg-surface px-2 py-0.5 text-[11px] text-on-surface"
+                    className="ml-auto rounded border border-outline bg-surface px-2 py-0.5 text-xs text-on-surface"
                   >
                     <option value="overwrite">重复项：覆盖更新</option>
                     <option value="skip">重复项：跳过保留旧版</option>
@@ -387,26 +387,26 @@ export function ImportSubscriptionsSheet({ open, onOpenChange, initialImportUrl,
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold text-on-surface truncate">{item.source.name}</span>
-                          <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-on-surface-2">
+                          <span className="rounded bg-surface-3 px-1.5 py-0.5 text-xs text-on-surface-2">
                             {KIND_LABEL[item.source.kind]}
                           </span>
                           {item.source.group && (
-                            <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] text-primary">
+                            <span className="rounded bg-primary-soft px-1.5 py-0.5 text-xs text-primary">
                               {item.source.group}
                             </span>
                           )}
                           {item.existingId && (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
                               已存在
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1 text-[11px] text-on-surface-2 truncate">
+                        <div className="mt-0.5 flex items-center gap-1 text-xs text-on-surface-2 truncate">
                           <Globe size={11} className="shrink-0" />
                           <span className="truncate">{item.source.url}</span>
                         </div>
                         {item.hasScript && (
-                          <div className="mt-1.5 flex flex-col gap-1 rounded bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                          <div className="mt-1.5 flex flex-col gap-1 rounded bg-amber-500/10 px-2 py-1.5 text-xs text-amber-700 dark:text-amber-300">
                             <div className="flex items-center gap-1 font-medium">
                               <ShieldAlert size={12} className="shrink-0" />
                               {item.scriptWarnings[0]}
@@ -423,7 +423,7 @@ export function ImportSubscriptionsSheet({ open, onOpenChange, initialImportUrl,
                           </div>
                         )}
                         {item.source.compatNotes && item.source.compatNotes.length > 0 && (
-                          <div className="mt-1 flex items-start gap-1 text-[11px] text-on-surface-2">
+                          <div className="mt-1 flex items-start gap-1 text-xs text-on-surface-2">
                             <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-500" />
                             <span>{item.source.compatNotes.join('；')}</span>
                           </div>

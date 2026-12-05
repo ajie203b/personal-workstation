@@ -2,7 +2,7 @@
 # 用法（在仓库根目录，用 PowerShell 7）：
 #   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1             只打 APK
 #   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Exe        本机打 APK + Windows exe（含本地私有工具）
-#   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Publish    本机打 APK + exe + 自动更新签名 + Release + Pages + 线上版本核验
+#   pwsh -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Publish    本机打 APK + exe + 自动更新签名 + Release + 附件核验
 #   加 -CloudDesktop 可回退到 GitHub Actions 云端打纯公开版 exe
 #   加 -SkipPull 不切 main、不拉代码（测某个分支时用）
 #   发布中断后加 -Resume：校验本地检查点并继续，不重复构建 APK / exe
@@ -83,7 +83,7 @@ function Run($exe, [string[]]$argv, [switch]$Capture, [switch]$Retry, [string]$D
                 } elseif ($isRemoteTool -and $line -match '\bHTTP 401\b|authentication failed|token.*invalid') {
                     $kind = 'authentication'
                     $diagnostic = $safeLine
-                } elseif ($exe -eq 'npm' -and $line -match '\berror TS\d+:|^\s*- .+won.t be precached|^\s*(?:Error:|npm error code)\s+\S') {
+                } elseif ($exe -eq 'npm' -and $line -match '\berror TS\d+:|^\s*(?:Error:|npm error code)\s+\S') {
                     $diagnostic = $safeLine.Trim()
                 }
                 if (-not $Capture -and $line -match '\b\d+ (high|critical) severity vulnerabilities\b') {
@@ -116,15 +116,6 @@ function Run($exe, [string[]]$argv, [switch]$Capture, [switch]$Retry, [string]$D
         elseif ($transient) { $failure.Data['kind'] = 'network' }
         throw $failure
     }
-}
-function Get-DistHash {
-    $directory = Join-Path $Root 'dist'
-    $files = @(Get-ChildItem -LiteralPath $directory -Recurse -File -ErrorAction Stop | Sort-Object FullName)
-    if (-not $files.Count) { throw '网页构建产物为空，不能继续发布' }
-    $rows = $files | ForEach-Object { "$([IO.Path]::GetRelativePath($directory, $_.FullName)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
-    $sha256 = [Security.Cryptography.SHA256]::Create()
-    try { return [BitConverter]::ToString($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($rows -join "`n"))).Replace('-', '') }
-    finally { $sha256.Dispose() }
 }
 function Save-Checkpoint {
     $temporary = "$statePath.tmp"
@@ -409,8 +400,9 @@ if ($Publish) {
         if ($state.schema -ne 1 -or $state.commit -ne $commit -or $state.version -ne $verName) {
             throw '检查点的提交或版本与当前源码不同，不能复用旧产物；请回到原提交续跑，或升版本重新发布'
         }
-        if (-not (Test-Path -LiteralPath $apkOut) -or (Get-FileHash -LiteralPath $apkOut).Hash -ne $state.apkHash -or
-            (Get-DistHash) -ne $state.distHash) { throw '本地构建产物已改变，不能续跑，请恢复原产物或升版本重新发布' }
+        if (-not (Test-Path -LiteralPath $apkOut) -or (Get-FileHash -LiteralPath $apkOut).Hash -ne $state.apkHash) {
+            throw '本地构建产物已改变，不能续跑，请恢复原产物或升版本重新发布'
+        }
         if ($state.desktopMode -eq 'local') {
             $resumeExe = Join-Path $outDir "Kairos_${verName}_x64-setup.exe"
             if (-not $state.exeHash -or -not (Test-Path -LiteralPath $resumeExe) -or
@@ -445,22 +437,6 @@ if ($Publish) {
         "(?ms)^## $([regex]::Escape($tag))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
     if (-not $notes) { throw "CHANGELOG.md 里没有 $tag 的条目，先写更新记录" }
 
-    # Windows 的 bash 可能指向 WSL，明确使用 Git for Windows 自带的 Bash。
-    $gitPath = (Get-Command git -CommandType Application | Select-Object -First 1).Source
-    $gitRoot = Split-Path (Split-Path $gitPath -Parent) -Parent
-    $gitBash = Join-Path $gitRoot 'bin/bash.exe'
-    if (-not (Test-Path -LiteralPath $gitBash)) {
-        # A PATH shim may live outside Git for Windows. Ask Git for its own installation.
-        $execPath = (Run git @('--exec-path') -Capture).Trim()
-        $gitBash = [IO.Path]::GetFullPath((Join-Path $execPath '../../../bin/bash.exe'))
-        if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) { throw '找不到 Git Bash，请安装 Git for Windows 后再发布' }
-    }
-    if (-not (Test-Path -LiteralPath './scripts/deploy-gh-pages.sh')) { throw '缺少 Pages 部署脚本' }
-    $pagesUrl = ((Run gh @('api', 'repos/{owner}/{repo}/pages', '--jq', '.html_url') -Capture -Retry) | Out-String).Trim()
-    $pagesUri = $null
-    if (-not [uri]::TryCreate($pagesUrl, [UriKind]::Absolute, [ref]$pagesUri) -or $pagesUri.Scheme -ne 'https') {
-        throw "GitHub Pages 地址无效，请检查仓库 Pages 设置：$pagesUrl"
-    }
 }
 
 # ---------- APK ----------
@@ -513,7 +489,7 @@ $Result.apk = $apkOut
 Write-Host "APK：$apkOut（$([math]::Round((Get-Item $apkOut).Length / 1MB, 1)) MB）" -ForegroundColor Green
 if ($Publish -and -not $Resume -and -not $useLocalDesktop) {
     $state = @{ schema = 1; commit = $commit; version = $verName; apkHash = (Get-FileHash -LiteralPath $apkOut).Hash;
-        distHash = Get-DistHash; desktopMode = 'cloud'; runId = $null; pagesPushed = $false }
+        desktopMode = 'cloud'; runId = $null }
     Save-Checkpoint
     $Result.resume = $true
 }
@@ -582,11 +558,9 @@ if ($useLocalDesktop) {
                 version      = $verName
                 desktopMode  = 'local'
                 apkHash      = (Get-FileHash -LiteralPath $apkOut).Hash
-                distHash     = Get-DistHash
                 exeHash      = (Get-FileHash -LiteralPath $exeOut).Hash
                 sigHash      = $sigHash
                 manifestHash = $manifestHash
-                pagesPushed  = $false
             }
             Save-Checkpoint
             $Result.resume = $true
@@ -612,25 +586,6 @@ function Wait-DesktopRun($event, $since, $ref, $sha) {
         if ($run) { return $run.databaseId }
     }
     throw '两分钟内没等到桌面版打包任务启动，去 GitHub Actions 页面看看'
-}
-
-function Wait-OnlineVersion([string]$siteUrl, [string]$expectedVersion) {
-    $deadline = [datetime]::UtcNow.AddMinutes(3)
-    $lastSeen = '尚未读取'
-    for ($attempt = 0; $attempt -lt 36 -and [datetime]::UtcNow -lt $deadline; $attempt++) {
-        $url = "$($siteUrl.TrimEnd('/'))/version.json?t=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
-        try {
-            $timeout = [math]::Max(1, [math]::Min(10, [int]($deadline - [datetime]::UtcNow).TotalSeconds))
-            $online = Invoke-RestMethod -Uri $url -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec $timeout
-            $lastSeen = [string]$online.version
-            if ($lastSeen -eq $expectedVersion) {
-                Write-Host "线上版本已确认：$lastSeen（$siteUrl）" -ForegroundColor Green
-                return
-            }
-        } catch { $lastSeen = "读取失败：$($_.Exception.Message)" }
-        if ($attempt -lt 35 -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 4 }
-    }
-    throw "Pages 更新未确认：期望 $expectedVersion，最后读到 $lastSeen。请检查 Pages 部署状态，部署生效后续跑以核验线上版本。"
 }
 
 if ($Exe) {
@@ -689,19 +644,6 @@ if ($Exe) {
             }
             Write-Host $release.html_url
 
-            if (-not $Resume -or -not $state.pagesPushed) {
-                Step '发布网页版和更新检测版本'
-                $previousSiteUrl = $env:DEPLOY_SITE_URL
-                try {
-                    $env:DEPLOY_SITE_URL = $pagesUrl
-                    Run $gitBash @('./scripts/deploy-gh-pages.sh', '--fast')
-                } finally { $env:DEPLOY_SITE_URL = $previousSiteUrl }
-                $state.pagesPushed = $true
-                Save-Checkpoint
-            }
-            Step '等待 GitHub Pages 生效（最多约三分钟）'
-            Wait-OnlineVersion $pagesUrl $verName
-            $Result.pages = $pagesUrl
             $Result.release = $release.html_url
         }
     } else {
@@ -820,19 +762,6 @@ if ($Exe) {
                 '--signature', $sigOut, '--manifest', $manifestOut, '--version', $verName)
         }
 
-        if (-not $Resume -or -not $state.pagesPushed) {
-            Step '发布网页版和更新检测版本'
-            $previousSiteUrl = $env:DEPLOY_SITE_URL
-            try {
-                $env:DEPLOY_SITE_URL = $pagesUrl
-                Run $gitBash @('./scripts/deploy-gh-pages.sh', '--fast')
-            } finally { $env:DEPLOY_SITE_URL = $previousSiteUrl }
-            $state.pagesPushed = $true
-            Save-Checkpoint
-        }
-        Step '等待 GitHub Pages 生效（最多约三分钟）'
-        Wait-OnlineVersion $pagesUrl $verName
-        $Result.pages = $pagesUrl
         $Result.release = $release.html_url
     }
     }

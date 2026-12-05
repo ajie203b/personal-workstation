@@ -366,20 +366,20 @@ export function QrGenerateTab({
           <p className="text-caption font-medium truncate">
             {content ? '实时预览' : '填写下方内容后生成二维码'}
           </p>
-          <p className={cn(
-            'text-xs mt-0.5 leading-snug',
-            isUnsafe ? 'text-danger' : selfCheck === 'ok' ? 'text-ok' : 'text-on-surface-2',
-          )}>
-            {!content
-              ? '支持文本、网址、WiFi、名片、邮件与短信'
-              : selfCheck === 'checking'
+          {content && (
+            <p className={cn(
+              'text-xs mt-0.5 leading-snug',
+              isUnsafe ? 'text-danger' : selfCheck === 'ok' ? 'text-ok' : 'text-on-surface-2',
+            )}>
+              {selfCheck === 'checking'
                 ? '正在自检可读性…'
                 : selfCheck === 'ok'
                   ? '自检通过 · 可正常识别'
                   : isUnsafe
                     ? '自检未通过 · 建议调整点型或码色'
                     : '准备就绪'}
-          </p>
+            </p>
+          )}
         </div>
         {content && (
           <Button
@@ -488,9 +488,6 @@ export function QrGenerateTab({
                   triggerClassName="h-10 w-[112px] shrink-0 px-3 text-caption"
                 />
               </div>
-              <p className="text-xs text-on-surface-2 leading-relaxed">
-                扫码后手机可直接加入该 WiFi；特殊字符会自动转义。
-              </p>
             </div>
           )}
 
@@ -857,9 +854,6 @@ export function QrGenerateTab({
               </Button>
             </div>
           )}
-          <p className="text-xs text-on-surface-2 leading-relaxed">
-            复制图片走系统剪贴板；环境不支持时自动改成保存文件。
-          </p>
         </section>
       </div>
     </div>

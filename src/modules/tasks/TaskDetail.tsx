@@ -14,6 +14,7 @@ import { TimePicker } from '@/shared/ui/TimePicker'
 import { DatePicker } from '@/shared/ui/DatePicker'
 import { CheckCircle } from '@/shared/ui/CheckCircle'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { HoldToConfirm } from '@/shared/ui/HoldToConfirm'
 import { Segmented } from '@/shared/ui/Segmented'
 import { deleteTaskWithUndo } from './taskActions'
@@ -314,7 +315,10 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
 
                     <div className="col-span-2">
                       <div className="flex items-center justify-between mb-1.5 gap-1">
-                        <label className={cn(FIELD, 'mb-0 truncate')}>截止日期 / 时间</label>
+                        <div className="flex items-center gap-1">
+                          <label className={cn(FIELD, 'mb-0 truncate')}>截止日期 / 时间</label>
+                          {task.repeat && <InfoTip label="重复任务时间规则">打卡任务完成后，下一次会沿用这里的时间。</InfoTip>}
+                        </div>
                         {!task.due && <span className="shrink-0 text-xs text-on-surface-2/80" title="没有截止日期 = 无穷远">∞ 无截止</span>}
                       </div>
                       <div className="grid min-w-0 gap-2">
@@ -335,9 +339,6 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                   </div>
                 </div>
               </div>
-              {task.repeat && (
-                <p className="col-span-2 md:col-span-4 -mt-1.5 text-xs text-on-surface-2">打卡任务完成后，下一次会沿用这里的时间。</p>
-              )}
 
               <div className="col-span-2">
                 <label className={FIELD}><span className="inline-flex items-center gap-1.5"><FolderOpen size={16} /> 资料文件夹</span></label>

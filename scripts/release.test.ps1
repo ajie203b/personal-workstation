@@ -43,7 +43,6 @@ function script:git {
             if ($global:ReleaseTest.options.TrackedPrivateLeak) { 'src-tauri/capabilities/archive.json' }
             return
         }
-        '--exec-path' { Join-Path $global:ReleaseTest.root 'git/mingw64/libexec/git-core'; return }
         'fetch origin refs/tags/*' { return }
         'fetch --tags*' {
             if ($global:ReleaseTest.options.HistoricalTagConflict) { $global:LASTEXITCODE = 1 }
@@ -78,11 +77,6 @@ function script:npm {
     $global:LASTEXITCODE = 0
     $global:ReleaseTest.events.Add("npm $($args -join ' ')")
     'npm log marker'
-    if ($global:ReleaseTest.options.OversizeAsset -and $args[0] -eq 'run') {
-        "  - assets/plot.worker.js is 5.92 MB, and won't be precached."
-        1..15 | ForEach-Object { "    at stack frame $_" }
-        $global:LASTEXITCODE = 1
-    }
     if ($global:ReleaseTest.options.AuditWarning) { '6 high severity vulnerabilities' }
 }
 function script:npx {
@@ -130,20 +124,6 @@ function script:keytool {
     $global:LASTEXITCODE = 0
     'SHA256: D3:2D:F3:EC:5A:94:48:7D:B4:04:A7:00:A8:33:8F:AC:6C:A2:ED:AE:A4:7D:DE:4F:EE:77:28:9D:03:88:38:F9'
 }
-function script:Invoke-ReleaseTestBash {
-    if (($args -join ' ') -ne './scripts/deploy-gh-pages.sh --fast') { throw 'Unexpected Pages invocation' }
-    $global:ReleaseTest.events.Add('deploy pages')
-    $global:LASTEXITCODE = $(if ($global:ReleaseTest.options.DeployFails) { 7 } else { 0 })
-}
-function script:Get-Command {
-    [CmdletBinding()]
-    param([string]$Name, [object]$CommandType)
-    if ($Name -eq 'git' -and $CommandType -eq 'Application') {
-        if ($global:ReleaseTest.options.GitShim) { return [pscustomobject]@{ Source = (Join-Path $global:ReleaseTest.root 'shims/cmd/git.exe') } }
-        return [pscustomobject]@{ Source = (Join-Path $global:ReleaseTest.root 'git/cmd/git.exe') }
-    }
-    Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
-}
 function Get-TestAssets {
     $assets = @('personal-workstation-v9.9.9.apk', 'Kairos_9.9.9_x64-setup.exe')
     if ($global:ReleaseTest.options.UpdaterEnabled) {
@@ -180,7 +160,6 @@ function script:gh {
     }
     switch -Wildcard ($command) {
         'auth status' { return }
-        'api repos/{owner}/{repo}/pages --jq .html_url' { 'https://example.github.io/workstation/'; return }
         'api --paginate repos/{owner}/{repo}/releases*' {
             if ($global:ReleaseTest.remote.ReleaseExists) { 'v9.9.9' }; return
         }
@@ -260,23 +239,11 @@ function script:gh {
     }
 }
 function script:Start-Sleep { param([int]$Seconds) }
-function script:Invoke-RestMethod {
-    param([uri]$Uri, [hashtable]$Headers, [int]$TimeoutSec)
-    if ($Uri.AbsoluteUri -notlike 'https://example.github.io/workstation/version.json?*') { throw "Unexpected URL: $Uri" }
-    if ($Headers['Cache-Control'] -ne 'no-cache' -or $TimeoutSec -le 0) { throw 'Expected uncached, bounded request' }
-    $global:ReleaseTest.events.Add('read online version')
-    $global:ReleaseTest.reads++
-    if ($global:ReleaseTest.options.TransientReads -and $global:ReleaseTest.reads -eq 1) { throw 'Temporary network error' }
-    $version = if ($global:ReleaseTest.options.Stale -or
-        ($global:ReleaseTest.options.TransientReads -and $global:ReleaseTest.reads -eq 2)) { '9.9.8' } else { '9.9.9' }
-    return @{ version = $version }
-}
-
 function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Flags = @('-Publish', '-SkipPull'), [switch]$Reuse, [string]$CliMode) {
     $fixture = Join-Path $suiteRoot $Name
     if (-not $Reuse) {
     foreach ($directory in @('scripts', 'android/app/build/outputs/apk/release', 'local/jdk-21/bin',
-        'sdk/build-tools/35.0.0', 'git/cmd', 'git/bin', 'tmp', 'dist')) {
+        'sdk/build-tools/35.0.0', 'tmp')) {
         New-Item -ItemType Directory -Force (Join-Path $fixture $directory) | Out-Null
     }
     if ($Options.UpdaterEnabled) {
@@ -297,7 +264,6 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
     Set-Content (Join-Path $fixture 'scripts/release.ps1') $source
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'release-cli.ps1') -Destination (Join-Path $fixture 'scripts')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'prepare-release.ps1') -Destination (Join-Path $fixture 'scripts')
-    Set-Content (Join-Path $fixture 'scripts/deploy-gh-pages.sh') '# mocked at process boundary'
     $version = if ($Options.AutoBump) { '9.9.8' } else { '9.9.9' }
     @{ version = $version } | ConvertTo-Json | Set-Content (Join-Path $fixture 'package.json')
     if (-not $Options.MissingLock) {
@@ -307,8 +273,8 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
     }
     Set-Content (Join-Path $fixture 'android/app/build.gradle') "versionName `"$version`"`nversionCode 999"
     Set-Content (Join-Path $fixture 'CHANGELOG.md') "# 更新记录`n`n## v$version`n`nTest release."
-    foreach ($file in @('local/jdk-21/bin/java.exe', 'sdk/build-tools/35.0.0/apksigner.bat', 'git/cmd/git.exe',
-        'git/bin/bash.exe', 'android/app/build/outputs/apk/release/app-release.apk', 'dist/index.html')) {
+    foreach ($file in @('local/jdk-21/bin/java.exe', 'sdk/build-tools/35.0.0/apksigner.bat',
+        'android/app/build/outputs/apk/release/app-release.apk')) {
         Set-Content (Join-Path $fixture $file) 'fixture'
     }
     $remotes[$Name] = @{ LocalTag = $null; RemoteTag = $null; ReleaseExists = $false; RunFailed = $false; Attempt = 1; ApkRepaired = $false }
@@ -337,7 +303,6 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
     $global:ReleaseTest = @{ root = $fixture; options = $Options; remote = $remotes[$Name]; reads = 0; events = [Collections.Generic.List[string]]::new() }
     Set-Alias -Scope Script -Name '.\gradlew.bat' -Value Invoke-ReleaseTestGradle -Force
     Set-Alias -Scope Script -Name (Join-Path $fixture 'sdk/build-tools/35.0.0/apksigner.bat') -Value Invoke-ReleaseTestSigner -Force
-    Set-Alias -Scope Script -Name (Join-Path $fixture 'git/bin/bash.exe') -Value Invoke-ReleaseTestBash -Force
     $messages = [Collections.Generic.List[string]]::new()
     $failure = $null
     try {
@@ -357,7 +322,7 @@ function Invoke-Scenario([string]$Name, [hashtable]$Options = @{}, [string[]]$Fl
         }
     } catch { $failure = "$($_.Exception.Message) at $($_.ScriptStackTrace)" }
     $logFiles = @(Get-ChildItem (Join-Path $fixture 'apk/logs') -Filter '*.log' -ErrorAction SilentlyContinue)
-    [pscustomobject]@{ Error = $failure; Json = $json; Code = $code; Events = $global:ReleaseTest.events; Reads = $global:ReleaseTest.reads;
+    [pscustomobject]@{ Error = $failure; Json = $json; Code = $code; Events = $global:ReleaseTest.events;
         Completed = ($messages -join "`n") -match '(?m)^完成。\r?$'; Messages = $messages -join "`n";
         Log = ($logFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n" }
 }
@@ -368,21 +333,21 @@ try {
     $cases = [ordered]@{
         'one-command publish returns verified artifacts and URLs in one JSON line' = {
             $result = Invoke-Scenario 'cli-publish' @{ UpdaterEnabled = $true } -CliMode default
-            Assert (-not $result.Error -and $result.Code -eq 0 -and $result.Json.ok -and $result.Reads -gt 0) "CLI publish failed: $($result.Messages) $($result.Error)"
+            Assert (-not $result.Error -and $result.Code -eq 0 -and $result.Json.ok) "CLI publish failed: $($result.Messages) $($result.Error)"
             Assert ($result.Json.tag -eq 'v9.9.9' -and (Test-Path -LiteralPath $result.Json.apk) -and (Test-Path -LiteralPath $result.Json.exe)) 'Missing local artifact'
-            Assert ($result.Json.pages -eq 'https://example.github.io/workstation/' -and $result.Json.release -eq 'https://example.test/release/v9.9.9') 'Missing release URL'
+            Assert ($result.Json.release -eq 'https://example.test/release/v9.9.9' -and -not $result.Json.pages) 'Missing release URL or unexpected Pages result'
         }
         'CLI build modes stay within their requested scope' = {
             foreach ($mode in 'apk', 'windows') {
                 $result = Invoke-Scenario "cli-$mode" @{ AuditWarning = $true } -CliMode $mode
-                Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Json.apk -and $result.Json.warning -and $result.Reads -eq 0) "$mode mode failed: $($result.Error)"
+                Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Json.apk -and $result.Json.warning) "$mode mode failed: $($result.Error)"
                 Assert (([bool]$result.Json.exe -eq ($mode -eq 'windows')) -and -not ($result.Events -match '^git push|^gh release create|^gh workflow run|deploy pages')) "$mode did extra work"
                 if ($mode -eq 'windows') { Assert (($result.Events -match '^npx tauri build') -and ($result.Events -match '^cargo test')) 'Local desktop build or native test did not run' }
             }
         }
         'CLI automatically prepares a patch and reports the new release' = {
             $result = Invoke-Scenario 'cli-bump' @{ AutoBump = $true } -CliMode default
-            Assert ($result.Json.ok -and $result.Code -eq 0 -and $result.Json.tag -eq 'v9.9.9' -and $result.Reads -gt 0) "Wrong result after bump: $($result.Messages) $($result.Error)"
+            Assert ($result.Json.ok -and $result.Code -eq 0 -and $result.Json.tag -eq 'v9.9.9') "Wrong result after bump: $($result.Messages) $($result.Error)"
             Assert ($result.Events.Contains('git commit -m chore: prepare v9.9.9 release') -and $result.Events.Contains('git push origin v9.9.9')) 'Version not prepared/published'
         }
         'a second CLI invocation cannot overwrite an active build' = {
@@ -396,12 +361,6 @@ try {
             Assert ($result.Code -eq 1 -and $result.Json.ok -eq $false -and $result.Json.error -match '401' -and (Test-Path -LiteralPath $result.Json.log)) 'Missing failure diagnostics'
             Assert (-not $result.Json.retry -and -not $result.Events.Contains('npm install')) 'Preflight cannot resume'
         }
-        'CLI emits a working resume command after a Pages timeout' = {
-            $first = Invoke-Scenario 'cli-timeout' @{ Stale = $true } -CliMode default
-            Assert ($first.Code -eq 1 -and -not $first.Json.ok -and $first.Json.retry -eq 'npm run --silent release -- resume') 'Missing recovery command'
-            $result = Invoke-Scenario 'cli-timeout' @{} -CliMode resume -Reuse
-            Assert ($result.Code -eq 0 -and $result.Json.ok -and $result.Reads -gt 0 -and -not $result.Events.Contains('deploy pages') -and -not $result.Events.Contains('npm install')) 'CLI resume repeated work or missed verification'
-        }
         'ordinary retry resumes a checkpoint created before the tag' = {
             $first = Invoke-Scenario 'cli-main-push' @{ MainPushFails = $true } -CliMode default
             Assert ($first.Code -eq 1 -and $first.Json.retry -and -not $first.Events.Contains('git tag v9.9.9')) 'Expected interruption before tag'
@@ -414,22 +373,22 @@ try {
             Assert ($result.Json.ok -and @($result.Events -like 'git ls-remote --tags *').Count -eq 2 -and
                 @($result.Events -eq $mainPush).Count -eq 2 -and @($result.Events -eq 'npm install').Count -eq 1) 'Transient Git failure escaped to the agent or rebuilt the APK'
         }
-        'wrong release digest blocks the first publish before Pages' = {
+        'wrong release digest stops publication' = {
             $result = Invoke-Scenario 'cli-digest' @{ WrongApkDigest = $true } -CliMode default
-            Assert ($result.Code -eq 1 -and $result.Json.error -match '附件' -and -not $result.Events.Contains('deploy pages')) 'Wrong APK was accepted'
+            Assert ($result.Code -eq 1 -and $result.Json.error -match '附件' -and -not $result.Json.ok) 'Wrong APK was accepted'
         }
-        'transient GitHub API timeout retries safely' = {
-            $result = Invoke-Scenario 'github-api-retry' @{ TransientCommand = 'api repos/{owner}/{repo}/pages*' }
-            Assert (-not $result.Error -and $result.Completed -and @($result.Events | Where-Object { $_ -like 'gh api repos/{owner}/{repo}/pages*' }).Count -eq 2) "Expected API retry: $($result.Error)"
+        'transient GitHub Release API timeout retries safely' = {
+            $result = Invoke-Scenario 'github-api-retry' @{ TransientCommand = 'api repos/{owner}/{repo}/releases/tags/*' }
+            Assert (-not $result.Error -and $result.Completed -and @($result.Events | Where-Object { $_ -like 'gh api repos/{owner}/{repo}/releases/tags/*' }).Count -eq 2) "Expected API retry: $($result.Error)"
         }
         'transient artifact download uses a fresh destination' = {
             $result = Invoke-Scenario 'github-download-retry' @{ TransientCommand = 'run download *' } @('-Publish', '-SkipPull', '-CloudDesktop')
             $downloads = @($result.Events | Where-Object { $_ -like 'gh run download *' })
             Assert (-not $result.Error -and $result.Completed -and $downloads.Count -eq 2 -and $downloads[0] -ne $downloads[1]) "Expected isolated download retry: $($result.Error)"
         }
-        'repeated GitHub timeout stops after bounded attempts' = {
-            $result = Invoke-Scenario 'github-timeout' @{ PermanentCommand = 'api repos/{owner}/{repo}/pages*' }
-            Assert ($result.Error -and -not $result.Completed -and @($result.Events | Where-Object { $_ -like 'gh api repos/{owner}/{repo}/pages*' }).Count -eq 3) 'Expected three attempts and a clear failure'
+        'repeated GitHub Release API timeout stops after bounded attempts' = {
+            $result = Invoke-Scenario 'github-timeout' @{ PermanentCommand = 'api repos/{owner}/{repo}/releases/tags/*' }
+            Assert ($result.Error -and -not $result.Completed -and @($result.Events | Where-Object { $_ -like 'gh api repos/{owner}/{repo}/releases/tags/*' }).Count -eq 3) 'Expected three attempts and a clear failure'
         }
         'authentication errors do not retry' = {
             $result = Invoke-Scenario 'github-auth-denied' @{ AuthDenied = $true }
@@ -441,12 +400,12 @@ try {
         }
         'lost create and upload acknowledgements reconcile the exact remote APK' = {
             $result = Invoke-Scenario 'lost-acks' @{ CreateAckLost = $true; UploadAckLost = $true; MissingApk = $true } -CliMode default
-            Assert ($result.Json.ok -and $result.Reads -gt 0 -and $result.Log -notmatch 'fixture-secret') "Did not recover safely: $($result.Messages)"
+            Assert ($result.Json.ok -and $result.Log -notmatch 'fixture-secret') "Did not recover safely: $($result.Messages)"
             Assert (@($result.Events -match '^gh release create').Count -eq 1 -and @($result.Events -match '^gh release upload').Count -eq 1) 'Repeated an accepted write'
         }
         'failed upload retries only while the remote asset is missing' = {
             $result = Invoke-Scenario 'lost-upload' @{ CreateAckLost = $true; UploadDropped = $true; MissingApk = $true } -CliMode default
-            Assert ($result.Code -eq 1 -and $result.Json.hint -match '网络' -and $result.Reads -eq 0 -and @($result.Events -match '^gh release upload').Count -eq 2) "Unexpected retry policy: $($result.Messages)"
+            Assert ($result.Code -eq 1 -and $result.Json.hint -match '网络' -and @($result.Events -match '^gh release upload').Count -eq 2) "Unexpected retry policy: $($result.Messages)"
         }
         'ambiguous create rejects a conflicting asset or a draft' = {
             foreach ($option in 'WrongApkDigest', 'Draft') {
@@ -454,10 +413,6 @@ try {
                 $result = Invoke-Scenario "conflict-$option" $settings -CliMode default
                 Assert ($result.Code -eq 1 -and $result.Json.error -match '检查点|草稿' -and -not ($result.Events -match '^gh release upload|deploy pages')) 'Accepted an unsafe remote state'
             }
-        }
-        'Git shim locates Git Bash through the real git exec path' = {
-            $result = Invoke-Scenario 'git-shim' @{ GitShim = $true } -CliMode default
-            Assert ($result.Json.ok -and $result.Events.Contains('git --exec-path')) "Git Bash fallback failed: $($result.Messages)"
         }
         'diverged main returns actionable diagnostics before build' = {
             $result = Invoke-Scenario 'diverged' @{ Diverged = $true } -CliMode default
@@ -482,21 +437,17 @@ try {
             $result = Invoke-Scenario 'private-leak-guard' @{ TrackedPrivateLeak = $true } -CliMode default
             Assert ($result.Code -eq 1 -and $result.Json.error -match '私有扩展文件被公开主仓' -and -not $result.Events.Contains('npm install')) "Leak guard did not block publish: $($result.Messages)"
         }
-        'PWA build failure names the oversized asset above the stack trace' = {
-            $result = Invoke-Scenario 'oversize' @{ OversizeAsset = $true } -CliMode default
-            Assert ($result.Code -eq 1 -and $result.Json.error -match 'plot\.worker\.js is 5.92 MB' -and -not $result.Json.retry) 'Build cause was lost'
-        }
         'missing or mismatched lockfile stops before build and tag' = {
             foreach ($option in @('MissingLock', 'WrongLockVersion', 'WrongLockRootVersion')) {
                 $result = Invoke-Scenario "lock-$option" @{ $option = $true }
                 Assert ($result.Error -match 'package-lock' -and -not $result.Events.Contains('npm install') -and -not ($result.Events -match '^git push')) "Lockfile $option must stop before build and push: $($result.Error)"
             }
         }
-        'signed release verifies updater files before Pages deployment' = {
+        'signed release verifies updater files before Release creation' = {
             $result = Invoke-Scenario 'signed-release' @{ UpdaterEnabled = $true }
             Assert (-not $result.Error -and $result.Completed) "Signed release failed: $($result.Error)"
             Assert ($result.Events.Contains('local updater sign')) 'Local updater signer was not invoked'
-            Assert ($result.Events.IndexOf('verify updater signature') -ge 0 -and $result.Events.IndexOf('verify updater signature') -lt $result.Events.IndexOf('deploy pages')) 'Updater verification did not gate deployment'
+            Assert (($result.Events -join "`n") -match '(?s)verify updater signature.*gh release create') 'Updater verification did not gate Release creation'
         }
         'missing local updater key blocks publish before build' = {
             $result = Invoke-Scenario 'missing-local-key' @{ UpdaterEnabled = $true; MissingLocalKey = $true }
@@ -510,30 +461,17 @@ try {
             $result = Invoke-Scenario 'local-cargo-test-fail' @{ CargoTestFails = $true }
             Assert ($result.Error -match 'cargo test' -and -not ($result.Events -match '^git tag v9\.9\.9|^git push origin v9\.9\.9|^gh release create')) "Cargo test failure did not stop publish: $($result.Error)"
         }
-        'missing update manifest stops Pages deployment' = {
+        'missing update manifest stops publication' = {
             $result = Invoke-Scenario 'missing-manifest' @{ UpdaterEnabled = $true; MissingUpdaterManifest = $true }
-            Assert ($result.Error -and -not $result.Events.Contains('deploy pages')) 'Missing manifest did not stop deployment'
+            Assert ($result.Error -and -not $result.Completed) 'Missing manifest did not stop publication'
         }
-        'missing updater signature stops Pages deployment' = {
+        'missing updater signature stops publication' = {
             $result = Invoke-Scenario 'missing-signature' @{ UpdaterEnabled = $true; MissingUpdaterSignature = $true }
-            Assert ($result.Error -and -not $result.Events.Contains('deploy pages')) 'Missing signature did not stop deployment'
+            Assert ($result.Error -and -not $result.Completed) 'Missing signature did not stop publication'
         }
-        'invalid updater signature stops Pages deployment' = {
+        'invalid updater signature stops before Release creation' = {
             $result = Invoke-Scenario 'invalid-signature' @{ UpdaterEnabled = $true; InvalidUpdater = $true }
-            Assert ($result.Error -and -not $result.Events.Contains('deploy pages')) 'Invalid signature did not stop deployment'
-        }
-        'resume after Pages failure does not rebuild or create another release' = {
-            $first = Invoke-Scenario 'resume-pages' @{ DeployFails = $true }
-            Assert ($first.Error) 'Expected deployment failure'
-            $result = Invoke-Scenario 'resume-pages' @{} @('-Publish', '-Resume') -Reuse
-            Assert (-not $result.Error -and $result.Completed) "Resume failed: $($result.Error)"
-            Assert (-not $result.Events.Contains('npm install') -and -not ($result.Events -match '^npx tauri build') -and -not ($result.Events -match '^gh release create')) 'Resume rebuilt or recreated the release'
-        }
-        'resume after version propagation timeout does not redeploy Pages' = {
-            $first = Invoke-Scenario 'resume-online' @{ Stale = $true }
-            Assert ($first.Error) 'Expected online version timeout'
-            $result = Invoke-Scenario 'resume-online' @{} @('-Publish', '-Resume') -Reuse
-            Assert (-not $result.Error -and $result.Completed -and -not $result.Events.Contains('deploy pages')) "Resume should only verify online version: $($result.Error)"
+            Assert ($result.Error -and -not ($result.Events -match '^gh release create')) 'Invalid signature did not stop Release creation'
         }
         'resume repairs interrupted release creation without repushing the tag' = {
             $first = Invoke-Scenario 'resume-create' @{ CreateFails = $true }
@@ -550,29 +488,23 @@ try {
             Assert (-not $result.Events.Contains('npm install')) 'Resume rebuilt APK unnecessarily'
         }
         'resume refuses a different source commit' = {
-            $null = Invoke-Scenario 'resume-commit' @{ DeployFails = $true }
+            $null = Invoke-Scenario 'resume-commit' @{ CreateFails = $true }
             $result = Invoke-Scenario 'resume-commit' @{ DifferentCommit = $true } @('-Publish', '-Resume') -Reuse
-            Assert ($result.Error -match '检查点的提交或版本' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'Changed source must not reuse old artifacts'
+            Assert ($result.Error -match '检查点的提交或版本' -and -not $result.Completed) 'Changed source must not reuse old artifacts'
         }
         'resume refuses a changed APK' = {
-            $null = Invoke-Scenario 'resume-apk' @{ DeployFails = $true }
+            $null = Invoke-Scenario 'resume-apk' @{ CreateFails = $true }
             Set-Content (Join-Path $suiteRoot 'resume-apk/apk/personal-workstation-v9.9.9.apk') 'tampered'
             $result = Invoke-Scenario 'resume-apk' @{} @('-Publish', '-Resume') -Reuse
-            Assert ($result.Error -match '本地构建产物已改变' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'Changed APK must not be reused'
-        }
-        'resume refuses changed web artifacts' = {
-            $null = Invoke-Scenario 'resume-dist' @{ DeployFails = $true }
-            Set-Content (Join-Path $suiteRoot 'resume-dist/dist/index.html') 'tampered'
-            $result = Invoke-Scenario 'resume-dist' @{} @('-Publish', '-Resume') -Reuse
-            Assert ($result.Error -match '本地构建产物已改变' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'Changed dist must not be reused'
+            Assert ($result.Error -match '本地构建产物已改变' -and -not $result.Completed) 'Changed APK must not be reused'
         }
         'resume refuses a remote tag from another commit' = {
-            $null = Invoke-Scenario 'resume-tag' @{ DeployFails = $true }
+            $null = Invoke-Scenario 'resume-tag' @{ CreateFails = $true }
             $result = Invoke-Scenario 'resume-tag' @{ RemoteTagMismatch = $true } @('-Publish', '-Resume') -Reuse
             Assert ($result.Error -match '远端标签' -and -not ($result.Events -match '^git push|^gh release')) 'Resume must not overwrite a different remote tag'
         }
         'resume refuses a different remote APK digest' = {
-            $null = Invoke-Scenario 'resume-digest' @{ DeployFails = $true }
+            $null = Invoke-Scenario 'resume-digest' @{ WrongApkDigest = $true }
             $result = Invoke-Scenario 'resume-digest' @{ WrongApkDigest = $true } @('-Publish', '-Resume') -Reuse
             Assert ($result.Error -match '远端附件与检查点不一致' -and -not ($result.Events -match '^gh release upload') -and -not $result.Completed) 'Resume must not overwrite different release assets'
         }
@@ -583,7 +515,7 @@ try {
             Assert (-not ($result.Events -match '--clobber|^gh release create')) 'Resume overwrote an asset or recreated a release'
         }
         'resume refuses a desktop run from another commit' = {
-            $null = Invoke-Scenario 'resume-run-commit' @{ DeployFails = $true } @('-Publish', '-SkipPull', '-CloudDesktop')
+            $null = Invoke-Scenario 'resume-run-commit' @{ CreateFails = $true } @('-Publish', '-SkipPull', '-CloudDesktop')
             $result = Invoke-Scenario 'resume-run-commit' @{ WrongRunCommit = $true } @('-Publish', '-Resume', '-CloudDesktop') -Reuse
             Assert ($result.Error -match '构建任务' -and -not $result.Completed -and -not ($result.Events -match '^gh run download')) 'Resume accepted another commit build'
         }
@@ -604,37 +536,23 @@ try {
             $result = Invoke-Scenario 'verbose' @{} @('-SkipPull', '-Verbose')
             Assert (-not $result.Error -and $result.Messages -match 'npm log marker' -and $result.Log -match 'npm log marker') 'Verbose output or log is missing'
         }
-        'publish verifies Pages before completion' = {
+        'publish completes only after Release assets are verified' = {
             $result = Invoke-Scenario 'publish'
-            Assert (-not $result.Error) "Unexpected error: $($result.Error)"
-            Assert ($result.Events.Contains('deploy pages')) 'Pages was not deployed'
-            Assert ($result.Reads -gt 0 -and $result.Completed) 'Online version was not verified'
-            Assert ($result.Events.IndexOf('deploy pages') -lt $result.Events.IndexOf('read online version')) 'Verification ran before deployment'
-        }
-        'stale online version fails' = {
-            $result = Invoke-Scenario 'stale' @{ Stale = $true }
-            Assert ($result.Error -and -not $result.Completed) 'A stale online version must not report completion'
-            Assert ($result.Error -match '9.9.8' -and $result.Error -match '9.9.9') 'Failure must show observed and expected versions'
-        }
-        'transient network and stale cache recover' = {
-            $result = Invoke-Scenario 'retry' @{ TransientReads = $true }
-            Assert (-not $result.Error -and $result.Completed -and $result.Reads -eq 3) 'Expected retry until online version is current'
-        }
-        'deployment failure stops completion' = {
-            $result = Invoke-Scenario 'deploy-failure' @{ DeployFails = $true }
-            Assert ($result.Error -match '退出码 7' -and -not $result.Completed -and $result.Reads -eq 0) 'Failed deployment must stop before verification'
+            Assert (-not $result.Error -and $result.Completed) "Unexpected error: $($result.Error)"
+            Assert ($result.Events.Contains('gh api repos/{owner}/{repo}/releases/tags/v9.9.9')) 'Release assets were not verified'
+            Assert (-not ($result.Events -match 'deploy pages|read online version')) 'Publish unexpectedly touched Pages'
         }
         'missing EXE stops publication' = {
             $result = Invoke-Scenario 'no-exe' @{ MissingExe = $true }
-            Assert ($result.Error -match '附件' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'Missing EXE must fail before Pages deployment'
+            Assert ($result.Error -match '附件' -and -not $result.Completed) 'Missing EXE must stop publication'
         }
         'missing APK stops publication' = {
             $result = Invoke-Scenario 'no-apk' @{ MissingApk = $true }
-            Assert ($result.Error -match '附件' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'Missing APK must fail before Pages deployment'
+            Assert ($result.Error -match '附件' -and -not $result.Completed) 'Missing APK must stop publication'
         }
         'EXE from another version stops publication' = {
             $result = Invoke-Scenario 'wrong-exe-version' @{ WrongExeVersion = $true }
-            Assert ($result.Error -match 'Kairos_9\.9\.9_x64-setup\.exe|附件' -and -not $result.Completed -and -not $result.Events.Contains('deploy pages')) 'An old EXE must not satisfy the asset check'
+            Assert ($result.Error -match 'Kairos_9\.9\.9_x64-setup\.exe|附件' -and -not $result.Completed) 'An old EXE must not satisfy the asset check'
         }
         'unrelated historical tag conflict does not block release' = {
             $result = Invoke-Scenario 'old-tag' @{ HistoricalTagConflict = $true }
@@ -645,17 +563,17 @@ try {
             Assert ($result.Error -match '没有新提交' -and -not $result.Events.Contains('npm install') -and -not $result.Events.Contains('git push origin v9.9.9')) 'Empty release should stop before build/push'
         }
         'matching interrupted checkpoint resumes automatically' = {
-            $null = Invoke-Scenario 'auto-resume' @{ DeployFails = $true }
+            $null = Invoke-Scenario 'auto-resume' @{ CreateFails = $true }
             $result = Invoke-Scenario 'auto-resume' @{} @('-Publish', '-SkipPull') -Reuse
             Assert (-not $result.Error -and $result.Completed -and -not $result.Events.Contains('npm install')) "Expected safe automatic resume: $($result.Error)"
         }
-        'APK only does not deploy Pages' = {
+        'APK only builds without publishing' = {
             $result = Invoke-Scenario 'apk-only' @{} @('-SkipPull')
-            Assert (-not $result.Error -and $result.Completed -and $result.Reads -eq 0 -and -not $result.Events.Contains('deploy pages')) 'APK-only behavior changed'
+            Assert (-not $result.Error -and $result.Completed -and -not ($result.Events -match '^gh |^git push')) 'APK-only behavior changed'
         }
-        'EXE only does not deploy Pages' = {
+        'EXE only builds without publishing' = {
             $result = Invoke-Scenario 'exe-only' @{} @('-Exe', '-SkipPull')
-            Assert (-not $result.Error -and $result.Completed -and $result.Reads -eq 0 -and -not $result.Events.Contains('deploy pages')) 'EXE-only behavior changed'
+            Assert (-not $result.Error -and $result.Completed -and -not ($result.Events -match '^gh |^git push')) 'EXE-only behavior changed'
         }
     }
     foreach ($case in $cases.GetEnumerator()) {

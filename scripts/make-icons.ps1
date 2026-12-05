@@ -1,4 +1,4 @@
-# 生成 PWA 图标（512/192/apple-touch 180/maskable 512）
+# 生成 Web / 通知图标（512/192）
 # 运行：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icons.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -49,6 +49,4 @@ function New-Icon {
 $root = Join-Path $PSScriptRoot '..\public\icons'
 New-Icon -Size 512 -Out (Join-Path $root 'icon-512.png')
 New-Icon -Size 192 -Out (Join-Path $root 'icon-192.png')
-New-Icon -Size 180 -Out (Join-Path $root 'apple-touch-icon.png')
-New-Icon -Size 512 -Out (Join-Path $root 'icon-512-maskable.png') -Scale 0.68 -Rounded $false
 Write-Host 'icons done'

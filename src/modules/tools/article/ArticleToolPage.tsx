@@ -16,6 +16,7 @@ import { IconToolArticle } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { BackButton } from '@/shared/ui/BackButton'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { useUi } from '@/stores/ui'
@@ -204,7 +205,6 @@ export function ArticleToolPage() {
     try {
       setStatus('正在抓取网页…')
       const res = await fetchTextSmart(target, {
-        proxyFallback: true,
         accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       })
       const finalUrl = res.finalUrl || target
@@ -280,9 +280,6 @@ export function ArticleToolPage() {
         <ToolIconTile icon={IconToolArticle} />
         <div className="min-w-0">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">文章离线</h1>
-          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">
-            粘贴文章链接，提取正文并本地化图片，存进文档库或导出 EPUB
-          </p>
         </div>
       </header>
       {privateTools.DownloadModeNav && <privateTools.DownloadModeNav mode="article" />}
@@ -309,6 +306,9 @@ export function ArticleToolPage() {
           <Button variant="outline" onClick={() => setShowPaste((v) => !v)} className="h-9 px-3">
             <ClipboardPaste size={16} /> 粘贴正文
           </Button>
+          <InfoTip label="文章适配与使用说明">
+            已适配微信公众号、掘金、CSDN、博客园、简书、GitHub、知乎专栏和 B 站专栏。登录墙无法抓取时可复制正文粘贴（带格式复制会解析图片）。仅限个人离线收藏，请勿传播；图片下载失败会保留原链接。
+          </InfoTip>
           {status && (
             <span className="text-xs text-on-surface-2 inline-flex items-center gap-1.5">
               <Loader2 size={16} className="animate-spin" /> {status}
@@ -316,24 +316,16 @@ export function ArticleToolPage() {
           )}
         </div>
         {fetchError && <p role="alert" className="text-sm text-danger">{fetchError}</p>}
-        {!busy && !fetchError && !status && (
-          <p className="text-xs text-on-surface-2 leading-relaxed">
-            已适配微信公众号、掘金、CSDN、博客园、简书、GitHub、知乎专栏、B站专栏；登录墙抽不出正文时可用粘贴兜底。
-          </p>
-        )}
       </section>
 
       {showPaste && (
         <section className="card p-4 flex flex-col gap-3">
-          <p className="text-caption text-on-surface-2 leading-relaxed">
-            在原网页全选复制正文后粘贴到下面（带格式的复制会连图片一起解析），或粘贴纯文本。
-          </p>
           <textarea
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             onPaste={onPaste}
             rows={6}
-            placeholder="粘贴到这里…"
+            placeholder="粘贴正文或纯文本…"
             className="w-full rounded-md border border-outline bg-surface-2 px-3 py-2.5 text-caption leading-relaxed outline-none focus:border-primary/60 resize-y min-h-[120px]"
           />
           <Button variant="primary" onClick={() => applyPasted(null, pasteText)} disabled={!pasteText.trim() || busy} className="h-9 px-4 w-fit">
@@ -429,10 +421,6 @@ export function ArticleToolPage() {
           />
         )
       )}
-
-      <p className="text-xs text-on-surface-2 leading-relaxed px-1">
-        仅用于个人离线收藏，请支持原作者、不要传播存档内容。图片下载失败会保留原链接（离线后可能不显示）；
-      </p>
     </div>
   )
 }

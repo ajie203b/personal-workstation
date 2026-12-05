@@ -126,7 +126,7 @@ export function MathNotesDialogs({
         onInsert={onInsertGraph}
       />
 
-      <Dialog open={renameOpen} onOpenChange={onRenameOpenChange} title="重命名页面" description="为当前数学笔记页起一个方便查找的名称。">
+      <Dialog open={renameOpen} onOpenChange={onRenameOpenChange} title="重命名页面">
         <form
           className="flex flex-col gap-3"
           onSubmit={(e) => {

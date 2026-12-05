@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Dialog } from '@/shared/ui/Sheet'
 import { Button } from '@/shared/ui/Button'
+import { FirstUseHint } from '@/shared/ui/FirstUseHint'
 import type { PlotCurve } from './plot'
 import { findIntersections, nearestCurvePoint } from './plotIntersections'
 import { computeAxisTicks } from './plotTicks'
@@ -392,7 +393,12 @@ export function FunctionPlotDialog({ open, initial, onOpenChange, plot, onInsert
       {busy && <p className="text-xs text-on-surface-2" role="status">正在绘图…</p>}
       {error && <p className="text-xs text-danger" role="alert">{error}</p>}
       <div className="sticky bottom-0 -mx-5 -mb-5 mt-1 px-5 py-2.5 bg-surface border-t border-outline flex flex-col gap-2 z-10">
-        {!is3d && <p className="text-xs text-on-surface-2">拖动平移，滚轮/双指缩放，悬停或点击曲线查看坐标{activePoint ? `：${activePoint.label} ≈ (${formatCoord(activePoint.x)}, ${formatCoord(activePoint.y)})` : ''}</p>}
+        {!is3d && (
+          <div className="flex flex-col gap-2">
+            <FirstUseHint hintKey="function-plot-gestures">拖动平移，滚轮或双指缩放；悬停或点击曲线可查看坐标。</FirstUseHint>
+            {activePoint && <p className="text-xs text-on-surface-2">{activePoint.label} ≈ ({formatCoord(activePoint.x)}, {formatCoord(activePoint.y)})</p>}
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             <Button variant="outline" className="h-9 px-3" onClick={() => setRange(r => Math.max(0.01, r / 2))} disabled={busy || range <= 0.01}>放大</Button>

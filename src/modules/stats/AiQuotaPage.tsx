@@ -8,6 +8,7 @@ import { useUi } from '@/stores/ui'
 import { DatePicker } from '@/shared/ui/DatePicker'
 import { Dialog } from '@/shared/ui/Sheet'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { Segmented } from '@/shared/ui/Segmented'
 import { SelectMenu } from '@/shared/ui/SelectMenu'
 import { todayStr } from '@/lib/date'
@@ -134,13 +135,15 @@ export function AiQuotaPage() {
     <header className="flex items-center md:items-start gap-3">
       <div className="flex-1 min-w-0">
         <h1 className="hidden md:block text-xl font-bold">模型额度</h1>
-        <p className="text-caption md:text-sm md:mt-1 text-on-surface-2">记录会员和 API 额度，安排使用与续费</p>
+        <div className="flex items-center gap-1 md:mt-1">
+          <p className="text-caption md:text-sm text-on-surface-2">记录会员和 API 额度，安排使用与续费</p>
+          <InfoTip label="额度记录说明">数据由你手动填写，保存在本机并随应用备份，无需填写 API 密钥；长按卡片可排序。</InfoTip>
+        </div>
       </div>
       <Button variant="primary" size="sm" onClick={() => { setDraft(blank()); setEditing(false); setError('') }}>
         <Plus size={16} />添加
       </Button>
     </header>
-    <p className="hidden md:block text-xs text-on-surface-2">数据由你手动填写和更新，保存在本机并随应用备份；无需填写 API 密钥。长按卡片可调整顺序。</p>
     {draft && <form onSubmit={save} className="card p-4 flex flex-col gap-4" aria-label={editing ? '编辑额度记录' : '添加额度记录'}>
       <div className="flex items-center justify-between"><h2 className="font-semibold">{editing ? '编辑记录' : '添加记录'}</h2><button type="button" onClick={() => setDraft(null)} className="text-sm text-on-surface-2">取消</button></div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -180,7 +183,6 @@ export function AiQuotaPage() {
       }}>
       <div className="grid auto-rows-fr grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{orderedEntries.map(entry => <DragSortItem key={entry.id} id={entry.id} label={`拖动排序 ${entry.name}`} className="h-full min-w-0"><QuotaCard entry={entry} hasRenewTask={activeRenewTitles.has(quotaRenewTaskTitle(entry.name))} onAdjust={(delta) => void adjustNumeric(entry, delta)} onRenewTask={() => void createRenewTask(entry)} onEdit={() => { setDraft({ ...entry }); setEditing(true); setError(''); document.getElementById('main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' }); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onDelete={() => setPendingDelete(entry)} onReadNote={() => setNoteEntry(entry)} /></DragSortItem>)}</div>
     </DragSort>
-    <p className="md:hidden text-xs text-on-surface-2/80 text-center pt-1">数据保存在本机并随备份同步 · 长按卡片可排序</p>
     {noteEntry && <Dialog open onOpenChange={() => setNoteEntry(null)} title="备注">
       <p className="mb-2 text-sm font-medium [overflow-wrap:anywhere]">{noteEntry.name}</p>
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{noteEntry.note}</p>

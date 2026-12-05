@@ -5,17 +5,12 @@ import { isNative, isTauri } from './native'
 export const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
-/** 网页版跨域兜底：本机小代理（GET http://127.0.0.1:8787/?url=<encodeURIComponent>） */
-export const LOCAL_PROXY = 'http://127.0.0.1:8787/?url='
-
 export interface HttpOptions {
   headers?: Record<string, string>
   timeoutMs?: number
   connectTimeoutMs?: number
   cache?: RequestCache
   signal?: AbortSignal
-  /** 网页版直连失败后走 LOCAL_PROXY 再试一次（默认关） */
-  proxyFallback?: boolean
   /** 状态码前置检查（返回异常前先触发，例如 429 映射） */
   onStatus?: (status: number) => void
   /** 流式下载进度回调（Web / Tauri 生效；total 为 0 表示服务端未返回 Content-Length） */
@@ -89,23 +84,6 @@ async function readFetchResponse<T>(
   }
 }
 
-async function withProxyFallback<T>(url: string, opts: HttpOptions, run: (target: string) => Promise<T>): Promise<T> {
-  try {
-    return await run(url)
-  } catch (e) {
-    opts.signal?.throwIfAborted()
-    if (opts.proxyFallback && !isNative() && !isTauri()) {
-      try {
-        return await run(LOCAL_PROXY + encodeURIComponent(url))
-      } catch {
-        opts.signal?.throwIfAborted()
-        throw e
-      }
-    }
-    throw e
-  }
-}
-
 export async function httpText(url: string, opts: HttpOptions = {}): Promise<HttpTextResult> {
   const timeoutMs = opts.timeoutMs ?? 20_000
   const connectTimeoutMs = opts.connectTimeoutMs ?? Math.min(timeoutMs, 15_000)
@@ -126,13 +104,11 @@ export async function httpText(url: string, opts: HttpOptions = {}): Promise<Htt
       contentType: headerValue(res.headers, 'content-type'),
     }
   }
-  return withProxyFallback(url, opts, (target) =>
-    readFetchResponse(target, opts, timeoutMs, connectTimeoutMs, async (res) => ({
-      body: await res.text(),
-      finalUrl: target === url ? res.url || url : url,
-      contentType: res.headers.get('content-type') ?? '',
-    })),
-  )
+  return readFetchResponse(url, opts, timeoutMs, connectTimeoutMs, async (res) => ({
+    body: await res.text(),
+    finalUrl: res.url || url,
+    contentType: res.headers.get('content-type') ?? '',
+  }))
 }
 
 async function readResponseBytes(
@@ -197,13 +173,11 @@ export async function httpBytes(url: string, opts: HttpOptions = {}): Promise<Ht
       contentType: headerValue(res.headers, 'content-type'),
     }
   }
-  return withProxyFallback(url, opts, (target) =>
-    readFetchResponse(target, opts, timeoutMs, connectTimeoutMs, async (res) => ({
-      bytes: await readResponseBytes(res, opts.onProgress),
-      finalUrl: target === url ? res.url || url : url,
-      contentType: res.headers.get('content-type') ?? '',
-    })),
-  )
+  return readFetchResponse(url, opts, timeoutMs, connectTimeoutMs, async (res) => ({
+    bytes: await readResponseBytes(res, opts.onProgress),
+    finalUrl: res.url || url,
+    contentType: res.headers.get('content-type') ?? '',
+  }))
 }
 
 export async function httpJson<T = unknown>(url: string, opts: HttpOptions = {}): Promise<T> {
@@ -212,7 +186,7 @@ export async function httpJson<T = unknown>(url: string, opts: HttpOptions = {})
   return JSON.parse(body) as T
 }
 
-/** POST 到已配置的服务。不经本地 GET 代理，也不跟随带有密钥的重定向。 */
+/** POST 到已配置的服务。不跟随带有密钥的重定向。 */
 export async function httpPostJson(url: string, data: object, opts: HttpOptions): Promise<{ status: number; data: unknown }> {
   const headers = { ...opts.headers, 'Content-Type': 'application/json', Accept: 'application/json' }
   const timeoutMs = opts.timeoutMs ?? 30_000

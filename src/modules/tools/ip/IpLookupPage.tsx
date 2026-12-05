@@ -5,6 +5,7 @@ import { cn } from '@/lib/cn'
 import { IconToolIp } from '@/shared/icons'
 import { BackButton } from '@/shared/ui/BackButton'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { useUi } from '@/stores/ui'
 import { lookupIp, NETWORK_TYPES, RISK_LABELS, type IpReport } from './ipLookup'
@@ -254,13 +255,15 @@ export function IpLookupPage() {
         <ToolIconTile icon={IconToolIp} size="lg" className="hidden md:grid" />
         <div className="min-w-0">
           <h1 className="hidden text-2xl leading-tight font-bold tracking-tight md:block">IP 纯净度检测</h1>
-          <p className="text-sm leading-relaxed text-on-surface-2 md:mt-1">检查梯子出口的归属、网络类型和风险记录。</p>
         </div>
       </header>
 
       <form className={cn(card, 'p-4 sm:p-5')} onSubmit={(event) => void submit(event)}>
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3">
-          <label className="text-sm font-semibold" htmlFor="ip-address">IP 地址</label>
+          <div className="flex items-center gap-1">
+            <label className="text-sm font-semibold" htmlFor="ip-address">IP 地址</label>
+            <InfoTip label="IP 查询与数据来源">留空自动检测当前公网出口，也可输入其他 IPv4 或 IPv6 地址。评分和详细报告优先使用 Net.Coffee。</InfoTip>
+          </div>
           <label className="flex min-h-10 cursor-pointer items-center gap-1.5 text-xs text-on-surface-2">
             {hidden ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
             隐藏 IP
@@ -280,7 +283,6 @@ export function IpLookupPage() {
             spellCheck={false}
             maxLength={80}
             disabled={pending}
-            aria-describedby="ip-lookup-help"
             className="min-h-11 min-w-0 rounded-xl border border-outline bg-surface-2 px-3 font-mono text-sm placeholder:font-sans placeholder:text-on-surface-2/80 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-primary/35 sm:flex-1"
           />
           <div className="flex gap-2">
@@ -298,9 +300,6 @@ export function IpLookupPage() {
               )}
           </div>
         </div>
-        <p id="ip-lookup-help" className="mt-3 text-xs leading-relaxed text-on-surface-2">
-          自动填入当前公网出口，也可输入其他 IPv4 或 IPv6 地址。评分和详细报告优先使用 Net.Coffee。
-        </p>
       </form>
 
       {error && <p role="alert" className="rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">{error}</p>}

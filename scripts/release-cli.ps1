@@ -32,7 +32,7 @@ try {
 
     & (Join-Path $PSScriptRoot 'release.ps1') @flags -Result $context *> $null
     $result.ok = $true
-    foreach ($key in 'tag', 'apk', 'exe', 'release', 'pages', 'warning', 'privateTools', 'privateToolsWarning', 'pruned') {
+    foreach ($key in 'tag', 'apk', 'exe', 'release', 'warning', 'privateTools', 'privateToolsWarning', 'pruned') {
         if ($null -ne $context[$key] -and $context[$key] -ne '') { $result[$key] = $context[$key] }
     }
 } catch {

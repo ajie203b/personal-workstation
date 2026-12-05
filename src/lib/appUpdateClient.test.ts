@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const boundary = vi.hoisted(() => ({
   platform: 'desktop' as 'desktop' | 'android',
   check: vi.fn(),
+  httpJson: vi.fn(),
   relaunch: vi.fn(),
   native: {
     checkUpdate: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('./native', () => ({
 }))
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: boundary.check }))
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: boundary.relaunch }))
+vi.mock('./http', () => ({ httpJson: boundary.httpJson }))
 
 function desktopUpdate() {
   return {
@@ -84,6 +86,44 @@ describe('checkAppUpdate concurrency', () => {
     expect((await checkAppUpdate()).status).toBe('error')
     expect((await checkAppUpdate()).status).toBe('latest')
     expect(boundary.check).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Android latest.json fallback', () => {
+  const api = 'https://api.github.com/repos/ajie203b/personal-workstation/releases/latest'
+  const manifest = 'https://github.com/ajie203b/personal-workstation/releases/latest/download/latest.json'
+
+  beforeEach(() => {
+    boundary.platform = 'android'
+    boundary.native.checkUpdate.mockRejectedValue(new Error('API unavailable'))
+  })
+
+  it('reads version and notes from the Release manifest when the API is unavailable', async () => {
+    boundary.httpJson.mockImplementation((url: string) => {
+      if (url.startsWith(api)) return Promise.reject(new Error('rate limited'))
+      if (url.startsWith(manifest)) return Promise.resolve({ version: '3.4.0', notes: 'Manifest notes' })
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    })
+    const { checkAppUpdate } = await import('./appUpdateClient')
+    const result = await checkAppUpdate()
+    expect(result.status).toBe('available')
+    if (result.status === 'available') {
+      expect(result.update.version).toBe('3.4.0')
+      expect(result.update.notes).toBe('Manifest notes')
+      expect(result.update.apkUrl).toContain('/releases/download/v3.4.0/')
+    }
+  })
+
+  it('tries manifest mirrors in order after a direct failure', async () => {
+    const mirror = `https://ghfast.top/${manifest}`
+    boundary.httpJson.mockImplementation((url: string) => {
+      if (url.startsWith(mirror)) return Promise.resolve({ version: '3.3.5' })
+      return Promise.reject(new Error('offline'))
+    })
+    const { checkAppUpdate } = await import('./appUpdateClient')
+    await expect(checkAppUpdate()).resolves.toEqual({ status: 'latest', currentVersion: '3.3.5' })
+    expect(boundary.httpJson).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/github\.com\/.*latest\.json\?t=/), expect.anything())
+    expect(boundary.httpJson).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/ghfast\.top\/https:\/\/github\.com\/.*latest\.json\?t=/), expect.anything())
   })
 })
 

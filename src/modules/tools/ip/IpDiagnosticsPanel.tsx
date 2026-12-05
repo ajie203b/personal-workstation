@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Network, Radar, Route } from 'lucide-react'
 import { openExternal } from '@/lib/links'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { IpMeterBar } from './IpMetrics'
 import {
   loadDiagnostics, loadHostRecords, measureIpLatency, PING_CITIES, REFERENCE, reportUrl,
@@ -98,12 +99,12 @@ export function PingPanel({ ip }: { ip: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="ip-ping-heading" className="flex items-center gap-2 text-sm font-semibold">
           <Radar size={16} className="text-primary" aria-hidden /> 全球主要地区延迟
+          <InfoTip label="延迟数据来源">Globalping 从各地探针测量到目标 IP 的 ICMP 往返时间与丢包率。</InfoTip>
         </h2>
         <Button variant="outline" size="sm" state={busy ? 'loading' : 'idle'} onClick={() => void run()}>
           {results ? '重新测试' : '开始测试'}
         </Button>
       </div>
-      <p className="mt-2 text-xs text-on-surface-2">Globalping 从各地探针测量到目标 IP 的 ICMP 往返时间与丢包率。</p>
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {PING_CITIES.map(({ country, city, label }) => {
           const result = results?.find((item) => item.country === country && item.city.toLowerCase() === city.toLowerCase())
@@ -149,13 +150,14 @@ export function ObservedPortPanel({ ip }: { ip: string }) {
   return (
     <section aria-labelledby="ip-port-heading" className={box}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="ip-port-heading" className="text-sm font-semibold">端口观测</h2>
+        <h2 id="ip-port-heading" className="flex items-center gap-1 text-sm font-semibold">端口观测
+          <InfoTip label="端口观测数据来源">数据来自 Shodan InternetDB 历史快照，当前开放状态可能不同。</InfoTip>
+        </h2>
         <Button variant="outline" size="sm" disabled={ports === undefined} onClick={() => {
           setPorts(undefined)
           setRetry((value) => value + 1)
         }}>刷新</Button>
       </div>
-      <p className="mt-2 text-xs text-on-surface-2">数据来自 Shodan InternetDB 的历史快照，当前开放状态可能不同。</p>
       {ports?.length ? (
         <ul aria-label="已观测端口" className="mt-2 flex flex-wrap gap-1.5">
           {ports.map((port) => <li key={port} className="rounded-md bg-surface-2 px-2 py-1 font-mono text-xs">{port}</li>)}
@@ -215,6 +217,7 @@ function DetailSections({ result, hidden }: { result: IpDiagnostics; hidden: boo
         <section aria-labelledby="ip-bgp-heading" className={box}>
           <h2 id="ip-bgp-heading" className="flex items-center gap-2 text-sm font-semibold">
             <Route size={16} className="text-primary" aria-hidden /> ASN 注册与 BGP 路由
+            <InfoTip label="路由数据来源">数据来自 RIPE NCC RIPEstat。</InfoTip>
           </h2>
           <dl className="mt-2 divide-y divide-outline/65 text-sm">
             {routingFields.map(([label, value]) => (
@@ -224,14 +227,13 @@ function DetailSections({ result, hidden }: { result: IpDiagnostics; hidden: boo
               </div>
             ))}
           </dl>
-          <p className="mt-2 text-xs text-on-surface-2">数据来自 RIPE NCC RIPEstat。</p>
         </section>
 
         <section aria-labelledby="ip-host-heading" className={box}>
           <h2 id="ip-host-heading" className="flex items-center gap-2 text-sm font-semibold">
             <Network size={16} className="text-primary" aria-hidden /> 端口观测与关联域名
+            <InfoTip label="端口与域名数据来源">端口来自 Shodan InternetDB 历史快照，当前开放状态可能不同。</InfoTip>
           </h2>
-          <p className="mt-2 text-xs leading-relaxed text-on-surface-2">端口来自 Shodan InternetDB 的历史快照，当前开放状态可能不同。</p>
           {host?.ports.length ? (
             <ul aria-label="已观测端口" className="mt-2 flex flex-wrap gap-1.5">
               {host.ports.map((port) => <li key={port} className="rounded-md bg-surface-2 px-2 py-1 font-mono text-xs">{port}</li>)}

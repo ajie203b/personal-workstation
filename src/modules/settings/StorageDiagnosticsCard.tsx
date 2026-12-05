@@ -55,7 +55,7 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
 
   return (
     <section className="card p-4">
-      <div className="flex items-center justify-between gap-2 mb-1">
+      <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <HardDrive size={15} className="text-primary shrink-0" />
           <h2 className="text-sm font-semibold">存储空间诊断</h2>
@@ -69,10 +69,6 @@ export function StorageDiagnosticsCard({ onChanged }: { onChanged?: () => void }
           <RefreshCw size={12.5} className={scanning ? 'animate-spin' : ''} /> 刷新
         </button>
       </div>
-      <p className="text-caption text-on-surface-2 mb-3 leading-relaxed">
-        按模块透视本机 IndexedDB 占用，安全清理未被引用的孤儿附件、回收站或旧版残表。
-      </p>
-
       {!data ? (
         <p className="text-caption text-on-surface-2 py-3">正在统计各模块空间占用…</p>
       ) : (

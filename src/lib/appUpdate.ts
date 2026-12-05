@@ -5,24 +5,28 @@
  *   单测见 appUpdate.test.ts；
  * - 真正发请求 / 调原生的部分在 appUpdateClient.ts，按平台分支：
  *   安卓走 GitHub Releases + 原生 AppUpdate 插件下载安装 APK，
- *   桌面走 tauri-plugin-updater（latest.json + 签名校验）；
- * - 网页版（PWA）由 Service Worker 自己更新，不出现这些入口。
+ *   桌面走 tauri-plugin-updater（latest.json + 签名校验）。
  */
 
 export const REPO = 'ajie203b/personal-workstation'
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`
 export const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`
-/** Pages 上的静态版本号（带 CORS，不吃 API 限流）；API 取不到时兜底用 */
-export const PAGES_VERSION_URL = 'https://ajie203b.github.io/personal-workstation/version.json'
+/** Release 附件中的统一更新清单；GitHub API 取不到时供安卓兜底读取 */
+export const LATEST_MANIFEST_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`
 /**
  * GitHub 直连下载失败 / 20 秒没响应时依次尝试的镜像前缀（前缀 + 原始 github.com 地址）。
  * 镜像是第三方公益服务，随时可能失效；下载后原生侧会校验包名，拿到错误页不会去安装。
  */
 export const DOWNLOAD_MIRRORS = ['https://ghfast.top/', 'https://gh-proxy.com/']
 
+/** 当前应用版本（Vite define 注入） */
+export function getCurrentVersion(): string {
+  return __APP_VERSION__
+}
+
 export type UpdatePlatform = 'android' | 'desktop' | 'web'
 
-/** 平台分支：Tauri 桌面壳优先，其次 Capacitor 安卓，其余都算网页版 */
+/** 平台分支：Tauri 桌面壳优先，其次 Capacitor 安卓，其余为开发预览 */
 export function detectUpdatePlatform(env: { tauri: boolean; native: boolean; nativePlatform?: string }): UpdatePlatform {
   if (env.tauri) return 'desktop'
   if (env.native && (env.nativePlatform ?? 'android') === 'android') return 'android'

@@ -1,14 +1,12 @@
-import { BROWSER_UA, LOCAL_PROXY, httpBytes, httpText } from './http'
+import { BROWSER_UA, httpBytes, httpText } from './http'
 
-export { BROWSER_UA, LOCAL_PROXY }
+export { BROWSER_UA }
 
 export interface FetchOptions {
   accept?: string
   referer?: string
   ua?: string
   timeoutMs?: number
-  /** 网页版直连失败后走 LOCAL_PROXY 再试一次（默认关；抓正文时打开） */
-  proxyFallback?: boolean
 }
 
 export interface FetchTextResult {
@@ -32,7 +30,6 @@ export async function fetchText(url: string, opts: FetchOptions = {}): Promise<F
   return httpText(url, {
     headers: headersOf(opts),
     timeoutMs: opts.timeoutMs ?? 20_000,
-    proxyFallback: opts.proxyFallback,
   })
 }
 
@@ -72,7 +69,6 @@ export async function fetchTextSmart(url: string, opts: FetchOptions = {}): Prom
   const { bytes, finalUrl, contentType } = await httpBytes(url, {
     headers: headersOf(opts),
     timeoutMs: opts.timeoutMs ?? 20_000,
-    proxyFallback: opts.proxyFallback,
   })
   // meta charset 只可能在前几 KB，用 latin1 扫（ASCII 兼容，不会截断多字节）
   const head = new TextDecoder('latin1').decode(new Uint8Array(bytes).subarray(0, 2048))

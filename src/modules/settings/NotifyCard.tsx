@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Bell, BellOff, ShieldAlert, Settings } from 'lucide-react'
 import { useUi } from '@/stores/ui'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { JellySwitch } from '@/shared/ui/JellySwitch'
 import { Dialog } from '@/shared/ui/Sheet'
 import { getNotifyEnabled, requestNotifyPermission, setNotifyEnabled } from '@/lib/notify'
@@ -131,10 +132,9 @@ export function NotifyCard() {
         <div>
           <h2 className="text-sm font-semibold mb-0.5 inline-flex items-center gap-1.5">
             {on ? <Bell size={14} /> : <BellOff size={16} />} 到期提醒
+            <InfoTip label="到期提醒规则">没填时间默认 09:00；只有未完成的任务会提醒。</InfoTip>
           </h2>
-          <p className="text-caption text-on-surface-2 leading-relaxed">
-            任务设置截止日期后，到期时发系统通知（没填时间默认 09:00）；未完成的任务才会提醒。
-          </p>
+          <p className="text-caption text-on-surface-2 leading-relaxed">到期时发系统通知。</p>
         </div>
         <JellySwitch checked={on} onChange={() => void toggle()} label="到期提醒" />
       </div>
@@ -166,10 +166,7 @@ export function NotifyCard() {
         </div>
       )}
 
-      <div className="mt-3 pt-3 border-t border-outline/60 flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-xs text-on-surface-2">
-          澎湃 OS / MIUI / 鸿蒙等易受后台限制？查看提醒与小组件保活建议。
-        </span>
+      <div className="mt-3 pt-3 border-t border-outline/60 flex justify-end">
         <Button size="sm" variant="ghost" onClick={() => setKeepAliveOpen(true)}>
           <ShieldAlert size={16} /> 保活与磁贴向导
         </Button>
@@ -215,7 +212,6 @@ export function NotifyCard() {
             <li>· 通知在本机生成，不经过任何服务器，也不含你的任务内容之外的信息</li>
             <li>· 随时可以在这里关掉，关掉后不再发</li>
           </ul>
-          <p className="text-xs text-on-surface-2/80">安卓上拒绝过一次就不容易再要回来，所以先在这里说明清楚。</p>
           <div className="flex justify-end gap-2">
             <Button onClick={() => setAskOpen(false)}>以后再说</Button>
             <Button variant="primary" onClick={() => void grant()}>好的，去开启</Button>

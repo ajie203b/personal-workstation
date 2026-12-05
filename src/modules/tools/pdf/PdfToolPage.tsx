@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { IconToolPdf } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { BackButton } from '@/shared/ui/BackButton'
 import { Skeleton } from '@/shared/ui/Skeleton'
 import type { SegmentOption } from '@/shared/ui/Segmented'
@@ -138,11 +139,9 @@ export function PdfToolPage() {
 
       <header className="flex items-center md:items-start gap-3 md:gap-3.5">
         <ToolIconTile icon={IconToolPdf} className="max-md:size-10 max-md:rounded-sm" />
-        <div className="min-w-0">
+        <div className="min-w-0 flex items-center gap-1.5">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">PDF 工具箱</h1>
-          <p className="text-xs md:text-caption text-on-surface-2 md:mt-0.5 leading-relaxed">
-            合并、页面整理、转换、签名、压缩与密码保护。全程本地处理，文件不出设备。
-          </p>
+          <InfoTip label="PDF 本地处理说明">全程本地处理，文件不出设备。</InfoTip>
         </div>
       </header>
 
@@ -191,8 +190,7 @@ export function PdfToolPage() {
       </PdfHandoffContext.Provider>
 
       <p className="text-xs text-on-surface-2 leading-relaxed px-1">
-        超大 PDF（约 100MB 以上）处理会慢一些、占内存；「PDF 转图」建议先用 150 DPI 试效果。
-        压缩、解密等处理会生成新副本，请保存结果并核对页面。
+        超大 PDF 处理较慢、占内存；压缩、解密会生成新副本，请保存并核对页面。
       </p>
     </div>
   )

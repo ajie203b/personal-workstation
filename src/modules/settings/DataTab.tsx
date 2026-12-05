@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, FileArchive, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Download, FileArchive, Trash2, Upload } from 'lucide-react'
 import { useUi } from '@/stores/ui'
 import { db } from '@/db/db'
 import { ALL_BACKUP_SCOPES, exportAll, type BackupScope, type ImportMode } from '@/db/tasks'
 import { exportBackupZip, importBackupFile, inspectBackupFile, type BackupPreview } from '@/db/zipBackup'
 import { Button, useAsyncButton } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { Dialog } from '@/shared/ui/Sheet'
 import { Segmented } from '@/shared/ui/Segmented'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { clearLegacySnapshots, countLegacySnapshots } from '@/lib/legacySnapshots'
 import { fmtDateTime, todayStr } from '@/lib/date'
 import { isSaveCancelled, openSavedAction, saveBlob } from '@/lib/saveFile'
-import { isNative, isTauri } from '@/lib/native'
+import { isNative } from '@/lib/native'
 import { syncAllTaskNotifications } from '@/lib/notify'
 import { cn } from '@/lib/cn'
 import { NotifyCard } from './NotifyCard'
@@ -28,7 +29,7 @@ const SCOPE_OPTIONS: { id: BackupScope; label: string }[] = [
   { id: 'settings', label: '外观、模型额度与工具记录' },
 ]
 
-export function DataTab({ onGoSync }: { onGoSync: () => void }) {
+export function DataTab() {
   const [usage, setUsage] = useState<string>('')
   const [lastBackup, setLastBackup] = useState<number | null>(null)
   const [confirmSnapshots, setConfirmSnapshots] = useState(false)
@@ -133,8 +134,6 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
 
   const { state: snapshotState, run: runClearSnapshots } = useAsyncButton()
 
-  const saveHintWhere = isNative() ? '「下载/个人工作站」' : isTauri() ? '你选择的保存位置' : '系统下载目录'
-
   return (
     <div className="flex flex-col gap-4 max-w-xl">
       {/* 提醒通知（仅安卓 App 生效） */}
@@ -145,11 +144,12 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
           active={exportZipState === 'loading' || exportJsonState === 'loading' || importState === 'loading'}
           label="正在导出或恢复备份"
         />
-        <h2 className="text-sm font-semibold mb-1">备份与恢复</h2>
-        <p className="text-caption text-on-surface-2 mb-3.5 leading-relaxed">
-          所有数据保存在本机。推荐导出 <code>.kairos.zip</code> 压缩包（原始二进制文档体积更小、更快），也兼容导入旧版 JSON 备份。
-          {usage && ` 当前占用约 ${usage}。`}
-        </p>
+        <div className="mb-3.5">
+          <h2 className="text-sm font-semibold inline-flex items-center gap-1">备份与恢复
+            <InfoTip label="备份格式说明">.kairos.zip 保留原始二进制文档，体积更小、恢复更快；也可导入旧版 JSON 备份。</InfoTip>
+          </h2>
+          {usage && <p className="text-caption text-on-surface-2 mt-1">当前占用约 {usage}</p>}
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" size="sm" state={exportZipState} onClick={() => void doExportZip()}>
             <FileArchive size={16} /> 导出压缩备份 (.zip)
@@ -229,8 +229,8 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
                 </div>
                 <p className="text-xs text-on-surface-2 leading-relaxed">
                   {restoreMode === 'merge'
-                    ? '合并导入：同 ID 覆盖，保留本机其他数据（且自动解除对应墓碑防同步误删）。'
-                    : '覆盖所选：清空所选分区的当前数据后再整份还原；本机 WebDAV 口令等设置始终保留。'}
+                    ? '同 ID 的项目以备份为准，本机其他数据保留。'
+                    : '清空所选分区的当前数据后恢复；WebDAV 口令等本机设置保留。'}
                 </p>
               </div>
 
@@ -304,18 +304,6 @@ export function DataTab({ onGoSync }: { onGoSync: () => void }) {
       <ModelCenterCard onChanged={refreshUsage} />
 
       <StorageDiagnosticsCard onChanged={refreshUsage} />
-
-      <section className="card p-4">
-        <h2 className="text-sm font-semibold mb-1">数据安全</h2>
-        <ul className="text-caption text-on-surface-2 leading-relaxed flex flex-col gap-1.5">
-          <li>· 任务、文档、批注都只保存在本机，不会上传到任何服务器。</li>
-          <li>· 每周导出一次压缩备份，文件会落在{saveHintWhere}，重装或换机后可按需合并或覆盖恢复。</li>
-          <li>· 想在手机和电脑之间自动共用一份数据，可以开启坚果云同步，云端会保留副本。</li>
-        </ul>
-        <Button variant="outline" size="sm" className="mt-3" onClick={onGoSync}>
-          <RefreshCw size={16} /> 去开启同步
-        </Button>
-      </section>
     </div>
   )
 }

@@ -126,7 +126,7 @@ export function SecurityPanel() {
       void job.run(file, { kind: 'encrypt', password, ownerPassword: owner, inputPassword: encrypted ? currentPassword : undefined, allowPrint, allowCopy, allowModify })
     } catch (e) { setError(e instanceof Error ? e.message : '请检查密码') }
   }
-  return <Panel title="加密 / 解密 PDF" desc="密码和文档仅在本机内存中处理，不保存密码。解密需要你已知的打开密码。">
+  return <Panel title="加密 / 解密 PDF" desc="AES-256 加密。密码与文档仅在本机处理，不保存密码；权限限制由阅读软件执行。解密需已知打开密码，无打开密码时可留空。">
     <Segmented asRadio ariaLabel="密码操作" value={mode} onChange={v => { resetPasswords(); setMode(v) }} options={[{ value: 'encrypt', label: '设置密码' }, { value: 'decrypt', label: '移除密码' }]} />
     {file ? <div className="flex items-center gap-2 rounded-md bg-surface-2 border border-outline p-3">
       <div className="flex-1 min-w-0"><p className="text-caption truncate">{file.name}</p><p className="text-xs text-on-surface-2">{formatBytes(file.size)} · {encrypted === null ? '读取中' : encrypted ? '已加密' : '未加密'}</p></div>
@@ -142,7 +142,6 @@ export function SecurityPanel() {
           onChange={v => { job.reset(); setCurrentPassword(v) }}
         />
       )}
-      {mode === 'decrypt' && <p className="text-xs text-on-surface-2">若文件仅限制打印/复制而无需打开密码，可留空直接解密；设置了打开密码的文件需填写正确密码。</p>}
       {mode === 'encrypt' && <>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <PasswordField
@@ -170,12 +169,10 @@ export function SecurityPanel() {
           value={ownerPassword}
           onChange={v => { job.reset(); setOwnerPassword(v) }}
         />
-        <p className="text-xs text-on-surface-2">AES-256 加密。可仅取消打印/复制/修改权限或只设管理密码（留空打开密码时阅读无需输入密码）。</p>
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
           {[{ label: '允许打印', value: allowPrint, set: setAllowPrint }, { label: '允许复制', value: allowCopy, set: setAllowCopy }, { label: '允许修改', value: allowModify, set: setAllowModify }].map(p =>
             <label key={p.label} className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={p.value} onChange={e => { job.reset(); p.set(e.target.checked) }} className="app-checkbox" />{p.label}</label>)}
         </div>
-        <p className="text-xs text-on-surface-2">打印、复制权限由阅读软件执行；打开密码用于保护文件内容。</p>
       </>}
     </fieldset>
     <Field label="文件名">

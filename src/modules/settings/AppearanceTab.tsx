@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { useUi, type Accent, type ThemeMode } from '@/stores/ui'
 import { setThemeModeWithTransition } from '@/shared/theme'
 import { JellySwitch } from '@/shared/ui/JellySwitch'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { Segmented } from '@/shared/ui/Segmented'
 
 /** Apple 系统设置 × Material 3 表现力强调色（与 index.css 中 data-accent 调板一致） */
@@ -31,8 +32,7 @@ export function AppearanceTab() {
   return (
     <div className="flex flex-col gap-4 max-w-xl">
       <section className="card p-4">
-        <h2 className="text-sm font-semibold mb-1">主题</h2>
-        <p className="text-caption text-on-surface-2 mb-3">跟随系统会在系统切换深浅色时自动变化。</p>
+        <h2 className="text-sm font-semibold mb-3">主题</h2>
         <Segmented
           ariaLabel="主题模式"
           asRadio
@@ -48,8 +48,7 @@ export function AppearanceTab() {
       </section>
 
       <section className="card p-4">
-        <h2 className="text-sm font-semibold mb-1">强调色</h2>
-        <p className="text-caption text-on-surface-2 mb-3">用于主按钮、链接、选中状态与番茄钟。完成保持绿色，删除与错误保持红色。</p>
+        <h2 className="text-sm font-semibold mb-3">强调色</h2>
         <div className="flex flex-wrap gap-1.5">
           {ACCENTS.map((a) => {
             const active = accent === a.value
@@ -84,15 +83,15 @@ export function AppearanceTab() {
       <section className="card p-4 flex items-center justify-between gap-4">
         <div>
           <h2 className="text-sm font-semibold">动效</h2>
-          <p className="text-caption text-on-surface-2 mt-0.5">关闭后应用内动画减至最弱。</p>
         </div>
         <JellySwitch checked={motion} onChange={() => setMotion(!motion)} label="动效" />
       </section>
 
       <section className="card p-4 flex items-center justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold">触觉反馈</h2>
-          <p className="text-caption text-on-surface-2 mt-0.5">勾选、拖拽、长按确认时轻振一下；没有振动马达的设备不受影响。</p>
+          <h2 className="text-sm font-semibold inline-flex items-center gap-1">触觉反馈
+            <InfoTip label="触觉反馈说明">勾选、拖拽、长按确认时轻振；没有振动马达的设备不受影响。</InfoTip>
+          </h2>
         </div>
         <JellySwitch checked={haptics} onChange={() => setHaptics(!haptics)} label="触觉反馈" />
       </section>
@@ -100,7 +99,6 @@ export function AppearanceTab() {
       <section className="card p-4 hidden md:flex items-center justify-between gap-4">
         <div>
           <h2 className="text-sm font-semibold">桌面侧栏默认收起</h2>
-          <p className="text-caption text-on-surface-2 mt-0.5">开启后桌面端只显示图标栏，把横向空间让给内容；随时可在侧栏左下角展开。</p>
         </div>
         <JellySwitch checked={sidebarCollapsed} onChange={() => setSidebarCollapsed(!sidebarCollapsed)} label="侧栏默认收起" />
       </section>
@@ -108,8 +106,9 @@ export function AppearanceTab() {
       <section className="card p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">极简工作台导航</h2>
-            <p className="text-caption text-on-surface-2 mt-0.5">按需隐藏暂不常用的侧栏与底栏模块，减少干扰；随时仍可通过全局搜索进入。</p>
+            <h2 className="text-sm font-semibold inline-flex items-center gap-1">极简工作台导航
+              <InfoTip label="隐藏导航后的入口">隐藏后仍可通过全局搜索进入。</InfoTip>
+            </h2>
           </div>
           {hiddenNavPaths.length > 0 && (
             <button

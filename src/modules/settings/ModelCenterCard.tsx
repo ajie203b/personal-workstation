@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Cpu, ExternalLink, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { Button, useAsyncButton } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { JellySwitch } from '@/shared/ui/JellySwitch'
 import { clearModelCache } from '@/lib/modelCache'
 import { getForceWasmMode, setForceWasmMode } from '@/lib/onnx'
@@ -76,10 +77,11 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
 
   return (
     <section className="card p-4">
-      <div className="flex items-center justify-between gap-2 mb-1">
+      <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <Cpu size={15} className="text-primary shrink-0" />
           <h2 className="text-sm font-semibold">本地 AI 模型中心</h2>
+          <InfoTip label="本地模型说明">模型在本机运行并缓存，不随备份同步；可按需清理，下次使用时重新下载。</InfoTip>
         </div>
         <button
           type="button"
@@ -89,10 +91,6 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
           <RefreshCw size={12.5} /> 刷新
         </button>
       </div>
-      <p className="text-caption text-on-surface-2 mb-3 leading-relaxed">
-        文字识别、证件照抠图与手写公式识别全部在本地运行，模型文件缓存在本机且不随备份同步；可分项清理释放空间。
-      </p>
-
       <div className="flex flex-col gap-2">
         {!suites ? (
           <p className="text-caption text-on-surface-2 py-2">正在检查离线模型缓存…</p>
@@ -112,6 +110,7 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-caption font-medium truncate">{suite.name}</span>
+                    <InfoTip label={`${suite.name}说明`}>{suite.desc}</InfoTip>
                     <span
                       className={cn(
                         'text-xs px-1.5 py-0.5 rounded-full tabular-nums',
@@ -125,7 +124,6 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
                       {badgeText}
                     </span>
                   </div>
-                  <p className="text-xs text-on-surface-2 mt-0.5 leading-relaxed">{suite.desc}</p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -161,10 +159,8 @@ export function ModelCenterCard({ onChanged }: { onChanged?: () => void }) {
           <div className="flex items-center gap-1.5 text-caption font-medium">
             <ShieldCheck size={16} className="text-primary shrink-0" />
             <span>强制 WASM 安全模式</span>
+            <InfoTip label="强制 WASM 模式用途">老旧显卡或部分安卓 WebView 出现 OCR、抠图或手写公式闪退时，可开启此项跳过 WebGPU。</InfoTip>
           </div>
-          <p className="text-xs text-on-surface-2 mt-0.5 leading-relaxed">
-            如在老旧显卡或部分安卓 WebView 上遇到 OCR / 抠图 / 手写公式闪退，可开启此项跳过 WebGPU。
-          </p>
         </div>
         <JellySwitch checked={forceWasm} onChange={() => void toggleForceWasm()} label="强制 WASM 安全模式" />
       </div>

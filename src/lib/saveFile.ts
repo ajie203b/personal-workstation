@@ -82,7 +82,7 @@ export async function downloadUrlToDownloads(
  * - 安卓 App：WebView 对 blob: 的 <a download> 静默丢弃（原生也没接 DownloadListener），
  *   必须把字节交给原生写进「下载/个人工作站」，保存完成后保留在应用内，由 Toast「打开位置」按需跳出
  * - Windows Tauri 桌面版：弹出原生「另存为」对话框并原子写盘，落盘后支持 Toast「打开位置」定位文件
- * - 浏览器 / PWA：走 <a download>，落点是浏览器的下载目录
+ * - 浏览器开发预览：走 <a download>，落点是浏览器的下载目录
  */
 export async function saveBlob(blob: Blob, filename: string): Promise<string> {
   if (Capacitor.isNativePlatform()) {

@@ -1,5 +1,6 @@
 import type { MutableRefObject, PointerEvent, RefObject } from 'react'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
+import { FirstUseHint } from '@/shared/ui/FirstUseHint'
 import { GRID, HAND_FONT, type Action, type ModelState, type OverlayItem, type Tool } from './canvasDraw'
 import { EmbeddedGraphLayer, LassoSelectionOverlay, ModelStatusBanner, OverlayAnswer } from './MathNotesOverlay'
 import type { EditKind } from './noteSession'
@@ -202,9 +203,9 @@ export function MathCanvasStage({
           <p className="text-base font-medium text-on-surface-2" style={{ fontFamily: HAND_FONT }}>
             在任意位置写下算式，写完「=」就有答案
           </p>
-          <p className="text-xs text-on-surface-2/80 mt-2 leading-relaxed">
-            方程、方程组、不等式不写等号也可自动计算 · 用笔来回涂抹即可快速擦除 · 双指可平移缩放 · 点答案可纠错或绘图
-          </p>
+          <FirstUseHint hintKey="math-canvas-gestures" className="pointer-events-auto mt-2 max-w-lg text-left">
+            方程、方程组和不等式不写等号也可计算；用笔来回涂抹可擦除；双指平移缩放；点答案可纠错或绘图。
+          </FirstUseHint>
         </div>
       )}
 

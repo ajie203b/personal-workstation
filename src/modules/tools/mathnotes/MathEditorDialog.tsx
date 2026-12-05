@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy, Loader2, RotateCcw } from 'lucide-react'
 import { Dialog } from '@/shared/ui/Sheet'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { MathView } from './MathView'
 import { normalizeLatex } from './latexNormalize'
 import { manualExpression } from './mathText'
@@ -234,7 +235,9 @@ export function MathEditorDialog({
           </div>
         )}
 
-        <p className="text-xs text-on-surface-2">点击或选中易混淆的字符可查看候选；方程组每行输入一个等式；Ctrl/Cmd + Enter 快速计算。</p>
+        <div className="flex justify-end">
+          <InfoTip label="算式编辑操作说明">点击或选中易混淆字符可查看候选；方程组每行输入一个等式；Ctrl/Cmd + Enter 快速计算。</InfoTip>
+        </div>
 
         {value.trim() && (
           <div className="rounded-sm bg-surface-2 px-3 py-2 text-on-surface overflow-x-auto flex items-center justify-between gap-2" aria-label="公式预览">

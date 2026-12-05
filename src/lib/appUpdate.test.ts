@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  compareVersions, detectUpdatePlatform, fallbackApkUrl, isNewerVersion, mirrorUrls, normalizeVersion,
+  LATEST_MANIFEST_URL, compareVersions, detectUpdatePlatform, fallbackApkUrl, isNewerVersion, mirrorUrls, normalizeVersion,
   parseLatestRelease, pickApkAsset, plainNotes, progressPercent, shouldAutoCheck,
 } from './appUpdate'
 
@@ -98,6 +98,13 @@ describe('fallbackApkUrl / mirrorUrls', () => {
     const u = 'https://github.com/a/b/releases/download/v1/x.apk'
     expect(mirrorUrls(u, ['https://m1.example', 'https://m2.example/'])).toEqual([
       u, `https://m1.example/${u}`, `https://m2.example/${u}`,
+    ])
+  })
+  it('Release 更新清单也提供直连与镜像地址', () => {
+    expect(mirrorUrls(LATEST_MANIFEST_URL)).toEqual([
+      LATEST_MANIFEST_URL,
+      `https://ghfast.top/${LATEST_MANIFEST_URL}`,
+      `https://gh-proxy.com/${LATEST_MANIFEST_URL}`,
     ])
   })
   it('非 github 地址不套镜像', () => {

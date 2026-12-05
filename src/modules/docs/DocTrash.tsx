@@ -5,6 +5,7 @@ import { db, type Doc } from '@/db/db'
 import { emptyDocTrash, purgeDoc, restoreDoc } from '@/db/docs'
 import { FileTypeIcon } from '@/shared/FileTypeIcon'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { Dialog } from '@/shared/ui/Sheet'
 import { useUi } from '@/stores/ui'
 
@@ -21,7 +22,7 @@ export function DocTrash() {
   }
   return <section aria-label="回收站" className="flex flex-col gap-3">
     <div className="flex items-center justify-between gap-2">
-      <div><h2 className="font-semibold">回收站 · {docs.length}</h2><p className="text-xs text-on-surface-2 mt-1">最近删除的文档会保留在这里，恢复时保留批注和阅读进度。</p></div>
+      <div><h2 className="font-semibold inline-flex items-center gap-1">回收站 · {docs.length}<InfoTip label="回收站规则">恢复文档时保留批注和阅读进度。</InfoTip></h2></div>
       <Button size="sm" variant="destructive" disabled={!docs.length || busy} onClick={() => setConfirm('all')}>清空回收站</Button>
     </div>
     {!docs.length && <p className="py-12 text-center text-on-surface-2">回收站为空</p>}

@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import type { Doc, DocSettings } from '@/db/db'
 import { Segmented } from '@/shared/ui/Segmented'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { Stepper } from './ReaderPanels'
 
 interface Props {
@@ -214,7 +215,7 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs text-on-surface-2">
             <span className="md:hidden">手机端按屏幕宽度排版</span>
-            <span className="hidden md:inline">排版按文档记忆，栏宽按设备记忆</span>
+            <span className="hidden md:inline-flex"><InfoTip label="排版记忆规则">排版按文档记忆，栏宽按设备记忆。</InfoTip></span>
           </p>
           <button
             type="button"

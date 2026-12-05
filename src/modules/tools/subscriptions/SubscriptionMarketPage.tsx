@@ -12,6 +12,7 @@ import {
 import { db } from '@/db/db'
 import { privateTools } from '@private-tools'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { MenuItem } from '@/shared/ui/Menu'
 import { SubscriptionBrowserBar } from './SubscriptionBrowserBar'
 import { Sheet } from '@/shared/ui/Sheet'
@@ -238,10 +239,9 @@ export function SubscriptionMarketPage() {
             <ArrowLeft size={16} />
           </button>
           <div>
-            <h1 className="text-lg font-bold text-on-surface">订阅源聚集地</h1>
-            <p className="text-xs text-on-surface-2">
-              在客户端隔离容器中浏览源站，点击「一键导入阅读」或 `.json` 链接即可自动拦截并安全审查导入
-            </p>
+            <h1 className="flex items-center gap-1 text-lg font-bold text-on-surface">订阅源聚集地
+              <InfoTip label="订阅源导入说明">在客户端隔离容器中浏览源站，点击「一键导入阅读」或 .json 链接即可审查并导入。</InfoTip>
+            </h1>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -260,7 +260,7 @@ export function SubscriptionMarketPage() {
           <Compass size={28} className="text-on-surface-2" />
           <div className="text-sm font-medium text-on-surface">还没有添加源聚集地</div>
           <p className="text-xs text-on-surface-2 max-w-sm">
-            你可以添加任意兼容阅读（Legado）的订阅源仓库或个人收藏网址，添加后会随 WebDAV 同步到其他设备。
+            添加兼容阅读（Legado）的源站或网址，随 WebDAV 同步。
           </p>
           <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
             <Plus size={14} />
@@ -279,7 +279,7 @@ export function SubscriptionMarketPage() {
                   <div className="flex items-center gap-1.5">
                     <span className="text-sm font-semibold text-on-surface truncate">{item.name}</span>
                     {item.preset && (
-                      <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-medium text-primary">
+                      <span className="rounded-full bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
                         预置
                       </span>
                     )}

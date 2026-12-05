@@ -17,7 +17,7 @@ const ROWS: [string, string][] = [
 export function KeyboardShortcutsDialog() {
   const { shortcutsOpen, setShortcutsOpen } = useUi()
   return (
-    <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} title="键盘快捷键" description="全键盘完成「录入 → 勾选 → 归档」一天循环。">
+    <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} title="键盘快捷键">
       <div className="divide-y divide-outline">
         {ROWS.map(([k, label]) => (
           <div key={k + label} className="flex items-center justify-between py-2.5">

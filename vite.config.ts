@@ -1,24 +1,18 @@
-/// <reference types="vite-plugin-pwa/client" />
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import basicSsl from '@vitejs/plugin-basic-ssl'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
-import { VitePWA } from 'vite-plugin-pwa'
 
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
 const PRIVATE_TOOLS_ENTRY = path.join(ROOT_DIR, 'extensions/private-tools/src/index.ts')
 const PRIVATE_TOOLS_ENABLED = process.env.KAIROS_PUBLIC_ONLY !== '1' && fs.existsSync(PRIVATE_TOOLS_ENTRY)
 const PRIVATE_ARCHIVE_ICON = path.join(ROOT_DIR, 'extensions/private-tools/public/brands/annas-archive.png')
 
-// npm run dev:lan / preview:lan 时以 HTTPS + 局域网可访问方式启动，
-// 供安卓手机/平板通过 https://<电脑IP>:端口 安装 PWA（Service Worker 需要安全上下文）。
-export default defineConfig(({ mode }) => {
+export default defineConfig(() => {
   const pkg = require('./package.json')
-  const lan = mode === 'lan'
   const sharedToolEntries = new Set(['PdfToolPage', 'IdPhotoPage', 'MediaParsePage'])
   return {
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
@@ -68,98 +62,12 @@ export default defineConfig(({ mode }) => {
             : []),
         ],
       }),
-      ...(lan ? [basicSsl()] : []),
-      VitePWA({
-        registerType: 'prompt',
-        includeAssets: ['favicon.png', 'icons/apple-touch-icon.png', 'intelligence.json'],
-        manifest: {
-          name: 'Kairos',
-          short_name: 'Kairos',
-          description: '任务清单 × 文档工作站的一体化个人工作台',
-          lang: 'zh-CN',
-          dir: 'ltr',
-          start_url: './',
-          scope: './',
-          display: 'standalone',
-          orientation: 'any',
-          theme_color: '#2C55B8',
-          background_color: '#F5F5F7',
-          icons: [
-            { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-            { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-            { src: './icons/icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-          ],
-          // 系统分享接收（v1.3）：文本/链接分享进工作站 → /#/share 落地成 MD 文档
-          share_target: {
-            action: './#/share',
-            method: 'GET',
-            enctype: 'application/x-www-form-urlencoded',
-            params: {
-              title: 'title',
-              text: 'text',
-              url: 'url',
-            },
-          },
-        },
-        workbox: {
-          navigateFallback: 'index.html',
-          // 核心 PWA Shell 仅预缓存主应用及轻量路由 chunk + woff2 字体；
-          // 移除 KaTeX 冗余 .ttf、pdfjs cmap/标准字体、qpdf.wasm 与 Mermaid/Worker 重分包，避免首屏后台预下载十几 MB
-          globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}'],
-          globIgnores: [
-            '**/*.onnx',
-            '**/ort*.wasm',
-            '**/ort.bundle.min-*.js',
-            '**/onnx.worker-*.js',
-            '**/mediapipe/**',
-            '**/pdfjs/**',
-            '**/qpdf*',
-            '**/downsamplePdf-*.js',
-            '**/mathnotes.worker-*.js',
-            '**/plot.worker-*.js',
-            '**/compute-*.js',
-            '**/mermaid*',
-            '**/*Diagram-*.js',
-            '**/cynefin*',
-            '**/cytoscape*',
-            '**/cose-bilkent*',
-            '**/dagre*',
-            '**/swimlanes*',
-            '**/chunk-*.js',
-            '**/assets/tools/**',
-          ],
-          runtimeCaching: [
-            {
-              urlPattern: /(\/mediapipe\/.+|\/assets\/(?:ort-wasm[^/]*\.wasm|ort\.bundle\.min-[^/]*\.js|onnx\.worker-[^/]*\.js))$/,
-              handler: 'CacheFirst',
-              options: { cacheName: 'ort-runtime', expiration: { maxEntries: 32 } },
-            },
-            {
-              urlPattern: /\/assets\/(?:mathnotes|plot)\.worker-[^/]*\.js$/,
-              handler: 'CacheFirst',
-              options: { cacheName: 'mathnotes-runtime', expiration: { maxEntries: 4 } },
-            },
-            {
-              urlPattern: /\/(?:pdfjs\/.+|assets\/(?:qpdf(?:\.worker-[^/]+\.js|-[^/]+\.wasm)|(?:downsamplePdf-|mermaid|cynefin|cytoscape|cose-bilkent|dagre|swimlanes|chunk-)[^/]*\.js|.*Diagram-[^/]*\.js))$/,
-              handler: 'CacheFirst',
-              options: { cacheName: 'heavy-assets-runtime', expiration: { maxEntries: 120 } },
-            },
-            {
-              urlPattern: /\/assets\/tools\/[^/]+\.js$/,
-              handler: 'CacheFirst',
-              options: { cacheName: 'tools-runtime', expiration: { maxEntries: 40 } },
-            },
-          ],
-        },
-        devOptions: { enabled: false },
-      }),
     ],
     server: {
-      ...(lan ? { host: true } : {}),
       watch: {
         ignored: ['**/src-tauri/**', '**/android/**'],
       },
     },
-    preview: lan ? { host: true } : { host: true },
+    preview: { host: true },
   }
 })

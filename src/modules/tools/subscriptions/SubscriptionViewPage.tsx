@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { db } from '@/db/db'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { MenuItem } from '@/shared/ui/Menu'
 import { SubscriptionBrowserBar } from './SubscriptionBrowserBar'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
@@ -587,9 +588,6 @@ export function SubscriptionViewPage() {
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
               <PictureInPicture2 size={32} className="text-primary" />
               <div className="text-sm font-medium text-on-surface">「{source.name}」已在独立轻量窗口中运行</div>
-              <p className="text-xs text-on-surface-2 max-w-sm">
-                你可以在独立窗口继续浏览，同时切回工作站处理任务或再打开其他轻应用。
-              </p>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => setDetachedNotice(false)}>重新内嵌打开</Button>
                 <Button variant="primary" onClick={() => navigate('/tools')}>返回工具页</Button>
@@ -614,10 +612,9 @@ export function SubscriptionViewPage() {
         ) : isNative() ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             <SubscriptionIcon name={source.name} icon={source.icon} kind={source.kind} size="lg" />
-            <div className="text-base font-semibold text-on-surface">{source.name}</div>
-            <p className="text-xs text-on-surface-2 max-w-xs">
-              将在独立隔离的 Android 原生 WebView 中秒开，不共享工作站本地文件与凭证权限。
-            </p>
+            <div className="flex items-center gap-1 text-base font-semibold text-on-surface">{source.name}
+              <InfoTip label="Android 隔离容器说明">在独立 Android WebView 中打开，不共享工作站本地文件与凭证权限。</InfoTip>
+            </div>
             <div className="flex gap-2">
               <Button
                 variant="primary"
@@ -640,7 +637,7 @@ export function SubscriptionViewPage() {
             <SubscriptionIcon name={source.name} icon={source.icon} kind={source.kind} size="lg" />
             <div className="text-base font-semibold text-on-surface">{source.name}</div>
             <p className="text-xs text-on-surface-2 max-w-sm leading-relaxed">
-              网页版受浏览器跨域与 X-Frame-Options 安全策略限制，无法在页内嵌入任意第三方站点。桌面版（Windows）与 Android 客户端支持完整内置隔离容器与一键导入。
+              开发预览无法嵌入隔离容器，请用新标签页或 Windows / Android 客户端。
             </p>
             <div className="flex gap-2">
               <Button
@@ -698,9 +695,9 @@ export function SubscriptionViewPage() {
                   </div>
                 </div>
                 {feedDebug && (
-                  <details className="text-[11px] text-on-surface-2">
+                  <details className="text-xs text-on-surface-2">
                     <summary className="cursor-pointer select-none hover:text-on-surface">查看请求与规则诊断</summary>
-                    <pre className="mt-1.5 whitespace-pre-wrap break-all rounded bg-surface p-2 font-mono text-[10px] text-on-surface">{feedDebug}</pre>
+                    <pre className="mt-1.5 whitespace-pre-wrap break-all rounded bg-surface p-2 font-mono text-xs text-on-surface">{feedDebug}</pre>
                   </details>
                 )}
               </div>
@@ -725,7 +722,7 @@ export function SubscriptionViewPage() {
                         <p className="mt-1 text-xs text-on-surface-2 line-clamp-2">{art.description}</p>
                       )}
                       {art.pubDate && (
-                        <div className="mt-1 text-[11px] text-on-surface-2/80">{art.pubDate}</div>
+                        <div className="mt-1 text-xs text-on-surface-2/80">{art.pubDate}</div>
                       )}
                     </div>
                     {art.image && (

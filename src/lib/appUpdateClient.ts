@@ -4,9 +4,9 @@ import { httpJson } from './http'
 import { isNative, isTauri } from './native'
 import { todayStr } from './date'
 import {
-  DOWNLOAD_MIRRORS, LATEST_RELEASE_API, PAGES_VERSION_URL,
-  detectUpdatePlatform, fallbackApkUrl, isNewerVersion, normalizeVersion, parseLatestRelease, pickApkAsset,
-  progressPercent, shouldAutoCheck, type LatestRelease, type UpdatePlatform,
+  DOWNLOAD_MIRRORS, LATEST_MANIFEST_URL, LATEST_RELEASE_API,
+  detectUpdatePlatform, fallbackApkUrl, getCurrentVersion, isNewerVersion, mirrorUrls, normalizeVersion,
+  parseLatestRelease, pickApkAsset, progressPercent, shouldAutoCheck, type LatestRelease, type UpdatePlatform,
 } from './appUpdate'
 
 /**
@@ -16,7 +16,7 @@ import {
  *   NSIS 被动模式安装后自动重启（Windows 上 install 会直接退出当前进程）。
  * - 安卓 App：读 GitHub Releases 最新版，原生 AppUpdate 插件下载 APK 到私有缓存
  *   （GitHub 20 秒没响应换镜像），再用 FileProvider 拉起系统安装器。
- * - 网页版：不参与（Service Worker 自己更新）。
+ * - 开发预览：不参与应用内更新。
  */
 
 export function getUpdatePlatform(): UpdatePlatform {
@@ -29,7 +29,7 @@ export function supportsInAppUpdate(): boolean {
 }
 
 export function getCurrentAppVersion(): string {
-  return __APP_VERSION__
+  return getCurrentVersion()
 }
 
 // ---------- 设置：启动自动检查 ----------
@@ -121,7 +121,7 @@ async function performCheck(): Promise<CheckResult> {
       markCheckedToday()
       return r
     }
-    return { status: 'error', currentVersion, message: '网页版会自动更新，无需手动检查' }
+    return { status: 'error', currentVersion, message: '开发预览不参与应用内更新' }
   } catch (e) {
     return { status: 'error', currentVersion, message: e instanceof Error ? e.message : String(e) }
   }
@@ -242,7 +242,7 @@ async function readLatestRelease(): Promise<LatestRelease | null> {
   try {
     const res = await AppUpdate.checkUpdate({ url: LATEST_RELEASE_API })
     if (res.status >= 200 && res.status < 300) return parseLatestRelease(JSON.parse(res.body))
-  } catch { /* 再走 Pages */ }
+  } catch { /* 再走 Release 更新清单 */ }
   return null
 }
 
@@ -263,18 +263,22 @@ async function checkAndroid(currentVersion: string): Promise<CheckResult> {
       },
     }
   }
-  // GitHub API 被限流 / 不通：退回 Pages 上的 version.json，APK 地址按固定命名拼
-  try {
-    const data = (await fetchJson(PAGES_VERSION_URL, 15_000)) as { version?: string }
-    const latest = normalizeVersion(data?.version)
-    if (latest) {
+  // GitHub API 被限流 / 不通：依次读取 Release 的 latest.json 直连与镜像，APK 地址按固定命名拼
+  for (const url of mirrorUrls(LATEST_MANIFEST_URL)) {
+    try {
+      const data = (await fetchJson(url, 15_000)) as { version?: string; notes?: string }
+      const latest = normalizeVersion(data?.version)
+      if (!latest) continue
       if (!isNewerVersion(latest, currentVersion)) return { status: 'latest', currentVersion }
       return {
         status: 'available',
-        update: { platform: 'android', version: latest, currentVersion, notes: '', apkUrl: fallbackApkUrl(latest) },
+        update: {
+          platform: 'android', version: latest, currentVersion,
+          notes: typeof data.notes === 'string' ? data.notes : '', apkUrl: fallbackApkUrl(latest),
+        },
       }
-    }
-  } catch { /* fallthrough */ }
+    } catch { /* 尝试下一个镜像 */ }
+  }
   return { status: 'error', currentVersion, message: '暂时没查到版本信息（网络或 GitHub 接口限流），稍后再试' }
 }
 

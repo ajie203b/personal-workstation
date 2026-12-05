@@ -259,14 +259,14 @@ export function SubscriptionsManagePage() {
                 <span className={cn('text-sm font-semibold truncate', s.enabled ? 'text-on-surface' : 'text-on-surface-2 line-through')}>
                   {s.name}
                 </span>
-                <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-on-surface-2">
+                <span className="rounded bg-surface-3 px-1.5 py-0.5 text-xs text-on-surface-2">
                   {s.kind === 'webview' ? '轻应用' : s.kind === 'rss' ? 'RSS' : '规则源'}
                 </span>
                 {s.group && (
-                  <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] text-primary">{s.group}</span>
+                  <span className="rounded bg-primary-soft px-1.5 py-0.5 text-xs text-primary">{s.group}</span>
                 )}
                 {s.injectJs && (
-                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/12 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-300">
                     <ShieldAlert size={10} />
                     {s.allowInjectJs ? '脚本已开' : '脚本已关'}
                   </span>
@@ -279,7 +279,7 @@ export function SubscriptionsManagePage() {
                 <button
                   type="button"
                   onClick={() => void setRssSourceAllowScript(s.id, !s.allowInjectJs)}
-                  className="rounded-md border border-outline px-2 py-1 text-[11px] text-on-surface-2 hover:text-on-surface"
+                  className="rounded-md border border-outline px-2 py-1 text-xs text-on-surface-2 hover:text-on-surface"
                 >
                   {s.allowInjectJs ? '关脚本' : '开脚本'}
                 </button>
@@ -288,7 +288,7 @@ export function SubscriptionsManagePage() {
                 type="button"
                 onClick={() => void toggleRssSourceEnabled(s.id, !s.enabled)}
                 className={cn(
-                  'rounded-md border px-2 py-1 text-[11px]',
+                  'rounded-md border px-2 py-1 text-xs',
                   s.enabled ? 'border-ok/30 bg-ok/10 text-ok' : 'border-outline text-on-surface-2',
                 )}
               >

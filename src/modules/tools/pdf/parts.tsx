@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import * as RadixMenu from '@radix-ui/react-dropdown-menu'
 import { ArrowRight, ChevronDown, Download, FolderOpen, Library, Loader2, Upload } from 'lucide-react'
 import { Button } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { LibraryDocPickerDialog } from '@/shared/ui/LibraryDocPickerDialog'
 import { ToolResultCard } from '@/shared/ui/ToolResultCard'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
@@ -66,8 +67,10 @@ export function Panel({
     <section className="card relative overflow-hidden p-4 flex flex-col gap-3">
       <TopProgressLine active={Boolean(busy)} progress={progress} label={progressLabel ?? `${title}进度`} />
       <div>
-        <h2 className="text-base font-semibold leading-6">{title}</h2>
-        {desc && <p className="text-xs text-on-surface-2 leading-relaxed mt-0.5">{desc}</p>}
+        <h2 className="text-base font-semibold leading-6 inline-flex items-center gap-1.5">
+          {title}
+          {desc && <InfoTip label={`${title}说明`}>{desc}</InfoTip>}
+        </h2>
       </div>
       {children}
     </section>

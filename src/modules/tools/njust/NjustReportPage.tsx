@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { AlertTriangle, CheckCircle2, Download, Eye, FileText, FolderOpen, Image as ImageIcon, Library, Loader2, Upload, X } from 'lucide-react'
+import { AlertTriangle, Download, Eye, FileText, FolderOpen, Image as ImageIcon, Library, Loader2, Upload, X } from 'lucide-react'
 import { BackButton } from '@/shared/ui/BackButton'
 import { Button, useAsyncButton } from '@/shared/ui/Button'
+import { InfoTip } from '@/shared/ui/InfoTip'
 import { IconToolReport } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { Dialog } from '@/shared/ui/Sheet'
@@ -519,18 +520,20 @@ export function NjustReportPage() {
         <ToolIconTile icon={IconToolReport} />
         <div className="min-w-0 flex-1">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">NJUST 报告排版</h1>
-          <p className="text-caption text-on-surface-2 mt-0.5 leading-relaxed">txt / Markdown / docx → 南理工模板 Word，本地生成不上传</p>
+          <div className="flex items-center gap-1 mt-0.5">
+            <p className="text-caption text-on-surface-2 leading-relaxed">txt / Markdown / docx → 南理工模板 Word</p>
+            <InfoTip label="报告本地生成说明">文件仅在本机解析、排版和打包，不上传。</InfoTip>
+          </div>
         </div>
-        <span className="hidden sm:inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-ok/12 text-ok text-xs font-medium shrink-0">
-          <CheckCircle2 size={16} /> 纯本地
-        </span>
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)] gap-4 items-start">
         <div className="flex flex-col gap-4 min-w-0">
           <section className="card p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-sm font-semibold">1. 选择原稿</h2>
+              <h2 className="text-sm font-semibold inline-flex items-center gap-1">1. 选择原稿
+                <InfoTip label="Markdown 结构说明">首个 # 为报告题目；# / ## / ### 对应一、二、三级标题；表格使用 GFM 管道表；公式使用 $...$ 或 $$...$$。</InfoTip>
+              </h2>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -587,9 +590,6 @@ export function NjustReportPage() {
             {error && (
               <p className="mt-2.5 text-xs leading-relaxed text-danger" role="alert">{error}</p>
             )}
-            <p className="mt-2 text-xs text-on-surface-2/80 leading-relaxed">
-              Markdown 建议结构：首个 <code className="kbd">#</code> 是报告题目；正文用 <code className="kbd">#</code> / <code className="kbd">##</code> / <code className="kbd">###</code> 表示一/二/三级标题；表格用 GFM 管道表；公式用 <code className="kbd">$...$</code> 或 <code className="kbd">$$...$$</code>。
-            </p>
           </section>
 
           <section className="card p-4">
@@ -642,7 +642,9 @@ export function NjustReportPage() {
 
           <section className="card p-4">
             <div className="flex items-center justify-between gap-2 mb-1">
-              <h2 className="text-sm font-semibold">3. 补充图片（可选）</h2>
+              <h2 className="text-sm font-semibold inline-flex items-center gap-1">3. 补充图片（可选）
+                <InfoTip label="图片匹配规则">.docx 内嵌图会自动提取；Markdown 相对路径按文件名匹配补充图，例如 fig1.png。</InfoTip>
+              </h2>
               <button type="button" onClick={() => imageRef.current?.click()} className="text-xs text-primary hover:underline cursor-pointer">
                 选择图片
               </button>
@@ -659,9 +661,6 @@ export function NjustReportPage() {
                 void addImages(picked)
               }}
             />
-            <p className="text-xs text-on-surface-2 leading-relaxed">
-              .docx 内嵌图会自动提取；Markdown 里的相对路径按文件名匹配补充图（如 <code className="kbd">fig1.png</code>）。
-            </p>
             {suppNames.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mt-2.5">
                 {suppNames.map((name) => (
@@ -777,6 +776,7 @@ export function NjustReportPage() {
                 {previewing ? <Loader2 size={16} className="animate-spin" /> : <Eye size={16} />}
                 预览排版
               </Button>
+              <InfoTip label="生成件处理规则">生成件会去掉模板里的作业要求页、红色说明字和水印。</InfoTip>
               <Button
                 variant="primary"
                 className="flex-1 h-11 justify-center text-sm"
@@ -796,9 +796,6 @@ export function NjustReportPage() {
               {savingToLib ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
               {savingToLib ? '正在存入文档库…' : '同时存入文档库 (.docx)'}
             </Button>
-            <p className="text-xs text-on-surface-2 text-center mt-0.5">
-              生成件会去掉模板里的作业要求页、红色说明字和水印
-            </p>
           </section>
         </div>
       </div>

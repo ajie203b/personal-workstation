@@ -3,7 +3,7 @@ import { disposeUpdate, type AvailableUpdate } from '@/lib/appUpdateClient'
 
 /**
  * 应用内更新弹窗的全局状态：启动静默检查和设置页「检查更新」共用同一个弹窗。
- * 只在安卓 App / 桌面版里会被写入；网页版永远是空的。
+ * 只在安卓 App / 桌面版里会被写入；开发预览永远为空。
  */
 interface AppUpdateState {
   update: AvailableUpdate | null
