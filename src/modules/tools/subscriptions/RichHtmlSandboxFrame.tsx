@@ -84,7 +84,7 @@ a{color:#2563eb;}
     const raw = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
     let resolved = raw;
     try { resolved = new URL(raw, BASE).toString(); } catch (_) {}
-    if (!/^https?:\/\//i.test(resolved)) {
+    if (!/^https?:[/][/]/i.test(resolved)) {
       return origFetch ? origFetch(input, init) : Promise.reject(new TypeError('Unsupported URL'));
     }
     if (init && init.mode === 'no-cors' && origFetch) {
@@ -127,7 +127,7 @@ a{color:#2563eb;}
     if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) return;
     try {
       const target = new URL(rawHref, BASE).toString();
-      if (/^https?:\/\//i.test(target)) {
+      if (/^https?:[/][/]/i.test(target)) {
         ev.preventDefault();
         window.parent.postMessage({ type: 'kairos-sandbox-nav', url: target }, '*');
       }
