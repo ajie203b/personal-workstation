@@ -1,5 +1,6 @@
 import { fetchSubscriptionUrl } from './containerBridge'
 import { expandPageTemplate, parseLegadoRequestSpec, parseSortUrls } from './legadoParser'
+import { runAstSandboxedJs } from './sandboxJs'
 import type { RssArticleItem, RssSource, RssSourceRules, SortCategory } from './types'
 
 function resolveUrl(href: string | undefined, baseUrl: string): string {
@@ -644,15 +645,10 @@ function extractJsonField(item: unknown, rawRule?: string, content = false): str
 
 /* ==================== 受控 Legado 规则 JS 沙箱兼容层 ==================== */
 
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
-  ...args: string[]
-) => (...values: unknown[]) => Promise<unknown>
-
-class RuleScriptUnavailable extends Error {}
-
 export interface RuleRuntimeContext {
   source: Pick<RssSource, 'id' | 'url' | 'name' | 'headerJson' | 'icon' | 'jsLib' | 'rawJson'>
   baseUrl: string
+  bookUrl?: string
   page: number
   vars: Map<string, string>
   cache: Map<string, string>
@@ -837,49 +833,6 @@ function splitRuleAndJs(rawRule: string): { prefix: string; jsBlocks: string[] }
   return { prefix: rest, jsBlocks }
 }
 
-/**
- * 轻量转译 Legado 规则 JS，让常见的同步风格 `java.ajax(...)` / `java.get(...)` / `java.post(...)`
- * 可在受控 AsyncFunction 中异步运行，并把最后一个表达式作为返回值。
- */
-function prepareSandboxedJs(code: string): string {
-  // 兼容 Legado jsLib/规则里写 `this.java` / `this.source` / `this.cache` / `this.cookie`
-  let normalized = code.replace(/\bthis\.(java|source|cache|cookie)\b/g, '$1')
-
-  // 把尚未加 await 的 java.ajax/post/connect 转为 await 调用
-  let injectedAwait = false
-  normalized = normalized.replace(/(^|[^.\w])(java\.(?:ajax|post|connect)\s*\()/g, (full, lead: string, call: string) => {
-    if (/await\s+$/.test(lead)) return full
-    injectedAwait = true
-    return `${lead}await ${call}`
-  })
-
-  // 若规则本身是 IIFE `(function(){ ... })()` 且内部注入了 await，自动把外层 IIFE 升格为 `await (async function(){ ... })()`
-  if (injectedAwait) {
-    normalized = normalized.replace(/(^|[\s=;,(])(\(\s*)function(\s*\([^)]*\)\s*\{)/g, '$1await $2async function$3')
-  }
-
-  // 如果代码包含顶层显式 return，直接执行；否则把最后一段表达式/IIFE 返回
-  const trimmed = normalized.trim()
-  if (!trimmed) return 'return result;'
-  if (/^(?:await\s+)?\(\s*(?:async\s+)?function\b/.test(trimmed) && /\)\s*\(\s*\)\s*;?$/.test(trimmed)) {
-    return `return ${trimmed.replace(/;+$/, '')};`
-  }
-
-  const lines = normalized.split(/\r?\n/).map((l) => l.trimEnd())
-  let lastIdx = lines.length - 1
-  while (lastIdx >= 0 && !lines[lastIdx].trim()) lastIdx--
-  if (lastIdx < 0) return 'return result;'
-  const lastLine = lines[lastIdx].trim()
-  const hasExplicitReturn = /\breturn\b/.test(normalized)
-  if (
-    !hasExplicitReturn
-    && !/^(?:var|let|const|if|for|while|switch|try|catch|finally|function|class|\}|\/\*|\/\/)/.test(lastLine)
-  ) {
-    lines[lastIdx] = `return (${lastLine.replace(/;+$/, '')});`
-  }
-  return lines.join('\n')
-}
-
 function base64DecodeSafe(input: string): string {
   try {
     const bin = atob(input.replace(/\s+/g, ''))
@@ -937,25 +890,42 @@ async function runSandboxedJs(
     return { doc: d, scope: d }
   }
 
-  const doFetch = async (rawTarget: string, overrideMethod?: 'GET' | 'POST', overrideBody?: string): Promise<string> => {
+  const doFetch = async (
+    rawTarget: string,
+    overrideMethod?: 'GET' | 'POST',
+    overrideBody?: string,
+    extraHeaders?: Record<string, string>,
+  ): Promise<string> => {
     const spec = parseLegadoRequestSpec(rawTarget, currentBase, ctx.page)
     if (!spec) return ''
     const method = overrideMethod ?? spec.method
     const body = overrideBody ?? spec.body
+    const headers = extraHeaders ? { ...(spec.headers ?? {}), ...extraHeaders } : spec.headers
     const fn = ctx.fetcher ?? fetchSubscriptionUrl
     const resp = await fn(spec.url, {
       headerJson: ctx.source.headerJson,
-      headers: spec.headers,
+      headers,
       method,
       body,
     })
     return resp.body
   }
 
+  const toHeaderMap = (raw: unknown): Record<string, string> | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== undefined && v !== null) out[k] = String(v)
+    }
+    return out
+  }
+
   const javaApi = {
     ajax: (u: string) => doFetch(String(u ?? '')),
-    post: async (u: string, b?: string) => ({ body: () => doFetch(String(u ?? ''), 'POST', b ? String(b) : '') }),
-    connect: (u: string) => doFetch(String(u ?? '')),
+    post: async (u: string, b?: string, h?: Record<string, unknown>) => ({
+      body: () => doFetch(String(u ?? ''), 'POST', b ? String(b) : '', toHeaderMap(h)),
+    }),
+    connect: (u: string, h?: Record<string, unknown>) => doFetch(String(u ?? ''), undefined, undefined, toHeaderMap(h)),
     /** 兼容线路测速类订阅源调用的 java.webView(...)：避免阻塞崩溃，返回安全降级结果 */
     webView: (htmlOrNull: unknown, _url?: string, _js?: string) => {
       const s = String(htmlOrNull ?? '')
@@ -975,7 +945,12 @@ async function runSandboxedJs(
       ctx.vars.set(String(k), s)
       return s
     },
-    get: (k: string) => ctx.vars.get(String(k)) ?? '',
+    get: (k: string, headers?: Record<string, unknown>) => {
+      if (headers !== undefined && /^https?:\/\//i.test(String(k ?? ''))) {
+        return Promise.resolve({ body: () => doFetch(String(k), 'GET', undefined, toHeaderMap(headers)) })
+      }
+      return ctx.vars.get(String(k)) ?? ''
+    },
     setContent: (val: unknown, nextBase?: string) => {
       if (nextBase) currentBase = String(nextBase)
       if (typeof val === 'string') {
@@ -1134,8 +1109,18 @@ async function runSandboxedJs(
       },
     },
   }
-  const jsLibCode = getEffectiveJsLib(ctx.source).replace(/\bthis\.(java|source|cache|cookie)\b/g, '$1')
-  const prepared = prepareSandboxedJs(code)
+  const jsLibCode = getEffectiveJsLib(ctx.source)
+  const bookApi = {
+    bookUrl: ctx.bookUrl || currentBase,
+    tocUrl: '',
+    getVariable: (k: string) => ctx.vars.get(`book:${k}`) ?? '',
+    putVariable: (k: string, v: unknown) => {
+      const s = v === undefined || v === null ? '' : String(v)
+      ctx.vars.set(`book:${k}`, s)
+      return s
+    },
+    refreshTocUrl: () => undefined,
+  }
 
   // 用局部沙箱对象承载 jsLib 里的隐式全局变量（如 `datas = [...]`），绝不泄漏到真实 window
   const sandboxScope: Record<string, unknown> = {
@@ -1145,57 +1130,31 @@ async function runSandboxedJs(
     page: ctx.page,
     java: javaApi,
     source: sourceApi,
+    book: bookApi,
     cache: cacheApi,
     cookie: cookieApi,
     Packages: packagesApi,
     org: packagesApi.org,
     Jsoup: jsoup,
   }
-  const scopeProxy = new Proxy(sandboxScope, {
-    has: () => true,
-    get(target, prop) {
-      if (prop === Symbol.unscopables) return undefined
-      if (prop in target) return target[prop as string]
-      // 仅放行纯 JS 标准内置对象，屏蔽一切宿主/浏览器危险全局
-      const safeBuiltins: Record<string, unknown> = {
-        Object, Array, String, Number, Boolean, Math, Date, RegExp, JSON,
-        Map, Set, WeakMap, WeakSet, Promise, Error, TypeError, RangeError, SyntaxError,
-        parseInt, parseFloat, isNaN, isFinite, NaN, Infinity, undefined,
-        encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, atob, btoa,
-        URL, URLSearchParams, Int8Array, Uint8Array, TextEncoder, TextDecoder, console: { log: () => {}, warn: () => {}, error: () => {} },
-      }
-      if (typeof prop === 'string' && prop in safeBuiltins) return safeBuiltins[prop]
-      return undefined
-    },
-    set(target, prop, value) {
-      target[prop as string] = value
-      return true
-    },
-  })
 
-  const fullScript = `${jsLibCode ? `${jsLibCode}\n` : ''}${prepared}`
-  let fn: (...values: unknown[]) => Promise<unknown>
-  try {
-    fn = new AsyncFunction(
-      '__scope__',
-      `with (__scope__) {\nreturn (async function() {\n${fullScript}\n}).call(__scope__);\n}`,
-    )
-  } catch (error) {
-    if (error instanceof EvalError) throw new RuleScriptUnavailable('此客户端无法执行这段动态规则脚本')
-    // 兜底：若复杂嵌套函数内的 await 转译导致语法错，降级为无 await 原始脚本编译
-    const fallbackScript = `${jsLibCode ? `${jsLibCode}\n` : ''}${code.replace(/\bthis\.(java|source|cache|cookie)\b/g, '$1')}`
-    try {
-      fn = new AsyncFunction(
-        '__scope__',
-        `with (__scope__) {\nreturn (async function() {\n${fallbackScript}\n}).call(__scope__);\n}`,
-      )
-    } catch {
-      return initialResult
-    }
+  // 仅放行纯 JS 标准内置对象，屏蔽一切宿主/浏览器危险全局
+  const safeBuiltins: Record<string, unknown> = {
+    Object, Array, String, Number, Boolean, Math, Date, RegExp, JSON,
+    Map, Set, WeakMap, WeakSet, Promise, Error, TypeError, RangeError, SyntaxError,
+    parseInt, parseFloat, isNaN, isFinite, NaN, Infinity, undefined,
+    encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, atob, btoa,
+    URL, URLSearchParams, Int8Array, Uint8Array, TextEncoder, TextDecoder,
+    console: { log: () => {}, warn: () => {}, error: () => {} },
   }
 
+  const fullScript = jsLibCode ? `${jsLibCode};\n${code}` : code
   try {
-    const out = await fn(scopeProxy)
+    const out = await runAstSandboxedJs(fullScript, {
+      scope: sandboxScope,
+      builtins: safeBuiltins,
+      thisArg: sandboxScope,
+    })
     if (out !== undefined) return out
     return sandboxScope.result !== initialResult ? sandboxScope.result : initialResult
   } catch {
@@ -1504,6 +1463,10 @@ export async function parseRuleArticlesAsync(
         const d = new DOMParser().parseFromString(node, 'text/html')
         const rootEl = d.body.firstElementChild ?? d.body
         target = { doc: d, el: rootEl, rawValue: node }
+      } else if (typeof node === 'string' && (node.trim().startsWith('{') || node.trim().startsWith('['))) {
+        let parsedItem: unknown = node
+        try { parsedItem = JSON.parse(node) } catch { /* keep raw string */ }
+        target = { json: parsedItem, rawValue: node }
       } else {
         target = { json: node, rawValue: node }
       }
@@ -1595,7 +1558,15 @@ export async function resolveBookTocUrl(body: string, rule: string, ctx: RuleRun
 }
 
 function cleanContent(fragment: string, pageUrl: string, original: string, page: Document | undefined): ParsedArticleContent {
-  const doc = new DOMParser().parseFromString(fragment, 'text/html')
+  const plainTextParagraphs = fragment && !/<[a-z][\s\S]*>/i.test(fragment) && /\r?\n/.test(fragment)
+    ? fragment
+        .split(/\r?\n+/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
+        .join('\n')
+    : fragment
+  const doc = new DOMParser().parseFromString(plainTextParagraphs, 'text/html')
   for (const el of doc.querySelectorAll('nav,footer,aside,[role=navigation],.navbar')) el.remove()
   for (const header of doc.querySelectorAll('header')) {
     if (!header.closest('article,main')) header.remove()
@@ -1682,13 +1653,8 @@ export async function parseRuleContentAsync(
         result = extractValueFromDom(doc, doc, normalizedPrefix, true)
       }
     }
-    try {
-      for (const code of jsBlocks) {
-        result = await runSandboxedJs(code, result, ctx, { doc, el: doc, json: parsedJson })
-      }
-    } catch (error) {
-      if (!(error instanceof RuleScriptUnavailable) || !doc) throw error
-      return cleanContent(doc.body.innerHTML, pageUrl, trimmed, doc)
+    for (const code of jsBlocks) {
+      result = await runSandboxedJs(code, result, ctx, { doc, el: doc, json: parsedJson })
     }
     const strRes = typeof result === 'string' ? result.trim() : result ? String(result).trim() : ''
     if (strRes) {

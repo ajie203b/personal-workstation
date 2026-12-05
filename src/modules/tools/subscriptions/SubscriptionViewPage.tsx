@@ -414,7 +414,7 @@ export function SubscriptionViewPage() {
         if (activeArticle.bookStage === 'book' && source.rules?.toc) {
           let tocBody = resp.body
           if (source.rules.tocUrl) {
-            const target = await resolveBookTocUrl(resp.body, source.rules.tocUrl, { ...runtime, baseUrl: base })
+            const target = await resolveBookTocUrl(resp.body, source.rules.tocUrl, { ...runtime, baseUrl: base, bookUrl: spec.url })
             const toc = target && parseLegadoRequestSpec(target, base)
             if (toc && (toc.url !== base || toc.method === 'POST')) {
               const reply = await fetchSubscriptionUrl(toc.url, { headerJson: source.headerJson, headers: toc.headers, method: toc.method, body: toc.body })
