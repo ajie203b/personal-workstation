@@ -1,23 +1,32 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <!-- 整页缩放会连 UI 一起放大，手势也拦不住；文档内部的缩放由阅读器自己处理（lib/usePinch） -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="description" content="Kairos：任务清单 × 文档工作站，本地优先、数据不出本机" />
-    <meta name="theme-color" content="#F6F7F9" />
-    <link rel="icon" type="image/png" href="./favicon.png" />
-    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <title>Kairos</title>
-    <style>html.dark{background:#12151C}</style>
-    <script src="./theme-init.js"></script>
-    <script type="module" crossorigin src="./assets/index-DT6nziP1.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DlFQ8jBK.css">
-  <link rel="manifest" href="./manifest.webmanifest"></head>
-  <body>
-    <div id="root"></div>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url=https://github.com/ajie203b/personal-workstation/releases/latest">
+  <meta name="description" content="Kairos 个人工作站提供 Windows 桌面版与 Android App，请从 GitHub Releases 下载最新版本。">
+  <title>Kairos 下载</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f7f9; color: #111827; }
+    main { max-width: 34rem; margin: 2rem; padding: 2.5rem; border: 1px solid #dfe3ea; border-radius: 20px; background: #fff; box-shadow: 0 20px 50px #0f172a12; }
+    h1 { margin: 0 0 1rem; font-size: 2rem; }
+    p { line-height: 1.8; color: #505d72; }
+    a.button { display: inline-block; margin-top: .75rem; padding: .8rem 1.2rem; border-radius: 10px; background: #1d56d8; color: #fff; text-decoration: none; font-weight: 650; }
+    a:focus-visible { outline: 3px solid #84a8ff; outline-offset: 4px; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #111827; color: #f3f4f6; }
+      main { background: #1f2937; border-color: #374151; }
+      p { color: #cbd5e1; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Kairos 个人工作站</h1>
+    <p>现已提供 Windows 桌面版与 Android App，不再提供网页应用或 PWA。请前往 GitHub Releases 下载最新版本；安卓可直接覆盖安装，Windows 安装包支持应用内签名更新。</p>
+    <p>如果页面没有自动跳转，请点击下方按钮。</p>
+    <a class="button" href="https://github.com/ajie203b/personal-workstation/releases/latest" rel="noopener">前往 Releases 下载</a>
+  </main>
+</body>
 </html>

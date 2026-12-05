@@ -1,1 +1,0 @@
-async function u(r,e,c){const a=new Array(r.length);let n=0,o=!1;const l=async()=>{for(;!o&&n<r.length;){const t=n++;try{a[t]=await c(r[t],t)}catch(s){throw o=!0,s}}},h=Math.min(Math.max(1,Math.floor(e)||1),r.length);return await Promise.all(Array.from({length:h},l)),a}export{u as m};
