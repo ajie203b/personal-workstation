@@ -1,5 +1,13 @@
 # 更新记录
 
+## v4.1.36 · 2026年12月5日
+
+- feat(subscriptions): 优化订阅阅读视图与规则引擎，扩展 WebView 容器与 CSP 媒体支持
+- data: 更新官方模型图表
+- data: 每日更新模型智能排名
+
+安卓版本码为 140。
+
 ## v4.1.35 · 2026年12月4日
 
 - feat(tools): add unified icon grid, isolated subscription container, and Legado rule engine
