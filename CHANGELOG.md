@@ -1,5 +1,11 @@
 # 更新记录
 
+## v4.1.41 · 2026年12月6日
+
+- Improve mobile Kairos workflows and local Markdown editing
+
+安卓版本码为 145。
+
 ## v4.1.40 · 2026年12月6日
 
 - feat(subscriptions,docs,tasks): 订阅源联动文档工作站、规则与HLS播放增强、独立文档实时编辑与置顶优化
