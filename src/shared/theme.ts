@@ -1,10 +1,20 @@
 import { useEffect } from 'react'
 import { flushSync } from 'react-dom'
+import { Capacitor, registerPlugin, SystemBars, SystemBarsStyle } from '@capacitor/core'
 import { useUi, type Theme, type ThemeMode } from '@/stores/ui'
 import { prefersReducedMotion } from '@/lib/motion'
 
 /** 主题三档：跟随系统 / 固定浅色 / 固定深色（system 档实时监听系统切换） */
 const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches
+const appAppearance = registerPlugin<{ setBackground(options: { dark: boolean }): Promise<void> }>('AppAppearance')
+let lastAndroidDark: boolean | undefined
+
+function syncAndroidTheme(dark: boolean) {
+  if (Capacitor.getPlatform() !== 'android' || lastAndroidDark === dark) return
+  lastAndroidDark = dark
+  const style = dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light
+  void Promise.allSettled([appAppearance.setBackground({ dark }), SystemBars.setStyle({ style })])
+}
 
 function resolveTheme(): 'light' | 'dark' {
   const mode = useUi.getState().themeMode
@@ -20,6 +30,7 @@ function apply() {
   const root = document.documentElement
   root.classList.add('theme-transition')
   root.classList.toggle('dark', dark)
+  syncAndroidTheme(dark)
   root.dataset.accent = accent
   delete root.dataset.density
   root.classList.toggle('no-motion', !motion)

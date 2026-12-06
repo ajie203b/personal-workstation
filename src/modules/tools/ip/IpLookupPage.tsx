@@ -251,7 +251,7 @@ export function IpLookupPage() {
     <div className="enter mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4 pb-16 md:px-8 md:pb-12">
       <BackButton text="工具" label="返回工具" onClick={() => navigate('/tools')} className="hidden w-fit md:inline-flex" />
 
-      <header className="flex items-center gap-3">
+      <header className="hidden md:flex md:items-center gap-3">
         <ToolIconTile icon={IconToolIp} size="lg" className="hidden md:grid" />
         <div className="min-w-0">
           <h1 className="hidden text-2xl leading-tight font-bold tracking-tight md:block">IP 纯净度检测</h1>

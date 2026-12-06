@@ -110,6 +110,8 @@ export function splitMdBlocks(md: string): { source: string; complex: boolean }[
   const out: { source: string; complex: boolean }[] = []
   const lossy = (node: RootContent): boolean => {
     if (node.type === 'table' || node.type === 'math' || node.type === 'inlineMath' || node.type === 'html' || node.type === 'definition' || node.type === 'footnoteDefinition' || node.type === 'linkReference' || node.type === 'imageReference' || node.type === 'footnoteReference') return true
+    // The rich parser deliberately rejects file URLs and serializes their labels as escaped text.
+    if (node.type === 'link' && /^file:/i.test(node.url)) return true
     if (node.type === 'image' || (node.type === 'listItem' && 'checked' in node && node.checked != null)) return true
     // The rich editor serializes code using three backticks. Keep longer
     // fences intact when the sample itself contains a closing fence.
@@ -132,7 +134,8 @@ export function splitMdBlocks(md: string): { source: string; complex: boolean }[
       continue
     }
     const source = md.slice(pos.start.offset ?? 0, pos.end.offset ?? md.length)
-    out.push({ source, complex: lossy(node) || /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/.test(source) })
+    const alert = node.type === 'blockquote' && /^>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=[ \t]|\r?$)/m.test(source)
+    out.push({ source, complex: lossy(node) || alert || /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/.test(source) })
   }
   return out
 }

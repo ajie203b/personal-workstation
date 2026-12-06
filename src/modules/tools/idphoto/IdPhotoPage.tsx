@@ -438,9 +438,10 @@ export function IdPhotoPage() {
       <BackButton text="工具" label="返回工具" onClick={() => navigate('/tools')} className="hidden md:inline-flex -mt-1 w-fit" />
 
       <header className="flex items-start gap-3.5">
-        <ToolIconTile icon={IconToolIdPhoto} />
+        <ToolIconTile icon={IconToolIdPhoto} className="hidden md:grid" />
         <div className="min-w-0 flex items-center gap-1.5">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">证件照 / 报名照</h1>
+          <span className="text-xs text-on-surface-2 md:hidden">照片仅在本机处理</span>
           <InfoTip label="证件照本地处理说明">照片不上传。人脸与抠图模型首次下载后缓存在本机，之后可离线使用；定位失败时可手动调整。</InfoTip>
         </div>
       </header>

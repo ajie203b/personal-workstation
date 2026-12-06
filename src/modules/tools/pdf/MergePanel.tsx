@@ -125,6 +125,7 @@ export function MergePanel() {
   const allCounted = items.every((it) => typeof it.pages === 'number')
   const hasError = items.some(item => item.error)
   const totalBytes = items.reduce((sum, it) => sum + it.size, 0)
+  const resultKey = JSON.stringify([items.map(item => item.id), name.trim() || '合并'])
 
   return (
     <Panel title="合并 PDF" desc="多个 PDF 按列表顺序拼成一份，支持拖动手柄、键盘或上下按钮调序。">
@@ -162,17 +163,15 @@ export function MergePanel() {
         </>
       )}
 
-      <Field label="文件名">
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="合并"
-          className={FIELD_INPUT}
-        />
-      </Field>
-
       {items.length < 2 && <p className="text-sm text-on-surface-2">至少添加两份 PDF 才能合并。</p>}
-      <OutputBar make={make} action="合并" disabled={items.length < 2 || !allCounted} />
+      {items.length >= 2 && (
+        <Field label="文件名">
+          <input aria-label="文件名" value={name} onChange={(e) => setName(e.target.value)} placeholder="合并" className={FIELD_INPUT} />
+        </Field>
+      )}
+      <div hidden={items.length < 2}>
+        <OutputBar make={make} action="合并" downloadLabel="合并并保存" disabled={items.length < 2 || !allCounted} resultKey={resultKey} />
+      </div>
     </Panel>
   )
 }

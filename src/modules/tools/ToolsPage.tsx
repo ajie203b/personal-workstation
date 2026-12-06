@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
+  ChevronDown,
   Compass,
+  Ellipsis,
   FolderKanban,
   PictureInPicture2,
   Pin,
@@ -23,6 +25,7 @@ import { isNative, isTauri } from '@/lib/native'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { Sheet } from '@/shared/ui/Sheet'
 import { Button } from '@/shared/ui/Button'
+import { DropdownMenu, DropdownMenuTrigger, MenuContent, MenuItem } from '@/shared/ui/Menu'
 import { TOOL_CATALOG, type ToolEntry } from './toolCatalog'
 import {
   activePinRemainingMs,
@@ -98,6 +101,7 @@ export function ToolsPage() {
   const [query, setQuery] = useState('')
   const [filterKey, setFilterKey] = useState<string>('all')
   const [filterOpen, setFilterOpen] = useState(false)
+  const [rankingOpen, setRankingOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [dragState, setDragState] = useState<ActivePointerDrag | null>(null)
   const [actionItem, setActionItem] = useState<{ item: UnifiedGridItem; index: number } | null>(null)
@@ -390,7 +394,7 @@ export function ToolsPage() {
             <ToolIconTile
               icon={item.tool.icon}
               size="lg"
-              className="size-14 md:size-[60px] rounded-2xl shadow-xs ring-1 ring-inset ring-outline/60"
+              className="size-12 md:size-[60px] rounded-2xl shadow-xs ring-1 ring-inset ring-outline/60"
             />
           ) : (
             <SubscriptionIcon
@@ -398,7 +402,7 @@ export function ToolsPage() {
               icon={item.source.icon}
               kind={item.source.kind}
               size="lg"
-              className="size-14 md:size-[60px] rounded-2xl shadow-xs"
+              className="size-12 md:size-[60px] rounded-2xl shadow-xs"
             />
           )}
 
@@ -422,11 +426,20 @@ export function ToolsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-3.5 md:px-8 pt-3 md:pt-6 pb-24 md:pb-14 flex flex-col gap-5 md:gap-6 enter">
+    <div className="mx-auto w-full max-w-6xl px-4 md:px-8 pt-3 md:pt-6 pb-24 md:pb-14 flex flex-col gap-4 md:gap-6 enter">
       <h1 className="sr-only">工具</h1>
 
       {/* 排行榜独立于目录的分类与排序。 */}
-      <IntelligenceCard />
+      <div>
+        <button type="button" aria-controls="tool-ranking" aria-expanded={rankingOpen} onClick={() => setRankingOpen(open => !open)}
+          className="flex min-h-11 w-full items-center justify-between rounded-xl bg-surface-2 px-3 text-sm font-semibold md:hidden">
+          AI 模型智能排行榜
+          <ChevronDown size={16} className={cn('text-on-surface-2 transition-transform', rankingOpen && 'rotate-180')} aria-hidden />
+        </button>
+        <div id="tool-ranking" className={cn(rankingOpen ? 'mt-2 md:mt-0' : 'hidden md:block')}>
+          <IntelligenceCard />
+        </div>
+      </div>
 
       <section
         aria-labelledby="tool-directory-heading"
@@ -447,7 +460,8 @@ export function ToolsPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="搜索工具或订阅源"
-              className="h-9 w-full rounded-full border border-outline/80 bg-surface-2/80 pl-9 pr-8 text-sm text-on-surface focus:border-primary focus:bg-surface focus:outline-none transition-colors"
+              placeholder="搜索工具或订阅源"
+              className="h-11 md:h-9 w-full rounded-full border border-outline/80 bg-surface-2/80 pl-9 pr-8 text-sm text-on-surface focus:border-primary focus:bg-surface focus:outline-none md:placeholder:text-transparent transition-colors"
             />
             {query && (
               <button
@@ -466,7 +480,7 @@ export function ToolsPage() {
             onClick={() => navigate('/tools/subscriptions/market')}
             title="源聚集地"
             aria-label="源聚集地"
-            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors"
+            className="hidden size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors md:grid"
           >
             <Compass size={17} />
           </button>
@@ -477,7 +491,7 @@ export function ToolsPage() {
             title="分组筛选"
             aria-label="分组筛选"
             className={cn(
-              'grid size-9 shrink-0 place-items-center rounded-full border transition-colors',
+              'grid size-11 md:size-9 shrink-0 place-items-center rounded-full border transition-colors',
               filterKey !== 'all' || filterOpen
                 ? 'border-primary/40 bg-primary-soft text-primary'
                 : 'border-outline/70 bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface',
@@ -491,7 +505,7 @@ export function ToolsPage() {
             onClick={() => setImportOpen(true)}
             title="导入订阅源 / 新建轻应用"
             aria-label="导入订阅源"
-            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors"
+            className="hidden size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors md:grid"
           >
             <Plus size={18} />
           </button>
@@ -501,10 +515,22 @@ export function ToolsPage() {
             onClick={() => navigate('/tools/subscriptions')}
             title="管理订阅源与轻应用"
             aria-label="管理订阅源"
-            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors"
+            className="hidden size-9 shrink-0 place-items-center rounded-full bg-surface-2/80 text-on-surface-2 hover:bg-surface-3 hover:text-on-surface border border-outline/70 transition-colors md:grid"
           >
             <Settings size={17} />
           </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="更多工具操作" className="grid size-11 shrink-0 place-items-center rounded-full border border-outline/70 bg-surface-2/80 text-on-surface-2 md:hidden">
+                <Ellipsis size={19} aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <MenuContent>
+              <MenuItem onSelect={() => navigate('/tools/subscriptions/market')}><Compass size={17} aria-hidden />源聚集地</MenuItem>
+              <MenuItem onSelect={() => setImportOpen(true)}><Plus size={17} aria-hidden />导入订阅源 / 新建轻应用</MenuItem>
+              <MenuItem onSelect={() => navigate('/tools/subscriptions')}><Settings size={17} aria-hidden />管理订阅源与轻应用</MenuItem>
+            </MenuContent>
+          </DropdownMenu>
         </div>
 
         {filterOpen && (
@@ -533,7 +559,7 @@ export function ToolsPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8 gap-x-1.5 gap-y-2 md:gap-x-3 md:gap-y-3">
+        <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8 gap-x-2.5 gap-y-3 md:gap-x-3">
           {visibleItems.map((item, idx) => renderTile(item, idx))}
         </div>
 

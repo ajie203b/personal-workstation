@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
+  Check,
+  ChevronDown,
   Combine,
   FileImage,
   FileStack,
@@ -15,6 +18,7 @@ import { IconToolPdf } from '@/shared/icons'
 import { ToolIconTile } from '@/shared/ui/ToolIconTile'
 import { InfoTip } from '@/shared/ui/InfoTip'
 import { BackButton } from '@/shared/ui/BackButton'
+import { Button } from '@/shared/ui/Button'
 import { Skeleton } from '@/shared/ui/Skeleton'
 import type { SegmentOption } from '@/shared/ui/Segmented'
 import { cn } from '@/lib/cn'
@@ -138,47 +142,72 @@ export function PdfToolPage() {
       <BackButton text="工具" label="返回工具" onClick={() => navigate('/tools')} className="hidden md:inline-flex -mt-1 w-fit" />
 
       <header className="flex items-center md:items-start gap-3 md:gap-3.5">
-        <ToolIconTile icon={IconToolPdf} className="max-md:size-10 max-md:rounded-sm" />
+        <ToolIconTile icon={IconToolPdf} className="hidden md:grid" />
         <div className="min-w-0 flex items-center gap-1.5">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">PDF 工具箱</h1>
+          <span className="text-xs text-on-surface-2 md:hidden">文件仅在本机处理</span>
           <InfoTip label="PDF 本地处理说明">全程本地处理，文件不出设备。</InfoTip>
         </div>
       </header>
 
-      <div className="relative rounded-md md:rounded-md">
-        <div
-          ref={tablistRef}
-          role="tablist"
-          aria-label="PDF 工具"
-          onScroll={updateScrollFade}
-          className="flex gap-1 overflow-x-auto rounded-md md:rounded-md bg-surface-3/75 ring-1 ring-inset ring-outline/80 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {TABS.map(item => <button key={item.value} type="button" role="tab" aria-selected={tab === item.value} tabIndex={tab === item.value ? 0 : -1}
-            aria-controls="pdf-tool-panel" id={`pdf-tool-${item.value}`}
-            onClick={() => setParams({ tool: item.value }, { replace: true })}
-            onKeyDown={e => {
-              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
-              e.preventDefault()
-              const index = TABS.findIndex(t => t.value === item.value)
-              const next = e.key === 'Home' ? TABS[0] : e.key === 'End' ? TABS[TABS.length - 1] : TABS[(index + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length]
-              setParams({ tool: next.value }, { replace: true })
-              document.getElementById(`pdf-tool-${next.value}`)?.focus()
-            }}
-            className={cn(
-              'flex flex-1 shrink-0 items-center justify-center gap-1.5 min-h-9 md:min-h-10 px-2.5 md:px-3 rounded-sm md:rounded-md text-xs whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow]',
-              tab === item.value
-                ? 'bg-surface text-primary font-semibold shadow-[0_2px_8px_-3px_rgba(15,23,42,0.18),0_0_0_1px_var(--outline)]'
-                : 'text-on-surface-2 hover:text-on-surface hover:bg-surface/60',
-            )}>
-            {item.icon && <item.icon size={16} aria-hidden />}<span>{item.label}</span>
-          </button>)}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="relative min-w-0 flex-1 rounded-md">
+          <div
+            ref={tablistRef}
+            role="tablist"
+            aria-label="PDF 工具"
+            onScroll={updateScrollFade}
+            className="flex gap-1 overflow-x-auto rounded-md md:rounded-md bg-surface-3/75 ring-1 ring-inset ring-outline/80 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {TABS.map(item => <button key={item.value} type="button" role="tab" aria-selected={tab === item.value} tabIndex={tab === item.value ? 0 : -1}
+              aria-controls="pdf-tool-panel" id={`pdf-tool-${item.value}`}
+              onClick={() => setParams({ tool: item.value }, { replace: true })}
+              onKeyDown={e => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+                e.preventDefault()
+                const index = TABS.findIndex(t => t.value === item.value)
+                const next = e.key === 'Home' ? TABS[0] : e.key === 'End' ? TABS[TABS.length - 1] : TABS[(index + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length]
+                setParams({ tool: next.value }, { replace: true })
+                document.getElementById(`pdf-tool-${next.value}`)?.focus()
+              }}
+              className={cn(
+                'flex flex-1 shrink-0 items-center justify-center gap-1.5 min-h-9 md:min-h-10 px-2.5 md:px-3 rounded-sm md:rounded-md text-xs whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow]',
+                tab === item.value
+                  ? 'bg-surface text-primary font-semibold shadow-[0_2px_8px_-3px_rgba(15,23,42,0.18),0_0_0_1px_var(--outline)]'
+                  : 'text-on-surface-2 hover:text-on-surface hover:bg-surface/60',
+              )}>
+              {item.icon && <item.icon size={16} aria-hidden />}<span>{item.label}</span>
+            </button>)}
+          </div>
+          {scrollFade.left && (
+            <span aria-hidden className="md:hidden pointer-events-none absolute left-0 inset-y-1 w-6 rounded-l-md bg-gradient-to-r from-surface-3/90 to-transparent" />
+          )}
+          {scrollFade.right && (
+            <span aria-hidden className="md:hidden pointer-events-none absolute right-0 inset-y-1 w-6 rounded-r-md bg-gradient-to-l from-surface-3/90 to-transparent" />
+          )}
         </div>
-        {scrollFade.left && (
-          <span aria-hidden className="md:hidden pointer-events-none absolute left-0 inset-y-1 w-6 rounded-l-md bg-gradient-to-r from-surface-3/90 to-transparent" />
-        )}
-        {scrollFade.right && (
-          <span aria-hidden className="md:hidden pointer-events-none absolute right-0 inset-y-1 w-6 rounded-r-md bg-gradient-to-l from-surface-3/90 to-transparent" />
-        )}
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <Button size="sm" variant="outline" className="h-11 shrink-0 whitespace-nowrap px-2.5">
+              全部工具 <ChevronDown size={14} aria-hidden />
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={12}
+              className="select-menu pop z-50 min-w-40 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-1">
+              <DropdownMenu.RadioGroup value={tab} onValueChange={value => setParams({ tool: value }, { replace: true })}>
+                {TABS.map(item => (
+                  <DropdownMenu.RadioItem key={item.value} value={item.value}
+                    className="flex min-h-11 items-center gap-2 px-3 rounded-sm text-sm cursor-pointer outline-none data-[state=checked]:text-primary data-[highlighted]:bg-surface-3">
+                    {item.icon && <item.icon size={16} aria-hidden />}
+                    {item.label}
+                    <DropdownMenu.ItemIndicator className="ml-auto"><Check size={14} aria-hidden /></DropdownMenu.ItemIndicator>
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </div>
 
       <PdfHandoffContext.Provider value={handoffValue}>

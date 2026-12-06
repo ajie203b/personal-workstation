@@ -517,7 +517,7 @@ export function NjustReportPage() {
     <div className="mx-auto w-full max-w-6xl px-4 md:px-8 pt-4 pb-24 md:pb-14 flex flex-col gap-4">
       <BackButton text="工具" label="返回工具" onClick={() => navigate('/tools')} className="hidden md:inline-flex -mt-1 w-fit" />
       <header className="flex items-start gap-3.5">
-        <ToolIconTile icon={IconToolReport} />
+        <ToolIconTile icon={IconToolReport} className="hidden md:grid" />
         <div className="min-w-0 flex-1">
           <h1 className="hidden md:block text-2xl font-bold tracking-[-0.02em] leading-7">NJUST 报告排版</h1>
           <div className="flex items-center gap-1 mt-0.5">

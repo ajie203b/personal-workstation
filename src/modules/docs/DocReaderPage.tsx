@@ -467,9 +467,9 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
       data-pdf-theme={doc.kind === 'pdf' ? settings.theme : undefined}
       style={{
         viewTransitionName: MORPH_NAME,
-        paddingTop: 'env(safe-area-inset-top, 0px)',
-        paddingLeft: 'env(safe-area-inset-left, 0px)',
-        paddingRight: 'env(safe-area-inset-right, 0px)',
+        paddingTop: 'var(--safe-top)',
+        paddingLeft: 'var(--safe-left)',
+        paddingRight: 'var(--safe-right)',
       }}
     >
       <ReaderToolbar

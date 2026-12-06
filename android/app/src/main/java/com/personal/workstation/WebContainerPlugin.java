@@ -5,9 +5,14 @@ import android.app.Dialog;
 import android.app.DownloadManager;
 import android.os.Environment;
 import android.webkit.URLUtil;
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +22,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
@@ -24,14 +30,20 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.widget.TooltipCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -211,18 +223,27 @@ public class WebContainerPlugin extends Plugin {
         titleView = null;
     }
 
-    private Button makeBarButton(String label, int textColor) {
-        Button btn = new Button(getContext(), null, android.R.attr.borderlessButtonStyle);
-        btn.setText(label);
-        btn.setTextColor(textColor);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        btn.setAllCaps(false);
-        btn.setMinWidth(0);
-        btn.setMinimumWidth(0);
-        int padH = Math.round(TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, 10, getContext().getResources().getDisplayMetrics()));
-        btn.setPadding(padH, 0, padH, 0);
-        return btn;
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, value, getContext().getResources().getDisplayMetrics()));
+    }
+
+    private ImageButton makeBarButton(Context context, int icon, String label, int color) {
+        ImageButton button = new ImageButton(context);
+        int rgb = color & 0x00ffffff;
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000 | rgb), null, mask));
+        button.setImageResource(icon);
+        button.setImageTintList(new ColorStateList(
+            new int[][] {new int[] {-android.R.attr.state_enabled}, new int[0]},
+            new int[] {0x66000000 | rgb, color}));
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setPadding(0, 0, 0, 0);
+        button.setContentDescription(label);
+        TooltipCompat.setTooltipText(button, label);
+        return button;
     }
 
     @PluginMethod
@@ -245,60 +266,58 @@ public class WebContainerPlugin extends Plugin {
             }
             dismissDialog();
 
-            boolean night = (getContext().getResources().getConfiguration().uiMode
+            boolean systemNight = (getContext().getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-            int bgColor = night ? Color.parseColor("#181A1F") : Color.parseColor("#F8F9FB");
-            int barColor = night ? Color.parseColor("#20232A") : Color.WHITE;
+            boolean night = Boolean.TRUE.equals(call.getBoolean("dark", systemNight));
+            int barColor = getContext().getColor(night ? R.color.app_canvas_dark : R.color.app_canvas_light);
             int fgColor = night ? Color.parseColor("#F1F5F9") : Color.parseColor("#0F172A");
 
-            Dialog d = new Dialog(getActivity(), android.R.style.Theme_DeviceDefault_NoActionBar);
+            Dialog d = new Dialog(getActivity(), night ? android.R.style.Theme_DeviceDefault_NoActionBar
+                : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
             dialog = d;
             currentUrl = url;
 
             LinearLayout root = new LinearLayout(getActivity());
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setBackgroundColor(bgColor);
+            root.setBackgroundColor(barColor);
 
             LinearLayout bar = new LinearLayout(getActivity());
             bar.setOrientation(LinearLayout.HORIZONTAL);
             bar.setGravity(Gravity.CENTER_VERTICAL);
             bar.setBackgroundColor(barColor);
-            int barHeight = Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 48, getContext().getResources().getDisplayMetrics()));
+            bar.setMinimumHeight(dp(56));
+            bar.setPaddingRelative(dp(4), dp(4), dp(4), dp(4));
+            int touchSize = dp(48);
 
-            Button backBtn = makeBarButton("‹", fgColor);
-            Button fwdBtn = makeBarButton("›", fgColor);
-            Button reloadBtn = makeBarButton("↻", fgColor);
-            Button moreBtn = makeBarButton("⋯", fgColor);
-            Button closeBtn = makeBarButton("关闭", fgColor);
+            Context chromeContext = d.getContext();
+            ImageButton closeBtn = makeBarButton(chromeContext, R.drawable.ic_web_close, "关闭网页", fgColor);
+            ImageButton backBtn = makeBarButton(chromeContext, R.drawable.ic_web_back, "后退", fgColor);
+            ImageButton reloadBtn = makeBarButton(chromeContext, R.drawable.ic_web_refresh, "刷新", fgColor);
+            ImageButton moreBtn = makeBarButton(chromeContext, R.drawable.ic_web_more, "更多网页操作", fgColor);
+            backBtn.setEnabled(false);
 
-            TextView title = new TextView(getActivity());
+            TextView title = new TextView(chromeContext);
             title.setText(initialTitle);
             title.setTextColor(fgColor);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            title.setSingleLine(true);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             titleView = title;
 
-            bar.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
-            backBtn.setContentDescription("后退");
-            fwdBtn.setContentDescription("前进");
-            reloadBtn.setContentDescription("刷新");
-            moreBtn.setContentDescription("更多");
-            bar.addView(backBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
-            bar.addView(fwdBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
-            bar.addView(reloadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
+            bar.addView(closeBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
+            bar.addView(backBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
             LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            titleLp.setMargins(8, 0, 8, 0);
+            titleLp.setMargins(dp(6), 0, dp(6), 0);
             bar.addView(title, titleLp);
-            bar.addView(moreBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeight));
+            bar.addView(reloadBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
+            bar.addView(moreBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
 
             ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-                int top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
-                int bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.ime()).bottom;
-                bar.setPadding(0, top, 0, 0);
-                root.setPadding(0, 0, 0, bottom);
-                return insets;
+                int barsAndCutout = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+                Insets safe = insets.getInsets(barsAndCutout | WindowInsetsCompat.Type.ime());
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return new WindowInsetsCompat.Builder(insets).setInsets(barsAndCutout, Insets.NONE).build();
             });
 
             WebView wv = new WebView(getActivity());
@@ -321,8 +340,7 @@ public class WebContainerPlugin extends Plugin {
             progressBar.setProgress(10);
             progressBar.getProgressDrawable().setColorFilter(
                 Color.parseColor("#2C55B8"), android.graphics.PorterDuff.Mode.SRC_IN);
-            int progHeight = Math.max(4, Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 2.5f, getContext().getResources().getDisplayMetrics())));
+            int progHeight = Math.max(4, dp(2.5f));
 
             wv.setWebChromeClient(new WebChromeClient() {
                 @Override
@@ -381,7 +399,13 @@ public class WebContainerPlugin extends Plugin {
                 }
 
                 @Override
+                public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                    backBtn.setEnabled(view.canGoBack());
+                }
+
+                @Override
                 public void onPageFinished(WebView view, String finishedUrl) {
+                    backBtn.setEnabled(view.canGoBack());
                     currentUrl = finishedUrl;
                     JSObject nav = new JSObject();
                     nav.put("url", finishedUrl);
@@ -428,29 +452,32 @@ public class WebContainerPlugin extends Plugin {
             backBtn.setOnClickListener(v -> {
                 if (wv.canGoBack()) wv.goBack();
             });
-            fwdBtn.setOnClickListener(v -> {
-                if (wv.canGoForward()) wv.goForward();
-            });
             reloadBtn.setOnClickListener(v -> wv.reload());
             closeBtn.setOnClickListener(v -> dismissDialog());
             moreBtn.setOnClickListener(v -> {
-                String[] options = {"用系统浏览器打开", "清除订阅源容器 Cookie 与缓存"};
-                new AlertDialog.Builder(getActivity())
-                    .setItems(options, (dlg, which) -> {
-                        if (which == 0 && isSafeHttpUrl(currentUrl)) {
-                            try {
-                                getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)));
-                            } catch (RuntimeException ignored) {
-                                Toast.makeText(getContext(), "无法打开系统浏览器", Toast.LENGTH_SHORT).show();
-                            }
-                        } else if (which == 1) {
-                            CookieManager.getInstance().removeAllCookies(null);
-                            CookieManager.getInstance().flush();
-                            wv.clearCache(true);
-                            Toast.makeText(getContext(), "已清理容器 Cookie 与缓存", Toast.LENGTH_SHORT).show();
+                PopupMenu menu = new PopupMenu(chromeContext, moreBtn, Gravity.END);
+                menu.getMenu().add("前进").setEnabled(wv.canGoForward()).setOnMenuItemClickListener(item -> {
+                    if (wv.canGoForward()) wv.goForward();
+                    return true;
+                });
+                menu.getMenu().add("用系统浏览器打开").setOnMenuItemClickListener(item -> {
+                    if (isSafeHttpUrl(currentUrl)) {
+                        try {
+                            getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)));
+                        } catch (RuntimeException ignored) {
+                            Toast.makeText(getContext(), "无法打开系统浏览器", Toast.LENGTH_SHORT).show();
                         }
-                    })
-                    .show();
+                    }
+                    return true;
+                });
+                menu.getMenu().add("清除订阅源容器 Cookie 与缓存").setOnMenuItemClickListener(item -> {
+                    CookieManager.getInstance().removeAllCookies(null);
+                    CookieManager.getInstance().flush();
+                    wv.clearCache(true);
+                    Toast.makeText(getContext(), "已清理容器 Cookie 与缓存", Toast.LENGTH_SHORT).show();
+                    return true;
+                });
+                menu.show();
             });
 
             root.addView(bar, new LinearLayout.LayoutParams(
@@ -484,10 +511,20 @@ public class WebContainerPlugin extends Plugin {
                 notifyListeners("closed", new JSObject());
             });
 
+            Window window = d.getWindow();
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false);
+                window.setStatusBarColor(Color.TRANSPARENT);
+                window.setNavigationBarColor(Color.TRANSPARENT);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
             d.show();
-            if (d.getWindow() != null) {
-                d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-                d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            if (window != null) {
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, root);
+                controller.setAppearanceLightStatusBars(!night);
+                controller.setAppearanceLightNavigationBars(!night);
+                ViewCompat.requestApplyInsets(root);
             }
             wv.loadUrl(url);
             call.resolve();

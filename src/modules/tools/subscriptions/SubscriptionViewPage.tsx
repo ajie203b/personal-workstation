@@ -168,9 +168,10 @@ export function SubscriptionViewPage() {
     if (!q) return indexed
     return indexed.filter(({ cat }) => cat.name.toLowerCase().includes(q))
   }, [categories, categoryFilter])
-  const visibleCategories = categoriesExpanded || categoryFilter.trim()
-    ? filteredCategories
-    : filteredCategories.slice(0, 14)
+  const visibleCategories = categoriesExpanded ? filteredCategories : filteredCategories.slice(0, 14)
+  if (!categoriesExpanded && activeCategoryIdx >= 14 && activeCategory) {
+    visibleCategories.unshift({ cat: activeCategory, idx: activeCategoryIdx })
+  }
 
   const topBusy = containerLoading || detaching || loadingFeed
   const topProg = useSmoothProgress(topBusy, loadingFeed ? feedStage : undefined)
@@ -1052,8 +1053,8 @@ export function SubscriptionViewPage() {
   }
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-canvas">
-      <TopProgressLine active={topProg.visible} progress={topProg.progress} label="页面加载进度" />
+    <div className="relative flex h-full min-h-0 flex-col bg-canvas pb-[var(--safe-bottom)] pl-[var(--safe-left)] pr-[var(--safe-right)]">
+      <TopProgressLine active={topProg.visible} progress={topProg.progress} label="页面加载进度" className="top-[var(--safe-top)]" />
       <SubscriptionBrowserBar
         title={detail ? activeArticle.title : source.name}
         address={displayedUrl || source.url}
@@ -1071,10 +1072,10 @@ export function SubscriptionViewPage() {
             aria-label="保存到文档工作站"
             title="将当前小说、文章、图片或视频保存到文档工作站"
             onClick={() => void openSaveDialog()}
-            className="shrink-0"
+            className="shrink-0 max-md:size-10 max-md:px-0"
           >
             {capturingTrigger ? <Loader2 size={15} className="animate-spin" /> : <BookmarkPlus size={15} />}
-            <span className="hidden sm:inline">存到文档</span>
+            <span className="hidden md:inline">存到文档</span>
           </Button>
         }
         menuOpen={menuOpen}
@@ -1182,13 +1183,13 @@ export function SubscriptionViewPage() {
           </div>
         )
       ) : (
-        <div hidden={Boolean(detail)} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 md:px-6">
+        <div hidden={Boolean(detail)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-6">
           <div className="mx-auto max-w-3xl flex flex-col gap-3">
             {(sourceExt.searchUrl || sourceExt.loginUi.length > 0) && (
               <div className="flex flex-wrap items-center gap-2">
                 {sourceExt.searchUrl && (
                   <form
-                    className="flex flex-1 min-w-48 items-center gap-1.5"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 md:min-w-48"
                     onSubmit={(e) => {
                       e.preventDefault()
                       const q = searchInput.trim()
@@ -1198,14 +1199,16 @@ export function SubscriptionViewPage() {
                       setArticles([])
                     }}
                   >
-                    <div className="relative flex-1">
+                    <div className="relative min-w-0 flex-1">
                       <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-2" />
                       <input
                         type="text"
+                        aria-label="搜索此源"
+                        enterKeyHint="search"
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
-                        placeholder={`在「${source.name}」中搜索…`}
-                        className="w-full h-9 pl-8 pr-7 rounded-md border border-outline bg-surface text-xs text-on-surface outline-none focus:border-primary/60"
+                        placeholder="搜索书名或文章…"
+                        className="h-11 w-full pl-8 pr-7 rounded-md border border-outline bg-surface text-sm md:h-9 md:text-xs text-on-surface outline-none focus:border-primary/60"
                       />
                       {searchInput && (
                         <button
@@ -1225,15 +1228,16 @@ export function SubscriptionViewPage() {
                         </button>
                       )}
                     </div>
-                    <Button size="sm" variant="outline" type="submit" disabled={!searchInput.trim() || loadingFeed}>
-                      搜索
+                    <Button size="sm" variant="outline" type="submit" aria-label="搜索" disabled={!searchInput.trim() || loadingFeed} className="max-md:size-11 max-md:px-0">
+                      <Search size={16} className="md:hidden" aria-hidden />
+                      <span className="hidden md:inline">搜索</span>
                     </Button>
                   </form>
                 )}
                 {sourceExt.loginUi.length > 0 && (
-                  <Button size="sm" variant="outline" onClick={() => setSourceSettingsOpen(true)}>
-                    <SlidersHorizontal size={14} />
-                    源设置 / 切线路
+                  <Button size="sm" variant="outline" aria-label="源设置 / 切线路" onClick={() => setSourceSettingsOpen(true)} className="max-md:size-11 max-md:px-0">
+                    <SlidersHorizontal size={16} aria-hidden />
+                    <span className="hidden md:inline">源设置 / 切线路</span>
                   </Button>
                 )}
               </div>
@@ -1259,46 +1263,56 @@ export function SubscriptionViewPage() {
 
             {categories.length > 0 && !activeSearchQuery && (
               <div className="flex flex-col gap-2">
-                {categories.length > 14 && categoriesExpanded && (
+                {categoriesExpanded && (
                   <input
                     type="text"
+                    aria-label="筛选分类"
                     value={categoryFilter}
                     onChange={(e) => setCategoryFilter(e.target.value)}
                     placeholder={`筛选 ${categories.length} 个分类…`}
                     className="h-8 px-2.5 rounded-md border border-outline bg-surface text-xs text-on-surface outline-none focus:border-primary/60"
                   />
                 )}
-                <div className={cn('flex flex-wrap items-center gap-1.5', categoriesExpanded && categories.length > 24 && 'max-h-56 overflow-y-auto pr-1')}>
-                  {visibleCategories.map(({ cat, idx }) => (
+                <div className={cn('flex min-w-0 items-center gap-1.5 md:flex-wrap', categoriesExpanded && 'flex-wrap', categoriesExpanded && categories.length > 24 && 'md:max-h-56 md:overflow-y-auto md:pr-1')}>
+                  <div role="group" aria-label="书源分类" className={cn(
+                    'flex min-w-0 gap-1.5 md:contents',
+                    categoriesExpanded ? 'max-md:w-full max-md:max-h-44 max-md:flex-wrap max-md:overflow-y-auto' : 'max-md:flex-1 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden',
+                  )}>
+                    {visibleCategories.map(({ cat, idx }) => (
+                      <button
+                        key={`${cat.name}-${idx}`}
+                        type="button"
+                        aria-pressed={idx === activeCategoryIdx}
+                        onClick={() => {
+                          setActiveCategoryIdx(idx)
+                          setPageNum(1)
+                          setArticles([])
+                        }}
+                        className={cn(
+                          'shrink-0 max-md:min-h-10 max-md:max-w-[70vw] truncate rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
+                          idx === activeCategoryIdx
+                            ? 'bg-primary text-on-primary'
+                            : 'bg-surface-2 text-on-surface-2 hover:text-on-surface',
+                        )}
+                      >
+                        {cat.name}
+                      </button>
+                    ))}
+                  </div>
+                  {categories.length > 4 && (
                     <button
-                      key={`${cat.name}-${idx}`}
                       type="button"
-                      onClick={() => {
-                        setActiveCategoryIdx(idx)
-                        setPageNum(1)
-                        setArticles([])
-                      }}
-                      className={cn(
-                        'rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
-                        idx === activeCategoryIdx
-                          ? 'bg-primary text-on-primary'
-                          : 'bg-surface-2 text-on-surface-2 hover:text-on-surface',
-                      )}
-                    >
-                      {cat.name}
-                    </button>
-                  ))}
-                  {categories.length > 14 && (
-                    <button
-                      type="button"
+                      aria-label={categoriesExpanded ? '收起分类' : `全部 ${categories.length} 个分类`}
+                      aria-expanded={categoriesExpanded}
                       onClick={() => {
                         setCategoriesExpanded((v) => !v)
                         if (categoriesExpanded) setCategoryFilter('')
                       }}
-                      className="inline-flex items-center gap-1 rounded-full border border-outline bg-surface px-2.5 py-1 text-xs text-on-surface-2 hover:text-primary cursor-pointer"
+                      className={cn('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-outline bg-surface px-2.5 py-1 text-xs text-on-surface-2 hover:text-primary cursor-pointer max-md:min-h-10', categories.length <= 14 && 'md:hidden')}
                     >
                       {categoriesExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                      {categoriesExpanded ? '收起分类' : `全部 ${categories.length} 个分类`}
+                      <span className="md:hidden">{categoriesExpanded ? '收起' : `分类 ${categories.length}`}</span>
+                      <span className="hidden md:inline">{categoriesExpanded ? '收起分类' : `全部 ${categories.length} 个分类`}</span>
                     </button>
                   )}
                 </div>
@@ -1351,7 +1365,7 @@ export function SubscriptionViewPage() {
                     <button
                       type="button"
                       onClick={() => openArticleDetail(!autoReader && source.rules?.toc ? { ...art, bookStage: 'book' } : art)}
-                      className="flex flex-1 min-w-0 items-start gap-3 px-4 py-3 text-left cursor-pointer"
+                      className="flex flex-1 min-w-0 items-start gap-2.5 px-3 py-3 text-left cursor-pointer md:gap-3 md:px-4"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-medium text-on-surface leading-snug line-clamp-2">{art.title}</div>
@@ -1367,7 +1381,7 @@ export function SubscriptionViewPage() {
                           src={art.image}
                           referer={source.url}
                           headers={resolvedHeaders}
-                          className="size-16 shrink-0 rounded-lg object-cover bg-surface-2"
+                          className="size-12 md:size-16 shrink-0 rounded-lg object-cover bg-surface-2"
                         />
                       )}
                     </button>

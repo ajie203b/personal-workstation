@@ -13,7 +13,7 @@ export function ToastHost() {
   if (!toast) return null
   return (
     <div className={cn('fixed z-[60] inset-x-0 px-4 flex justify-center lg:justify-end lg:right-5 lg:left-auto pointer-events-none lg:max-w-sm lg:bottom-6',
-      focusActive ? 'bottom-[calc(8.25rem+3.5rem+12px+env(safe-area-inset-bottom))]' : 'bottom-[calc(4.25rem+3.5rem+12px+env(safe-area-inset-bottom))]')}>
+      focusActive ? 'bottom-[calc(8.25rem+3.5rem+12px+var(--safe-bottom))]' : 'bottom-[calc(4.25rem+3.5rem+12px+var(--safe-bottom))]')}>
       <ToastCard key={toast.id} toast={toast} onDismiss={() => dismissToast(toast.id)} />
     </div>
   )

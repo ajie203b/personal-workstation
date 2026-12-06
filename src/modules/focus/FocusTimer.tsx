@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { CloudRain, Coffee, RotateCcw, Target, Timer, Volume2, VolumeX } from 'lucide-react'
+import { ChevronDown, ChevronUp, CloudRain, Coffee, RotateCcw, Target, Timer, Volume2, VolumeX } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { db } from '@/db/db'
 import type { Task } from '@/db/db'
@@ -170,6 +170,7 @@ function CountdownDisplay({
 
 /** 番茄钟：按墙上时钟计时（跨刷新/后台继续跑）+ 可选专注时长 + 会话落库（可绑定任务） */
 export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
+  const [mobileExpanded, setMobileExpanded] = useState(false)
   const [store, setStore] = useState<TimerStore>(loadStore)
   const [soundOn, setSoundOn] = useState<boolean>(isFocusSoundEnabled)
   const [noisePrefs, setNoisePrefs] = useState(loadAmbientNoisePrefs)
@@ -325,8 +326,33 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
     setFocusSoundEnabled(next)
   }
 
-  return (
-    <div className="card p-4 md:p-5 flex flex-col items-center gap-3 md:gap-4 relative">
+  const idle = !store.running && store.phase === 'work' && store.left === storeSeconds(store)
+  const compact = idle && !mobileExpanded
+
+  return <>
+    {compact && (
+      <div className="card flex min-h-[68px] items-center gap-2 px-2.5 md:hidden">
+        <button type="button" aria-label="展开专注设置" aria-controls="focus-controls" aria-expanded={false}
+          onClick={() => setMobileExpanded(true)} className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 text-left">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-primary"><Timer size={17} aria-hidden /></span>
+          <span className="truncate text-sm font-semibold">专注</span>
+          <ChevronDown size={14} className="shrink-0 text-on-surface-2" aria-hidden />
+        </button>
+        <SelectMenu ariaLabel="专注时长快选" title="专注时长" value={String(store.workMin)} options={WORK_SEG_OPTIONS}
+          display={String(store.workMin).padStart(2, '0') + ':00'} onChange={(value) => pickMinutes(Number(value))}
+          triggerClassName="h-11 min-w-[72px] shrink-0 px-2 tabular-nums" />
+        <button type="button" onClick={toggle} className="btn-primary-glow flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-primary-action px-3 text-sm font-semibold text-on-primary-action">
+          <PlayPauseIcon playing={false} size={19} />开始专注
+        </button>
+      </div>
+    )}
+    <div id="focus-controls" className={cn('card p-4 md:p-5 flex flex-col items-center gap-3 md:gap-4 relative', compact ? 'max-md:hidden' : 'max-md:motion-safe:animate-[fade-in_180ms_ease-out]')}>
+      {idle && mobileExpanded && (
+        <button type="button" aria-label="收起专注设置" aria-controls="focus-controls" aria-expanded={true}
+          onClick={() => setMobileExpanded(false)} className="absolute left-2 top-1.5 grid size-11 place-items-center rounded-lg text-on-surface-2 md:hidden">
+          <ChevronUp size={17} aria-hidden />
+        </button>
+      )}
       <button
         type="button"
         onClick={toggleSound}
@@ -491,7 +517,7 @@ export function FocusTimer({ initialTaskId }: { initialTaskId?: string }) {
         </div>
       </Dialog>
     </div>
-  )
+  </>
 }
 
 /** 绑定任务：初值来自深链或本机记忆，切换即写回本机 */

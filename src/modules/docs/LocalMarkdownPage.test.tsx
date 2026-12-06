@@ -16,7 +16,7 @@ const { read, list, pick, write, adjacent, setLinked, openLinked, openWith, isMa
 vi.mock('@/lib/native', () => ({ isTauri: () => true, isMainWindow: () => isMainWindowMock() }))
 vi.mock('@/shared/theme', () => ({ useThemeEffect: () => {} }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }))
-vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, openWith, navigate: adjacent, linkedFolders: async () => [], setLinked, openLinked } }))
+vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, openWith, navigate: adjacent, isLinked: async () => false, setLinked, openLinked } }))
 import { LinkedLocalFolder } from './LinkedLocalFolder'
 import { LocalMarkdownPage } from './LocalMarkdownPage'
 

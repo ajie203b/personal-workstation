@@ -540,9 +540,9 @@ export function MdEditorPage() {
       ref={editorPageRef}
       className="h-full max-md:max-h-[var(--editor-viewport-height,100%)] flex flex-col bg-surface"
       style={{
-        paddingTop: 'env(safe-area-inset-top, 0px)',
-        paddingLeft: 'env(safe-area-inset-left, 0px)',
-        paddingRight: 'env(safe-area-inset-right, 0px)',
+        paddingTop: 'var(--safe-top)',
+        paddingLeft: 'var(--safe-left)',
+        paddingRight: 'var(--safe-right)',
       }}
     >
       {/* 顶栏 */}

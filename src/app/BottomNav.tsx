@@ -39,7 +39,7 @@ export function BottomNav({ todayCount }: { todayCount: number }) {
               onClick={() => { if (item.path !== section) haptic('selection') }}
               className={({ isActive }) =>
                 cn(
-                  'mobile-tab-link relative flex min-w-0 h-[50px] flex-col items-center justify-center gap-[2px] rounded-full select-none',
+                  'mobile-tab-link relative flex min-w-0 h-11 flex-col items-center justify-center gap-[2px] rounded-full select-none',
                   isActive ? 'text-primary' : 'text-on-surface-2',
                 )
               }
@@ -50,7 +50,7 @@ export function BottomNav({ todayCount }: { todayCount: number }) {
                     <item.icon size={19} strokeWidth={isActive ? 2.1 : 1.8} aria-hidden />
                     {item.path === '/tasks' && <NavBadge value={todayCount} />}
                   </span>
-                  <span className={cn('text-xs leading-none tracking-[0.01em]', isActive ? 'font-semibold' : 'font-medium')}>
+                  <span className={cn('text-xs leading-none', isActive ? 'font-semibold' : 'font-medium')}>
                     {item.path === '/docs' ? '文档' : item.path === '/tasks' ? '任务' : item.label}
                   </span>
                 </>

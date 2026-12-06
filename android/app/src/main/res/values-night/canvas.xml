@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_canvas">@color/app_canvas_dark</color>
+</resources>

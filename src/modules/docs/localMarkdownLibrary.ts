@@ -61,7 +61,7 @@ export async function linkLocalMarkdown(path: string, markdown: string, create =
     const link = map?.[path]
     const linked = link ? await db.docs.get(typeof link === 'string' ? link : link.id) : undefined
     const existing = linked?.deletedAt ? undefined : linked
-    if (await linkedDirectory(path)) {
+    if (await localMarkdown.isLinked(path)) {
       if (existing) return existing
       const hash = mdContentHash('local-position', path)
       if (create && link !== hash) await remember(path, hash)

@@ -84,7 +84,7 @@ export function HtmlPreview({ source, title }: { source: string; title: string }
 export function HtmlOriginalPage({ source, title, onBack, onRead }: {
   source: string; title: string; onBack: () => void; onRead?: () => void
 }) {
-  return <section className="flex h-full min-h-0 flex-col bg-surface pt-[env(safe-area-inset-top)]">
+  return <section className="flex h-full min-h-0 flex-col bg-surface pt-[var(--safe-top)]">
     <header className="flex shrink-0 items-center gap-2 border-b border-outline px-3 py-2">
       <button type="button" aria-label="返回文档库" onClick={onBack} className="chrome-button grid size-10 place-items-center rounded-lg"><ArrowLeft size={18} /></button>
       <h1 className="min-w-0 flex-1 truncate font-semibold">{title}</h1>

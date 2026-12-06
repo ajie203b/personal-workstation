@@ -94,7 +94,7 @@ export function TaskItem({ task, focused, overlay, flip, tabIndex }: Props) {
           </p>
           {/* 只设了开始时间的任务没有截止/标签，以前整行都不渲染，连「未来任务」都看不见 */}
           {(task.priority < 3 || due || task.tags.length > 0 || task.repeat || task.docRef || task.status === 'doing' || future) && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-1.5 text-ui-caption">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-ui-caption max-md:leading-4 max-md:[&_svg]:size-[13.5px] md:gap-x-2.5 md:gap-y-1.5">
               {task.priority < 3 && (
                 <span className="inline-flex items-center gap-1.5 text-on-surface-2">
                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: PRIORITY_VAR[task.priority] }} aria-hidden />

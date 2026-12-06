@@ -8,6 +8,24 @@ it('preserves TeX row separators and literal formulas in unfinished code fences'
   expect(normalizeMarkdown(code)).toBe(code)
 })
 
+it('recovers escaped file links and alert markers without intercepting real TeX or code', () => {
+  const code = '`' + String.raw`\[code.ts\](file:///D:/code.ts)` + '`'
+  const source = [
+    String.raw`> \[!IMPORTANT\] 提示`,
+    String.raw`参见 \[styles.xml\](file:///D:/项目/res/styles.xml#L12-L16)`,
+    String.raw`参见 \[app.tsx\](&lt;file:///D:/My Project/app.tsx&gt;)`,
+    String.raw`\[x^2\]`,
+    code,
+  ].join('\n\n')
+  expect(normalizeMarkdown(source)).toBe([
+    '> [!IMPORTANT] 提示',
+    '参见 [styles.xml](file:///D:/项目/res/styles.xml#L12-L16)',
+    '参见 [app.tsx](<file:///D:/My Project/app.tsx>)',
+    '\n$$\nx^2\n$$\n',
+    code,
+  ].join('\n\n'))
+})
+
 describe('Markdown table recovery', () => {
   it('recovers the pasted table whose pipes and cells are separate paragraphs', () => {
     const source = '|\n配置项\n\n|\n\n填什么\n\n|\n| --- | --- |\n|\n\n接口地址\n\n'

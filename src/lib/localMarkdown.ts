@@ -22,6 +22,7 @@ export const localMarkdown = {
   list: (directory: string) => invoke<LocalFolder>('local_markdown_list', { directory }),
   navigate: (directory: string, target: string) => invoke<LocalFolder>('local_markdown_navigate', { directory, target }),
   linkedFolders: () => invoke<string[]>('local_markdown_linked_folders'),
+  isLinked: (path: string) => invoke<boolean>('local_markdown_is_linked', { path }),
   setLinked: (directory: string, linked: boolean) => invoke<void>('local_markdown_set_linked', { directory, linked }),
   openLinked: (directory: string) => invoke<LocalFolder>('local_markdown_open_linked', { directory }),
   read: (path: string, knownVersion?: string) => invoke<LocalDocument | null>('local_markdown_read', { path, knownVersion }),

@@ -39,7 +39,7 @@ function readRow(lines: string[], start: number, limit: number, columns: number)
 
 /** Recover pasted pipe tables only when a matching GFM separator proves their shape. */
 export function normalizeMarkdown(markdown: string): string {
-  return normalizeTables(normalizeMath(markdown))
+  return normalizeTables(normalizeDisplaySyntax(markdown))
 }
 
 /** Identify the original line ranges of tables, including pasted rows that span Markdown blocks. */
@@ -96,12 +96,24 @@ function normalizeTables(markdown: string, onTable?: (start: number, end: number
   return output.join('\n')
 }
 
-/** Accept TeX's common delimiters and escaped exports only inside math. */
-function normalizeMath(markdown: string): string {
-  // Consume fenced/inline code first so examples and literal HTML stay intact.
-  return markdown.replace(/(^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[^\n]*$|(?![\s\S])))|(`+)[\s\S]*?\3|\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$|(?<![\\$])\$([^$\n]+?)\$(?!\$)/gm,
-    (whole, fence, _marker, code, inline, display, dollarsDisplay, dollarsInline) => {
+const displaySyntax = new RegExp([
+  // Consume code before looking for escaped Markdown or TeX delimiters.
+  /(^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[^\n]*$|(?![\s\S])))|(`+)[\s\S]*?\3/,
+  /(^ {0,3}>[ \t]*)\\\[(!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION))\\\](?=[ \t]|\r?$)/,
+  /\\\[([^\][\\\r\n]+)\\\]\((<file:\/\/[^>\r\n]+>|&lt;file:\/\/[^\r\n]*?&gt;|file:\/\/[^\s()<>]+)\)/,
+  /\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$|(?<![\\$])\$([^$\n]+?)\$(?!\$)/,
+].map(pattern => pattern.source).join('|'), 'gim')
+
+function normalizeDisplaySyntax(markdown: string): string {
+  return markdown.replace(displaySyntax,
+    (whole, fence, _marker, code, quote, alert, fileLabel, fileTarget, inline, display, dollarsDisplay, dollarsInline) => {
       if (fence || code) return whole
+      // Older saves escaped Markdown brackets that otherwise look like TeX display delimiters.
+      if (quote) return `${quote}[${alert}]`
+      if (fileLabel) {
+        const target = /^&lt;/i.test(fileTarget) ? `<${fileTarget.slice(4, -4)}>` : fileTarget
+        return `[${fileLabel}](${target})`
+      }
       let math = String(inline ?? display ?? dollarsDisplay ?? dollarsInline)
         .replace(/&(?:amp;)*(lt|gt|amp|quot|apos|#39|#60|#62|#x3c|#x3e);/gi, (_match, entity: string) => ({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", '#39': "'", '#60': '<', '#62': '>', '#x3c': '<', '#x3e': '>' }[entity.toLowerCase()] ?? _match))
       // Uniformly double-escaped exports have no single TeX commands. Genuine

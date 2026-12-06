@@ -213,6 +213,7 @@ export function OutputBar({
   allowHandoff = true,
   downloadLabel = '存到下载',
   showProgress = true,
+  resultKey,
 }: {
   make: () => Promise<ToolOutput>
   action?: string
@@ -221,11 +222,14 @@ export function OutputBar({
   allowHandoff?: boolean
   downloadLabel?: string
   showProgress?: boolean
+  /** 有值时，先保存产物，再为这个输入版本显示入库和继续处理操作。 */
+  resultKey?: string
 }) {
   const toast = useUi((s) => s.toast)
   const handoffCtx = usePdfHandoffContext()
   const [busy, setBusy] = useState<'save' | 'lib' | 'handoff' | ''>('')
   const [lastDone, setLastDone] = useState<{ filename: string; bytes: number; dest: 'save' | 'lib' } | null>(null)
+  const [savedOutput, setSavedOutput] = useState<{ key: string; file: ToolOutput } | null>(null)
   const locked = useRef(false)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -233,16 +237,18 @@ export function OutputBar({
   const targets = handoffCtx
     ? HANDOFF_TARGETS.filter((t) => t.value !== handoffCtx.currentTab)
     : []
+  const resultFile = savedOutput?.key === resultKey ? savedOutput?.file : undefined
 
   const run = async (dest: 'save' | 'lib') => {
     if (locked.current) return
     locked.current = true
     setBusy(dest)
     try {
-      const out = await make()
+      const out = resultFile ?? await make()
       if (!mounted.current) return
       if (dest === 'save') await exportToDownloads(out, toast)
       else await exportToLibrary(out, toast)
+      if (mounted.current && dest === 'save' && resultKey !== undefined) setSavedOutput({ key: resultKey, file: out })
       if (mounted.current && showProgress) {
         setLastDone({ filename: safeOutputName(out.filename), bytes: out.blob.size, dest })
       }
@@ -259,7 +265,7 @@ export function OutputBar({
     locked.current = true
     setBusy('handoff')
     try {
-      const out = await make()
+      const out = resultFile ?? await make()
       if (!mounted.current) return
       if (!out.isPdf) {
         toast('只有 PDF 结果可继续处理')
@@ -275,21 +281,8 @@ export function OutputBar({
     }
   }
 
-  return (
-    <div className="flex items-center gap-2 flex-wrap">
-      {showProgress && busy && <div role="status" className="relative w-full overflow-hidden rounded-lg bg-surface-2 px-3 py-2 text-xs">
-        <TopProgressLine active label={action + '进度'} />
-        正在{action}，请稍候…
-      </div>}
-      <Button
-        variant="primary"
-        onClick={() => void run('save')}
-        disabled={disabled || Boolean(busy)}
-        className="h-9 px-4"
-      >
-        {busy === 'save' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-        {downloadLabel}
-      </Button>
+  const moreActions = (
+    <>
       {allowLibrary && <Button onClick={() => void run('lib')} disabled={disabled || Boolean(busy)} className="h-9 px-4">
         {busy === 'lib' ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
         进文档库
@@ -325,13 +318,33 @@ export function OutputBar({
           </RadixMenu.Portal>
         </RadixMenu.Root>
       )}
-      {showProgress && lastDone && !busy && (
+    </>
+  )
+
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      {showProgress && busy && <div role="status" className="relative w-full overflow-hidden rounded-lg bg-surface-2 px-3 py-2 text-xs">
+        <TopProgressLine active label={action + '进度'} />
+        {busy === 'lib' ? '正在存入文档库…' : busy === 'handoff' && resultFile ? '正在打开下一项工具…' : `正在${action}，请稍候…`}
+      </div>}
+      <Button
+        variant="primary"
+        onClick={() => void run('save')}
+        disabled={disabled || Boolean(busy)}
+        className={cn('px-4', resultKey === undefined ? 'h-9' : 'h-11 w-full sm:w-fit')}
+      >
+        {busy === 'save' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+        {resultFile ? '再次保存' : downloadLabel}
+      </Button>
+      {resultKey === undefined && moreActions}
+      {showProgress && lastDone && (resultKey === undefined ? !busy : resultFile) && (
         <ToolResultCard
           tone="neutral"
           className="w-full mt-1"
           title={lastDone.filename}
           outputBytes={lastDone.bytes}
           summary={lastDone.dest === 'save' ? `${action}完成并已触发保存到下载目录。` : `${action}完成并已存入文档库。`}
+          actions={resultFile && <div className="flex flex-wrap gap-2">{moreActions}</div>}
         />
       )}
     </div>

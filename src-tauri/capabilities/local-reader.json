@@ -6,6 +6,7 @@
   "permissions": [
     "allow-local-markdown-list",
     "allow-local-markdown-navigate",
+    "allow-local-markdown-is-linked",
     "allow-local-markdown-open-linked",
     "allow-local-markdown-read",
     "allow-local-markdown-write",

@@ -78,7 +78,7 @@ export function AppShell() {
   }
 
   return (
-    <div className={cn('relative h-full flex bg-canvas', !immersive && 'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]')}>
+    <div className={cn('relative h-full flex bg-canvas', !immersive && 'pl-[var(--safe-left)] pr-[var(--safe-right)]')}>
       <a
         href="#main-scroll"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[70] focus:rounded-lg focus:bg-surface focus:px-4 focus:py-3 focus:text-on-surface"
@@ -90,7 +90,7 @@ export function AppShell() {
         }}
       >跳到主内容</a>
       <Sidebar todayCount={todayCount} />
-      <div className={cn('workspace-column relative flex-1 flex flex-col min-w-0', !immersive && 'md:pt-[env(safe-area-inset-top,0px)]')}>
+      <div className={cn('workspace-column relative flex-1 flex flex-col min-w-0', !immersive && 'md:pt-[var(--safe-top)]')}>
         {showTopBar && <TopBar title={title} />}
         <main
           id="main-scroll"
@@ -126,7 +126,7 @@ export function AppShell() {
           aria-label="添加任务"
           title="添加任务"
           className={cn(
-            'mobile-actions-offset press btn-primary-glow md:hidden fixed right-[calc(.9rem+env(safe-area-inset-right))] z-30 grid place-items-center size-12 rounded-full cursor-pointer',
+            'mobile-actions-offset press btn-primary-glow md:hidden fixed right-[calc(.9rem+var(--safe-right))] z-30 grid place-items-center size-12 rounded-full cursor-pointer',
             'bg-primary-action text-on-primary-action',
           )}
         >

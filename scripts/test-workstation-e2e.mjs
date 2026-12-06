@@ -63,7 +63,115 @@ try {
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), 360)
   console.log('通过：360px 触屏任务创建、排期编辑及重载')
 
+  const tierRail = mobile.getByRole('group', { name: '切换清单' })
+  const viewMenu = mobile.getByRole('button', { name: '视图切换' })
+  await tierRail.waitFor()
+  const [railRect, viewRect] = await Promise.all([tierRail.boundingBox(), viewMenu.boundingBox()])
+  assert.equal(railRect.y, viewRect.y)
+  await viewMenu.tap()
+  await mobile.getByRole('menuitemradio', { name: '看板' }).tap()
+  await mobile.waitForURL(/view=board/)
+  await tierRail.waitFor({ state: 'hidden' })
+  await viewMenu.tap()
+  await mobile.getByRole('menuitemradio', { name: '列表' }).tap()
+  await tierRail.getByRole('button', { name: /日志/ }).tap()
+  await mobile.waitForURL(/tier=logbook/)
+  console.log('通过：360px 任务工具栏单行、切换非列表视图收起清单胶囊')
+
+  await mobile.goto(route('/today'))
+  const focusPanel = mobile.locator('#focus-controls')
+  const focusExpand = mobile.getByRole('button', { name: '展开专注设置' })
+  await focusExpand.waitFor()
+  await focusPanel.waitFor({ state: 'hidden' })
+  await focusExpand.tap()
+  await focusPanel.waitFor()
+  await mobile.getByRole('button', { name: '收起专注设置' }).tap()
+  await mobile.getByRole('button', { name: '专注时长快选' }).tap()
+  await mobile.getByRole('menuitemradio', { name: '15分' }).tap()
+  assert.match(await mobile.getByRole('button', { name: '专注时长快选' }).textContent(), /15:00/)
+  await mobile.getByRole('button', { name: '开始专注', exact: true }).tap()
+  await focusPanel.getByRole('button', { name: '暂停' }).waitFor()
+  console.log('通过：手机番茄钟待机折叠、选时、一键开始与展开')
+
+  await mobile.setViewportSize({ width: 412, height: 850 })
+  await mobile.goto(route('/stats'))
+  const stat = mobile.locator('main').getByText('完成', { exact: true }).first()
+  await stat.waitFor()
+  assert.equal(await stat.evaluate(el => getComputedStyle(el.parentElement.parentElement.parentElement).gridTemplateColumns.split(' ').length), 2)
+  await mobile.goto(route('/tools'))
+  const rankingToggle = mobile.getByRole('button', { name: 'AI 模型智能排行榜' })
+  await rankingToggle.waitFor()
+  assert.equal(await mobile.locator('[data-pinned-leaderboard]').isVisible(), false)
+  await rankingToggle.tap()
+  await mobile.locator('[data-pinned-leaderboard]').waitFor()
+  await mobile.goto(route('/tools/qrcode'))
+  const qrHeader = mobile.locator('main header').filter({ has: mobile.locator('h1').filter({ hasText: /^二维码$/ }) })
+  await qrHeader.waitFor({ state: 'attached' })
+  assert.equal(await qrHeader.isVisible(), false)
+  console.log('通过：412px 统计概览双列、工具榜单按需展开及二维码页内容上提')
+
+  await mobile.route('https://source.example.test/**', request => request.fulfill({
+    headers: { 'access-control-allow-origin': '*' },
+    contentType: 'text/html',
+    body: Array.from({ length: 25 }, (_, i) => `<div class="entry"><a class="title" href="/read/${i + 1}">测试书目 ${i + 1}</a></div>`).join(''),
+  }))
+  await mobile.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('workstation')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('rssSources', 'readwrite')
+      tx.oncomplete = () => { open.result.close(); resolve() }
+      tx.onerror = () => { open.result.close(); reject(tx.error) }
+      tx.objectStore('rssSources').put({
+        id: 'mobile-test-source', name: '测试一个用于检查手机窄屏布局的长书源名称', url: 'https://source.example.test/', kind: 'rule', enabled: true,
+        singleUrl: false, enableJs: false, allowInjectJs: false, compatStatus: 'full', createdAt: 1, updatedAt: 1,
+        sortUrl: Array.from({ length: 41 }, (_, i) => `分类 ${i + 1}::/list/${i + 1}`).join('\n'),
+        rules: { articles: '.entry', title: '.title@text', link: '.title@href', searchUrl: '/search?q={{key}}' },
+        rawJson: JSON.stringify({ loginUi: [{ type: 'text', name: '线路' }] }),
+      })
+    }
+  }))
+  await mobile.setViewportSize({ width: 360, height: 780 })
+  await mobile.goto(route('/tools/subscriptions/view/mobile-test-source'))
+  const categoryRail = mobile.getByRole('group', { name: '书源分类' })
+  await categoryRail.waitFor()
+  await mobile.evaluate(() => {
+    const style = document.documentElement.style
+    style.setProperty('--safe-area-inset-top', '28px')
+    style.setProperty('--safe-area-inset-bottom', '24px')
+    style.setProperty('--safe-area-inset-left', '8px')
+  })
+  const sourceExit = await mobile.getByRole('button', { name: '退出小工具' }).boundingBox()
+  assert.ok(sourceExit.y >= 28 && sourceExit.x >= 8)
+  const railGeometry = await categoryRail.evaluate(el => ({
+    height: el.getBoundingClientRect().height,
+    scrollBottom: el.closest('.overflow-y-auto').getBoundingClientRect().bottom,
+    viewportHeight: window.innerHeight,
+    overflows: el.scrollWidth > el.clientWidth,
+  }))
+  assert.ok(railGeometry.height <= 44 && railGeometry.overflows)
+  assert.ok(railGeometry.scrollBottom <= railGeometry.viewportHeight - 24)
+  assert.ok((await mobile.getByRole('textbox', { name: '搜索此源' }).boundingBox()).width >= 180)
+  await mobile.getByRole('button', { name: '源设置 / 切线路' }).tap()
+  await mobile.getByRole('dialog').getByText('线路', { exact: true }).waitFor()
+  await mobile.getByRole('dialog').getByRole('button', { name: '关闭' }).tap()
+  await mobile.getByRole('button', { name: '全部 41 个分类' }).tap()
+  await mobile.getByRole('textbox', { name: '筛选分类' }).fill('分类 41')
+  await categoryRail.getByRole('button', { name: '分类 41', exact: true }).tap()
+  await mobile.getByRole('button', { name: '收起分类' }).tap()
+  assert.equal(await categoryRail.getByRole('button', { name: '分类 41', exact: true }).getAttribute('aria-pressed'), 'true')
+  const lastSourceRow = mobile.getByText('测试书目 25', { exact: true })
+  await lastSourceRow.scrollIntoViewIfNeeded()
+  const lastSourceRowBox = await lastSourceRow.boundingBox()
+  assert.ok(lastSourceRowBox.y + lastSourceRowBox.height <= railGeometry.viewportHeight - 24)
+  await mobile.getByRole('button', { name: '退出小工具' }).tap()
+  await mobile.waitForURL(/#\/tools(?:\?.*)?$/)
+  console.log('通过：360px 书源长名称、关闭、底部安全区、切线路和分类筛选')
+
   const desktop = await openPage({ viewport: { width: 1440, height: 900 } })
+  await desktop.goto(route('/today'))
+  await desktop.locator('#focus-controls').waitFor()
+  assert.equal(await desktop.getByRole('button', { name: '展开专注设置' }).isVisible(), false)
   await desktop.goto(route('/tasks'))
   await desktop.locator('#quick-add-input').waitFor()
   await desktop.keyboard.press('Shift+Slash')
@@ -118,6 +226,36 @@ try {
   await desktop.waitForURL(/\/docs\/edit\//)
   console.log('通过：Markdown 有序列表删除中间项后序号连续')
 
+  await desktop.setViewportSize({ width: 360, height: 780 })
+  await desktop.goto(route('/docs'))
+  const card = desktop.locator('[data-draggable-doc] article').first()
+  await card.waitFor()
+  assert.equal(Math.round((await card.boundingBox()).height), 104)
+  await desktop.getByRole('button', { name: '更多文档操作' }).click()
+  await desktop.getByRole('menuitem', { name: /回收站/ }).waitFor()
+  assert.equal(await desktop.getByRole('menuitem', { name: '设置', exact: true }).count(), 0)
+  await desktop.keyboard.press('Escape')
+  await card.getByRole('button', { name: /^阅读 / }).click()
+  await desktop.locator('.md-body').getByText('First', { exact: true }).waitFor()
+  await desktop.goto(route('/today'))
+  await desktop.getByRole('region', { name: '最近阅读' }).locator('ul a').first().waitFor()
+  await desktop.setViewportSize({ width: 1440, height: 900 })
+  await desktop.goto(route('/docs'))
+  await desktop.waitForFunction(() => document.querySelector('[data-draggable-doc] article')?.getBoundingClientRect().height === 144)
+  console.log('通过：文档卡片切换 104px / 144px 行高、手机菜单去重及最近阅读入口')
+
+  await mobile.goto(route('/tools/pdf'))
+  await mobile.getByRole('button', { name: '全部工具', exact: true }).tap()
+  await mobile.getByRole('menuitemradio', { name: '加密解密', exact: true }).tap()
+  await mobile.getByRole('tab', { name: '加密解密', selected: true }).waitFor()
+  await mobile.getByRole('button', { name: '全部工具', exact: true }).tap()
+  await mobile.getByRole('menuitemradio', { name: '合并', exact: true }).tap()
+  await mobile.getByText('至少添加两份 PDF 才能合并。').waitFor()
+  assert.equal(await mobile.getByText('文件名', { exact: true }).count(), 0)
+  assert.equal(await mobile.getByRole('button', { name: '合并并保存' }).count(), 0)
+  assert.equal(await mobile.getByRole('button', { name: '进文档库' }).count(), 0)
+  assert.equal(await mobile.getByRole('button', { name: '继续处理' }).count(), 0)
+
   await desktop.goto(route('/tools'))
   const directory = desktop.getByRole('region', { name: '小工具' })
   const pdf = await PDFDocument.create()
@@ -132,11 +270,20 @@ try {
   }, bytes)
   await directory.dispatchEvent('drop', { dataTransfer: transfer })
   await desktop.getByText('共 2 份文件 · 合计 2 页').waitFor()
+  assert.equal(await desktop.getByRole('button', { name: '进文档库' }).count(), 0)
   const downloadPromise = desktop.waitForEvent('download')
-  await desktop.getByRole('button', { name: '存到下载', exact: true }).click()
+  await desktop.getByRole('button', { name: '合并并保存', exact: true }).click()
   const result = await downloadPromise
   assert.match(result.suggestedFilename(), /\.pdf$/)
-  console.log('通过：工具中心拖入 PDF 并合并')
+  const mergedFile = await PDFDocument.load(await readFile(await result.path()))
+  assert.equal(mergedFile.getPageCount(), 2)
+  const merged = desktop.getByRole('region', { name: '处理结果' })
+  await merged.getByRole('button', { name: '进文档库' }).waitFor()
+  await merged.getByRole('button', { name: '继续处理' }).click()
+  await desktop.getByRole('menuitem', { name: '压缩 PDF' }).click()
+  await desktop.getByRole('tab', { name: '压缩', selected: true }).waitFor()
+  await desktop.getByText(result.suggestedFilename(), { exact: true }).waitFor()
+  console.log('通过：手机 PDF 全部工具、合并空状态、拖入并合并、复用结果继续处理')
 
   const selectionDoc = await PDFDocument.create()
   const selectionPage = selectionDoc.addPage()
@@ -242,10 +389,10 @@ try {
   await qa.fill('')
   await desktop.locator('button[aria-label^="主题："]').click()
   await desktop.getByRole('menuitemradio', { name: '深色' }).click()
-  assert.equal(await desktop.evaluate(() => document.documentElement.classList.contains('dark')), true)
+  await desktop.waitForFunction(() => document.documentElement.classList.contains('dark'))
   await desktop.locator('button[aria-label^="主题："]').click()
   await desktop.getByRole('menuitemradio', { name: '浅色' }).click()
-  assert.equal(await desktop.evaluate(() => document.documentElement.classList.contains('dark')), false)
+  await desktop.waitForFunction(() => !document.documentElement.classList.contains('dark'))
   console.log('通过：QuickAdd 内联语法高亮与侧栏主题菜单深浅色切换')
 
   await desktop.goto(route('/tools/qrcode'))

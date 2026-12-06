@@ -468,7 +468,7 @@ export function DocsPage() {
         }
       } catch { toast('移动失败，请重试') }
     }}>
-    <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-3.5 pb-28 pt-3 md:gap-4 md:px-6 md:pt-4 lg:pb-14 xl:px-8 cascade">
+    <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 pb-28 pt-3 md:px-6 md:pt-4 lg:pb-14 xl:px-8 cascade">
       <div className="hidden grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 lg:grid">
         <h1 className="whitespace-nowrap text-3xl font-semibold leading-tight tracking-tight">文档工作站</h1>
         <div className="relative flex w-full min-w-0 max-w-72 items-center justify-self-end">
@@ -555,7 +555,7 @@ export function DocsPage() {
             {nativeDesktop && <MenuItem onSelect={() => navigate('/local-markdown')}><FolderOpen size={16} />本地文档</MenuItem>}
             <MenuSeparator />
             <MenuItem active={inTrash} onSelect={() => setFolderParam(TRASH_FOLDER)}><Trash2 size={16} />回收站{trashCount > 0 ? ` (${trashCount})` : ''}</MenuItem>
-            <MenuItem onSelect={() => navigate('/settings')}><Settings2 size={16} />设置</MenuItem>
+            <div role="presentation" className="hidden md:contents"><MenuItem onSelect={() => navigate('/settings')}><Settings2 size={16} />设置</MenuItem></div>
           </MenuContent>
         </DropdownMenu>
       </div>
@@ -688,13 +688,14 @@ export function DocsPage() {
             />
           ) : (
             <DocsGrid docs={visibleDocs} showSnippets={keyword.trim().length >= 2}
-              renderCard={(d) => {
+              renderCard={(d, compact) => {
                 const hit = keyword.trim().length >= 2 ? textHits[d.hash] : undefined
                 return (
                   <DocDragItem key={d.id} doc={d}><DocCard
                     doc={d}
                     pct={Math.round((progressMap[d.hash]?.progressPct ?? 0) * 100)}
                     hit={hit}
+                    compact={compact}
                     selectable={selectMode}
                     selected={selectedIds.has(d.id)}
                     onToggleSelect={() => toggleSelectId(d.id)}
@@ -742,7 +743,7 @@ export function DocsPage() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="添加文档"
-              className="mobile-actions-offset press btn-primary-glow lg:hidden fixed md:bottom-6 right-[calc(.85rem+env(safe-area-inset-right))] z-30 grid place-items-center size-12 rounded-full bg-primary-action text-on-primary-action cursor-pointer">
+              className="mobile-actions-offset press btn-primary-glow lg:hidden fixed md:bottom-6 right-[calc(.85rem+var(--safe-right))] z-30 grid place-items-center size-12 rounded-full bg-primary-action text-on-primary-action cursor-pointer">
               <Plus size={24} strokeWidth={2.2} />
             </button>
           </DropdownMenuTrigger>

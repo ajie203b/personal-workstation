@@ -17,17 +17,17 @@ interface Props {
   children: ReactNode
 }
 
-const button = 'grid size-8 shrink-0 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 disabled:opacity-35'
+const button = 'grid size-10 md:size-8 shrink-0 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 disabled:opacity-35'
 
 export function SubscriptionBrowserBar({ title, address, icon, exitLabel, onExit, onBack, onForward, onReload, actions, menuOpen, onMenuOpenChange, children }: Props) {
   let host = address
   try { host = new URL(address).hostname || address } catch { /* Display the source label */ }
   return (
-    <header className="flex shrink-0 items-center gap-1.5 border-b border-outline bg-surface px-2.5 py-2 md:px-4">
+    <header className="flex shrink-0 items-center gap-1 md:gap-1.5 border-b border-outline bg-surface px-2 md:px-4 pb-2 pt-[calc(0.5rem+var(--safe-top))]">
       <button type="button" className={button} title={exitLabel} aria-label={exitLabel} onClick={onExit}><X size={17} /></button>
-      <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-outline" />
-      <button type="button" className={button} title="后退" aria-label="后退" disabled={!onBack} onClick={onBack}><ArrowLeft size={16} /></button>
-      <button type="button" className={button} title="前进" aria-label="前进" disabled={!onForward} onClick={onForward}><ArrowRight size={16} /></button>
+      <span aria-hidden="true" className="mx-0.5 hidden h-5 w-px shrink-0 bg-outline md:block" />
+      <button type="button" className={`${button}${onBack ? '' : ' max-md:hidden'}`} title="后退" aria-label="后退" disabled={!onBack} onClick={onBack}><ArrowLeft size={16} /></button>
+      <button type="button" className={`${button}${onForward ? '' : ' max-md:hidden'}`} title="前进" aria-label="前进" disabled={!onForward} onClick={onForward}><ArrowRight size={16} /></button>
       <button type="button" className={button} title="刷新" aria-label="刷新" disabled={!onReload} onClick={onReload}><RefreshCw size={15} /></button>
       {icon && <span className="hidden shrink-0 sm:block">{icon}</span>}
       <div className="min-w-0 flex-1" title={address}>

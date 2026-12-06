@@ -246,6 +246,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 <div className="max-w-full overflow-x-auto pb-0.5">
                   <Segmented
                     size="sm"
+                    className="max-md:w-full max-md:[&>button]:flex-1 max-md:[&>button]:justify-center"
                     value={task.tier}
                     onChange={(v) => patch({ tier: v as Tier })}
                     options={TIERS.map((t) => ({ value: t, label: TIER_LABEL[t] }))}
@@ -258,6 +259,7 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
                 <div className="max-w-full overflow-x-auto pb-0.5">
                   <Segmented
                     size="sm"
+                    className="max-md:w-full max-md:[&>button]:flex-1 max-md:[&>button]:justify-center"
                     value={String(task.priority)}
                     onChange={(v) => patch({ priority: Number(v) as Priority })}
                     options={([0, 1, 2, 3] as const).map((p) => ({
@@ -523,9 +525,9 @@ function TaskDetailContent({ detailId }: { detailId: string }) {
           </div>
 
           {/* 固定操作栏：确认保存 + 进行中/置顶/专注 + 长按删除（桌面与未来任务均可用） */}
-          <div className="shrink-0 border-t border-outline px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button variant="primary" className="max-sm:w-full sm:flex-1 justify-center" onClick={() => void confirmEdit()}>
+          <div className="shrink-0 border-t border-outline px-4 md:px-5 py-3 pb-[calc(0.75rem+var(--safe-bottom))] md:pb-3">
+            <div className="flex flex-wrap items-center gap-1.5 max-md:[&>button:not(:first-child)]:min-w-0 max-md:[&>button:not(:first-child)]:flex-1 max-md:[&>button:not(:first-child)]:gap-1 max-md:[&>button:not(:first-child)]:px-1.5 max-md:[&>button:not(:first-child)]:text-xs">
+              <Button variant="primary" className="max-md:w-full md:flex-1 justify-center" onClick={() => void confirmEdit()}>
                 确认修改
               </Button>
               {!done && (

@@ -430,6 +430,17 @@ pub async fn local_markdown_linked_folders(window: tauri::Window) -> Result<Vec<
 }
 
 #[tauri::command]
+pub async fn local_markdown_is_linked(window: tauri::Window, path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope = roots(&window.state::<LocalMarkdownState>(), window.label())?;
+        let file = scoped(&scope, Path::new(&path))?;
+        if !file.is_file() { return Err("请选择已打开的文档".into()); }
+        let dirs = read_registry(&registry_path(&window)?)?;
+        Ok(file.parent().is_some_and(|parent| dirs.iter().any(|dir| dir == parent)))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn local_markdown_set_linked(window: tauri::Window, directory: String, linked: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<LocalMarkdownState>();

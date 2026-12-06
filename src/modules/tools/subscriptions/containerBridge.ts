@@ -1,5 +1,6 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { isNative, isTauri } from '@/lib/native'
+import { useUi } from '@/stores/ui'
 import { parseSafeHeaders } from './legadoParser'
 
 export interface ContainerBounds {
@@ -50,6 +51,7 @@ export interface ContainerBlockedEvent {
 interface NativeWebContainerPlugin {
   open(options: {
     url: string
+    dark?: boolean
     title?: string
     userAgent?: string
     enableJs?: boolean
@@ -201,7 +203,7 @@ export async function openNativeContainer(options: {
   injectJs?: string
 }): Promise<void> {
   if (isNative()) {
-    await NativeWebContainer.open(options)
+    await NativeWebContainer.open({ ...options, dark: useUi.getState().theme === 'dark' })
     return
   }
   window.open(options.url, '_blank', 'noopener,noreferrer')

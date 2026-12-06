@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { CalendarDays, Columns3, FileText, Filter, Grid2x2, List, Search, X } from 'lucide-react'
 import { PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type Tier } from '@/db/db'
@@ -22,6 +22,12 @@ const QuadrantView = lazy(() => import('./QuadrantView').then((m) => ({ default:
 const LogbookView = lazy(() => import('./LogbookView').then((m) => ({ default: m.LogbookView })))
 
 type View = 'list' | 'board' | 'calendar' | 'quadrant'
+const VIEW_OPTIONS = [
+  { value: 'list', label: '列表', icon: List },
+  { value: 'board', label: '看板', icon: Columns3 },
+  { value: 'calendar', label: '日历', icon: CalendarDays },
+  { value: 'quadrant', label: '四象限', icon: Grid2x2 },
+] as const
 
 /**
  * 任务清单：四清单 × 四视图（列表/看板/日历/四象限）+ NLP 录入 + Logbook。
@@ -52,6 +58,17 @@ export function TasksPage() {
   const tier: Tier = (TIERS as readonly string[]).includes(tierParam ?? '') ? (tierParam as Tier) : 'today'
   const viewParam = params.get('view')
   const view: View = (['list', 'board', 'calendar', 'quadrant'] as const).includes(viewParam as View) ? (viewParam as View) : 'list'
+  const tierRail = useRef<HTMLDivElement>(null)
+  const activeTier = isLogbook ? 'logbook' : tier
+
+  useEffect(() => {
+    const rail = tierRail.current
+    const selected = rail?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    if (!rail || !selected) return
+    if (selected.offsetLeft < rail.scrollLeft) rail.scrollLeft = selected.offsetLeft
+    const right = selected.offsetLeft + selected.offsetWidth
+    if (right > rail.scrollLeft + rail.clientWidth) rail.scrollLeft = right - rail.clientWidth
+  }, [activeTier, view])
 
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterQuery, setFilterQuery] = useState('')
@@ -98,6 +115,13 @@ export function TasksPage() {
     setParams(next, { replace: true })
   }
 
+  const selectMobileTier = (value: string) => {
+    const next = new URLSearchParams(params)
+    next.set('tier', value)
+    next.set('view', 'list')
+    setParams(next, { replace: true })
+  }
+
   const openTask = (id: string) => { setFocusId(id); openDetail(id) }
   const completeTask = (t: typeof all[number]) => {
     if (t.repeat || (t.repeatCount ?? 1) > 1) void checkInWithUndo(t)
@@ -112,57 +136,52 @@ export function TasksPage() {
   }
 
   return (
-    <div className={cn('mx-auto w-full px-3.5 md:px-8 pt-3 md:pt-4 pb-28 md:pb-14 flex flex-col gap-3 md:gap-4', view === 'board' ? 'max-w-[1600px]' : 'max-w-5xl')}>
-      <div className="flex items-center gap-2 max-md:flex-wrap">
+    <div className={cn('mx-auto w-full px-4 md:px-8 pt-3 md:pt-4 pb-28 md:pb-14 flex flex-col gap-4', view === 'board' ? 'max-w-[1600px]' : 'max-w-5xl')}>
+      <div className="flex items-center gap-2">
         <h1 className="hidden md:block text-3xl font-semibold leading-tight tracking-tight shrink-0">任务清单</h1>
 
-        {/* 手机：5 个页签横滚看不到边，改成自绘下拉；桌面仍是分段控件 */}
-        <div className="md:hidden">
-          <SelectMenu
-            ariaLabel="切换清单"
-            title="切换清单"
-            value={isLogbook ? 'logbook' : tier}
-            onChange={(v) => setParam('tier', v)}
-            triggerClassName="h-[38px] rounded-md text-caption font-semibold bg-surface/90 shadow-[var(--elev-card)]"
-            options={[
-              ...TIERS.map((t) => ({ value: t as string, label: `${TIER_LABEL[t]}（${counts[t] ?? 0}）` })),
-              { value: 'logbook', label: `日志（${doneCount}）` },
-            ]}
-          />
-        </div>
+        {(view === 'list' || isLogbook) && (
+          <div ref={tierRail} role="group" aria-label="切换清单" className="relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden">
+            {[...TIERS.map(t => ({ value: t, label: TIER_LABEL[t], count: counts[t] })), { value: 'logbook', label: '日志', count: doneCount }].map(({ value, label, count }) => (
+              <button key={value} type="button" aria-pressed={activeTier === value} onClick={() => selectMobileTier(value)}
+                className={cn('inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold', activeTier === value ? 'bg-primary-soft text-primary' : 'bg-surface-2 text-on-surface-2')}>
+                {label}<span className="rounded-full bg-surface/75 px-1 tabular-nums">{count}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {!isLogbook && (
-          <div className="ml-auto flex items-center gap-2 max-[420px]:contents">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
             <button
               type="button"
               aria-label="筛选任务"
               aria-expanded={filterOpen}
               onClick={() => setFilterOpen((v) => !v)}
               className={cn(
-                'relative inline-flex items-center gap-1.5 h-[36px] px-2.5 rounded-sm border text-caption font-medium transition-colors cursor-pointer max-[420px]:ml-auto',
+                'relative inline-flex items-center justify-center gap-1.5 max-md:size-11 md:h-[36px] md:px-2.5 rounded-sm border text-caption font-medium transition-colors cursor-pointer',
                 filterOpen || hasTaskFilter
                   ? 'border-primary/50 bg-primary-soft text-primary'
                   : 'border-outline bg-surface/90 text-on-surface-2 hover:text-on-surface',
               )}
             >
               <Filter size={16} />
-              <span className="hidden sm:inline">筛选</span>
-              {hasTaskFilter && <span className="size-1.5 rounded-full bg-primary" aria-hidden />}
+              <span className="hidden md:inline">筛选</span>
+              {hasTaskFilter && <span className="size-1.5 rounded-full bg-primary max-md:absolute max-md:right-1.5 max-md:top-1.5" aria-hidden />}
             </button>
+            <div className="md:hidden">
+              <SelectMenu ariaLabel="视图切换" title="视图切换" value={view} onChange={(v) => setParam('view', v)}
+                options={[...VIEW_OPTIONS]} triggerClassName="h-11 whitespace-nowrap px-2" align="end" />
+            </div>
             <Segmented
               size="sm"
               touchSized
               showLabels
-              className="max-md:[&>button]:justify-center max-md:[&>button]:px-2 max-md:[&_svg]:hidden max-[420px]:w-full max-[420px]:grid max-[420px]:grid-cols-4"
+              className="hidden md:inline-flex"
               ariaLabel="视图切换"
               value={view}
               onChange={(v) => setParam('view', v)}
-              options={[
-                { value: 'list', label: '列表', icon: List },
-                { value: 'board', label: '看板', icon: Columns3 },
-                { value: 'calendar', label: '日历', icon: CalendarDays },
-                { value: 'quadrant', label: '四象限', icon: Grid2x2 },
-              ]}
+              options={[...VIEW_OPTIONS]}
             />
           </div>
         )}
@@ -170,7 +189,7 @@ export function TasksPage() {
           <button
             type="button"
             onClick={() => setParam('tier', 'today')}
-            className="ml-auto text-caption text-on-surface-2 hover:text-on-surface cursor-pointer"
+            className="ml-auto hidden text-caption text-on-surface-2 hover:text-on-surface cursor-pointer md:block"
           >
             返回清单
           </button>

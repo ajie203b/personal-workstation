@@ -109,7 +109,7 @@ export function FlowImageLightbox({ preview, onClose }: {
         type="button"
         aria-label="关闭大图"
         onClick={onClose}
-        className="absolute top-[calc(env(safe-area-inset-top)+12px)] right-3 grid place-items-center w-10 h-10 rounded-full bg-white/12 text-white hover:bg-white/20 transition-colors cursor-pointer"
+        className="absolute top-[calc(var(--safe-top)+12px)] right-3 grid place-items-center w-10 h-10 rounded-full bg-white/12 text-white hover:bg-white/20 transition-colors cursor-pointer"
       >
         <X size={20} />
       </button>

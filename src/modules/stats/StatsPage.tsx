@@ -51,7 +51,7 @@ export function StatsPage() {
   const [range, setRange] = useState<'week' | 'month'>('week')
   return (
     <div>
-      <div className="mx-auto w-full max-w-7xl px-3.5 md:px-8 pt-3 md:pt-4">
+      <div className="mx-auto w-full max-w-7xl px-4 md:px-8 pt-3 md:pt-4">
         <h1 className="hidden md:block mb-4 text-3xl font-semibold leading-tight tracking-tight">统计</h1>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Segmented
@@ -233,9 +233,9 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
   if (!tasks || !sessions || !annotations) return null
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-3.5 md:px-8 pt-3 md:pt-4 pb-24 md:pb-14 flex flex-col gap-3 md:gap-4 cascade">
-      {/* 概览四卡：360px 极窄屏自动 2×2 留足呼吸感，≥400px 一屏四列不横滑 */}
-      <div className="grid grid-cols-4 max-[400px]:grid-cols-2 gap-2 md:gap-3">
+    <div className="mx-auto w-full max-w-7xl px-4 md:px-8 pt-3 md:pt-4 pb-24 md:pb-14 flex flex-col gap-4 cascade">
+      {/* 手机用两列，宽屏恢复四列。 */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3">
         <StatCard icon={<CheckCircle2 size={16} />} label="累计完成" shortLabel="完成" value={doneTasks.length} unit="件" />
         <StatCard icon={<Flame size={16} />} label="连续打卡" shortLabel="打卡" value={streak} unit="天" accent="var(--p0)" />
         <StatCard icon={<Timer size={16} />} label="专注总时长" shortLabel="专注" value={Math.round((totalFocus / 60) * 10) / 10} unit="小时" accent="var(--primary)" decimals={1} />
@@ -388,14 +388,14 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
           <h2 className="text-sm font-semibold">{range === 'week' ? '本周 vs 上周' : '本月 vs 上月'}</h2>
           <p className="ml-auto text-xs text-on-surface-2">{compareCaption}</p>
         </div>
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3 max-md:border-b max-md:border-outline/65">
           {compare.map(({ metric: m, current, previous }, i) => {
             const delta = current - previous
             const focusMode = m === 'focus'
             return (
-              <div key={m} className="flex flex-col rounded-md bg-surface-2/75 border border-outline/75 px-2.5 sm:px-3.5 py-3.5 text-center transition-colors hover:border-primary/25">
+              <div key={m} className="flex min-w-0 flex-col py-2 text-center md:rounded-md md:bg-surface-2/75 md:border md:border-outline/75 md:px-3.5 md:py-3.5 md:transition-colors md:hover:border-primary/25">
                 <p className="text-xs sm:text-xs font-medium text-on-surface-2">{METRIC_LABEL[m]}{focusMode ? '（分钟）' : ''}</p>
-                <p className="text-2xl sm:text-2xl font-bold tracking-[-0.02em] tabular-nums mt-1 leading-tight">{current}</p>
+                <p className="text-xl md:text-2xl font-bold tracking-[-0.02em] tabular-nums mt-1 leading-tight">{current}</p>
                 <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
                   <span className={cn(
                     'inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums leading-none',
@@ -407,11 +407,11 @@ function TaskStatistics({ range }: { range: 'week' | 'month' }) {
                   )}>
                     {delta > 0 ? `↑ +${delta}` : delta < 0 ? `↓ ${delta}` : '持平'}
                   </span>
-                  <span className="text-xs text-on-surface-2 tabular-nums">上期 {previous}</span>
+                  <span className="text-xs text-on-surface-2 tabular-nums whitespace-nowrap">上期 {previous}</span>
                 </div>
                 {/* 两根柱子：本期高亮、上期弱化，入场时从 0 长到各自高度；
                     两边都是 0 时不画柱子，免得空轨道看着像「已经满了」 */}
-                <div className="mt-auto pt-3 flex items-end justify-center gap-1.5 h-[68px]">
+                <div className="mt-auto pt-2 md:pt-3 flex items-end justify-center gap-1.5 h-12 md:h-[68px]">
                   {current + previous > 0 ? (
                     <>
                       <CompareBar value={current} max={Math.max(current, previous, 1)} delay={i * 60} />

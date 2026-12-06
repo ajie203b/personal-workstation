@@ -37,7 +37,7 @@ export function Sidebar({ todayCount }: { todayCount: number }) {
   return (
     <aside
       className={cn(
-        'workspace-sidebar hidden md:flex flex-col shrink-0 w-[68px] z-30 ml-3 mb-3 mt-[calc(.75rem+env(safe-area-inset-top,0px))]',
+        'workspace-sidebar hidden md:flex flex-col shrink-0 w-[68px] z-30 ml-3 mb-3 mt-[calc(.75rem+var(--safe-top))]',
         !collapsed && 'lg:w-[228px]',
       )}
     >

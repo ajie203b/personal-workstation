@@ -279,7 +279,7 @@ export function CommandPalette() {
         role="dialog"
         aria-modal="true"
         aria-label="命令面板"
-        className="pop absolute left-1/2 top-[max(3.25rem,calc(env(safe-area-inset-top,0px)+0.75rem))] md:top-[13%] -translate-x-1/2 w-[min(600px,92vw)] overflow-hidden"
+        className="pop absolute left-1/2 top-[max(3.25rem,calc(var(--safe-top)+0.75rem))] md:top-[13%] -translate-x-1/2 w-[min(600px,92vw)] overflow-hidden"
         style={{ animation: 'scale-in var(--dur-2) var(--ease-spring)' }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}

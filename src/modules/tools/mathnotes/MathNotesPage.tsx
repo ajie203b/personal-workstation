@@ -679,7 +679,7 @@ export function MathNotesPage() {
     // 不用 position: fixed —— 外层路由动画留着 transform，fixed 会相对它而不是视口定位。
     <div
       className="h-full flex flex-col bg-canvas text-on-surface"
-      style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      style={{ paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}
     >
       <MathNotesToolbar
         pages={pages}

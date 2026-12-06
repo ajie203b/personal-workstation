@@ -207,17 +207,18 @@ export function TodayPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-3.5 md:px-8 pt-3 md:pt-6 pb-24 md:pb-14 flex flex-col gap-3 md:gap-5">
+    <div className="mx-auto w-full max-w-7xl px-4 md:px-8 pt-3 md:pt-6 pb-24 md:pb-14 flex flex-col gap-4 md:gap-5">
       <Milestone total={todayTotal} done={todayDone.length} />
       <header>
         <div className="flex items-center md:items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-2xl md:text-4xl font-bold leading-tight tracking-[-0.03em]">
+            <h1 className="text-[1.375rem] font-semibold md:text-4xl md:font-bold leading-tight tracking-[-0.03em]">
               {fmtWeekdayLong(date)}
             </h1>
           </div>
-          {/* 点击进度环可跳到番茄钟。 */}
-          <ProgressRing done={todayDone.length} total={todayTotal} onClick={jumpToFocus} className="md:hidden shrink-0" />
+          <button type="button" onClick={() => setDigestOpen(true)} className="md:hidden inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-primary-soft px-3 text-xs font-semibold text-primary">
+            <FileText size={14} aria-hidden />今日日报
+          </button>
           <div className="hidden md:flex items-center gap-2 shrink-0">
             <Button size="sm" variant="outline" onClick={() => setDigestOpen(true)}>
               <FileText size={16} /> 今日日报
@@ -267,27 +268,21 @@ export function TodayPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-3 md:gap-4 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-start">
         {/* 今日任务 */}
         <section className="md:col-span-3 min-w-0">
           <div className="flex items-center gap-2 min-h-8 px-1 mb-1.5 md:mb-2">
             <h2 className="text-base md:text-base font-semibold">今日任务</h2>
+            <ProgressRing done={todayDone.length} total={todayTotal} onClick={jumpToFocus} className="md:hidden shrink-0" />
             {todayDone.length > 0 && (
-              <span className="text-xs text-ok font-medium tabular-nums">已完成 {todayDone.length}</span>
+              <span className="hidden text-xs text-ok font-medium tabular-nums md:inline">已完成 {todayDone.length}</span>
             )}
-            <button
-              type="button"
-              onClick={() => setDigestOpen(true)}
-              className="md:hidden ml-auto h-8 rounded-lg px-2 text-xs font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer"
-            >
-              今日日报
-            </button>
             {todayTasks.length > 0 && (
               <button
                 type="button"
                 disabled={rolling}
                 onClick={() => void roll()}
-                className="md:ml-auto h-8 rounded-lg px-2.5 text-xs font-medium text-on-surface-2 hover:bg-surface-3/80 hover:text-on-surface transition-colors disabled:opacity-50 cursor-pointer"
+                className="ml-auto h-8 rounded-lg px-2.5 text-xs font-medium text-on-surface-2 hover:bg-surface-3/80 hover:text-on-surface transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {rolling ? '挪动中…' : '挪到明天'}
               </button>
@@ -326,14 +321,12 @@ export function TodayPage() {
         </section>
 
         {/* 窄屏仅显示番茄钟，完成度显示在页头。 */}
-        <aside className="md:col-span-2 flex flex-col gap-3 md:gap-4 min-w-0">
+        <aside className="md:col-span-2 flex flex-col gap-4 min-w-0">
           <div ref={focusRef} id="focus-timer" className="order-1 md:order-none min-w-0 scroll-mt-4">
             <FocusTimer initialTaskId={focusTaskParam} />
           </div>
 
-          <div className="order-2 md:order-none min-w-0 hidden md:block">
-            <RecentReads />
-          </div>
+          <RecentReads />
 
           <section className="hidden md:block card p-4 order-3 md:order-none">
             <div className="flex items-center gap-2.5 mb-3">
@@ -420,10 +413,10 @@ function ProgressRing({ done, total, onClick, className }: {
       title="跳到番茄钟"
       className={cn(
         className,
-        'press relative grid place-items-center w-10 h-10 rounded-full cursor-pointer',
+        'press inline-flex min-h-11 items-center gap-0.5 rounded-full pr-1 text-xs font-medium tabular-nums text-on-surface-2 cursor-pointer',
       )}
     >
-      <svg viewBox="0 0 40 40" className="w-9 h-9 -rotate-90" aria-hidden>
+      <svg viewBox="0 0 40 40" className="size-7 -rotate-90" aria-hidden>
         <circle cx="20" cy="20" r={R} fill="none" stroke="var(--outline-strong)" strokeWidth="3.2" opacity="0.45" />
         <circle
           cx="20" cy="20" r={R} fill="none"
@@ -434,6 +427,7 @@ function ProgressRing({ done, total, onClick, className }: {
           style={{ transition: 'stroke-dashoffset var(--dur-3) var(--ease-standard)' }}
         />
       </svg>
+      <span aria-hidden>{done}/{total}</span>
     </button>
   )
 }
@@ -528,9 +522,9 @@ function SuggestedTasks({ all, today }: { all: import('@/db/db').Task[]; today: 
 function RecentReads() {
   const recent = useRecentDocs(3)
   return (
-    <section aria-label="最近阅读" className="card w-full p-4">
-      <div className="flex items-center gap-2.5 mb-2">
-        <span className="grid size-9 place-items-center rounded-md bg-primary-soft text-primary shrink-0">
+    <section aria-label="最近阅读" className={cn('card order-2 min-w-0 w-full px-3 py-2 md:order-none md:p-4', recent.length === 0 && 'hidden md:block')}>
+      <div className="flex items-center gap-2.5 mb-1 md:mb-2">
+        <span className="grid size-7 md:size-9 place-items-center rounded-md bg-primary-soft text-primary shrink-0">
           <History size={16} aria-hidden />
         </span>
         <h2 className="text-caption font-semibold">最近阅读</h2>
@@ -540,8 +534,8 @@ function RecentReads() {
       </div>
       {recent.length > 0 ? (
         <ul className="flex flex-col gap-0.5">
-          {recent.map((doc) => (
-            <li key={doc.id}>
+          {recent.map((doc, index) => (
+            <li key={doc.id} className={index >= 2 ? 'hidden md:block' : undefined}>
               <Link
                 to={docPath({ docId: doc.id })}
                 className="group flex min-h-10 items-center gap-2 rounded-sm px-2.5 py-1.5 text-caption hover:bg-surface-2 transition-colors"

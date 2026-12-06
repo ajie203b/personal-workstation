@@ -83,3 +83,16 @@ it('keeps a recovered table with blank lines intact when the heading is edited',
   await act(async () => { content.editor.commands.insertContentAt(1, '新') })
   expect(onChange.mock.lastCall?.[0]).toBe(`# 新标题\n\n${table}`)
 })
+
+it('preserves local file links and Markdown alerts when saving a rich-text edit', async () => {
+  const body = '> [!IMPORTANT] **提示**\n\n- 参见 [styles.xml](file:///D:/项目/res/styles.xml#L12-L16)\n'
+    + '- 参见 [AppShell.tsx](<file:///D:/My Project/AppShell.tsx#L93>)'
+  const onChange = vi.fn()
+  await act(async () => root.render(createElement(LocalRichEditor, {
+    markdown: `# 标题\n\n${body}`, onChange, scrollRef: { current: null },
+  })))
+  expect(container.querySelector('.tiptap .katex')).toBeNull()
+  const content = container.querySelector('.tiptap') as HTMLElement & { editor: Editor }
+  await act(async () => { content.editor.commands.insertContentAt(1, '新') })
+  expect(onChange.mock.lastCall?.[0]).toBe(`# 新标题\n\n${body}`)
+})

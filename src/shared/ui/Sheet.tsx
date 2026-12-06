@@ -45,10 +45,10 @@ export function Sheet({
           }}
           className={cn(
             'sheet-panel fixed z-50 bg-surface border-outline flex flex-col',
-            'max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-lg max-md:border-t max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]',
+            'max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-lg max-md:border-t max-md:pb-[calc(1.25rem+var(--safe-bottom))]',
             compact ? 'max-md:max-h-[85dvh]' : 'max-md:h-[85dvh]',
             'md:top-0 md:right-0 md:bottom-0 md:w-[min(440px,92vw)] md:border-l',
-            'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]',
+            'pl-[var(--safe-left)] pr-[var(--safe-right)]',
           )}
         >
           <div className="sheet-grabber md:hidden" aria-hidden {...handle}>
@@ -66,7 +66,7 @@ export function Sheet({
               <X size={20} />
             </RadixDialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 md:p-5">{children}</div>
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
@@ -122,10 +122,10 @@ export function Dialog({
             // 矮视口/宽弹窗（添加任务 620px）时内容会顶出屏幕且无法滚动
             'flex flex-col max-h-[min(86dvh,720px)] overflow-y-auto overscroll-contain',
             widthClass,
-            mobileSheet && 'mobile-dialog-sheet max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]',
+            mobileSheet && 'mobile-dialog-sheet max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:p-4 max-md:pb-[calc(1rem+var(--safe-bottom))]',
           )}
         >
-          {mobileSheet && <div aria-hidden className="sheet-grabber md:hidden -mx-5 -mt-5 mb-1" {...handle}><span /></div>}
+          {mobileSheet && <div aria-hidden className="sheet-grabber md:hidden -mx-4 -mt-4 mb-1" {...handle}><span /></div>}
           <div className="flex items-start justify-between gap-3">
             <RadixDialog.Title ref={titleRef} tabIndex={-1} className="min-w-0 text-lg font-semibold outline-none">{title}</RadixDialog.Title>
             <RadixDialog.Close

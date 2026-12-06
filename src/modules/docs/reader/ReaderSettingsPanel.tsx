@@ -101,7 +101,7 @@ export function ReaderSettingsPanel({ doc, settings, updateSettings, onClose, on
           document.querySelector<HTMLElement>('[aria-controls="reader-settings"]')?.focus()
         }}
         className="pop z-50 w-[min(300px,calc(100vw-24px))] p-4 flex flex-col gap-3.5 fixed max-h-[calc(100dvh-90px)] overflow-y-auto"
-        style={placement === 'center' ? { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' } : { right: 12, top: 'calc(env(safe-area-inset-top, 0px) + 60px)' }}
+        style={placement === 'center' ? { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' } : { right: 12, top: 'calc(var(--safe-top) + 60px)' }}
       >
         <div className="flex items-center justify-between">
           <Dialog.Title className="text-sm font-semibold">排版设置</Dialog.Title>

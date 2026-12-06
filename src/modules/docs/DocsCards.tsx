@@ -21,6 +21,7 @@ function segLabel(kind: Doc['kind'], seg: number): string {
 export interface DocCardProps {
   doc: Doc
   pct: number
+  compact?: boolean
   hit?: { count: number; snippet: string; seg?: number }
   selectable?: boolean
   selected?: boolean
@@ -36,7 +37,7 @@ export interface DocCardProps {
 }
 
 export function DocCard({
-  doc: d, pct, hit, selectable, selected, onToggleSelect, onToggleStar, onEditMeta, onOpenCitation, onMove, onOpen, onRead, onEdit, onTrash,
+  doc: d, pct, compact, hit, selectable, selected, onToggleSelect, onToggleStar, onEditMeta, onOpenCitation, onMove, onOpen, onRead, onEdit, onTrash,
 }: DocCardProps) {
   const navigate = useNavigate()
   return (
@@ -51,7 +52,7 @@ export function DocCard({
         type="button"
         onClick={selectable ? onToggleSelect : onOpen}
         aria-label={selectable ? `${selected ? '取消选中' : '选中'} ${d.title}` : `阅读 ${d.title}`}
-        className="flex flex-1 min-w-0 items-center gap-3.5 px-3.5 py-3 pr-1 self-stretch text-left cursor-pointer"
+        className={cn('flex flex-1 min-w-0 items-center pr-1 self-stretch text-left cursor-pointer', compact ? 'gap-2.5 pl-3 py-2' : 'gap-3.5 pl-3.5 py-3')}
       >
         {selectable && (
           <input
@@ -63,20 +64,20 @@ export function DocCard({
             className="app-checkbox shrink-0 pointer-events-none"
           />
         )}
-        <span className="grid place-items-center w-10 h-11 shrink-0 transition-transform duration-[var(--dur-2)] group-hover:scale-105" aria-hidden>
-          <FileTypeIcon kind={d.kind} size={30} />
+        <span className={cn('grid place-items-center shrink-0 transition-transform duration-[var(--dur-2)] group-hover:scale-105', compact ? 'size-8' : 'w-10 h-11')} aria-hidden>
+          <FileTypeIcon kind={d.kind} size={compact ? 26 : 30} />
         </span>
         <span className="flex-1 min-w-0">
-          <span title={d.title} className="line-clamp-2 [overflow-wrap:anywhere] text-base font-semibold tracking-[-0.01em] leading-snug group-hover:text-primary transition-colors">{d.title}</span>
-          <span className="block text-xs text-on-surface-2 mt-1 truncate">
+          <span title={d.title} className={cn('line-clamp-2 [overflow-wrap:anywhere] font-semibold tracking-[-0.01em] group-hover:text-primary transition-colors', compact ? 'text-sm leading-tight' : 'text-base leading-snug')}>{d.title}</span>
+          <span className={cn('block text-xs text-on-surface-2 truncate', compact ? 'mt-0.5' : 'mt-1')}>
             {DOC_KIND_LABEL[d.kind]} · {formatBytes(d.size)} · {fmtListDate(d.lastOpenedAt ?? d.addedAt)}
           </span>
           {!hit && d.tags && d.tags.length > 0 && (
-            <span className="flex items-center gap-1 mt-1.5 overflow-hidden">
+            <span className={cn('flex items-center gap-1 overflow-hidden', compact ? 'mt-0.5' : 'mt-1.5')}>
               {d.tags.slice(0, 2).map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center rounded-full bg-surface-3/85 px-2 py-0.5 text-xs font-medium text-on-surface-2 truncate max-w-[96px]"
+                  className={cn('inline-flex items-center rounded-full bg-surface-3/85 text-xs font-medium text-on-surface-2 truncate max-w-[96px]', compact ? 'px-1.5' : 'px-2 py-0.5')}
                 >
                   {tag}
                 </span>
@@ -91,7 +92,7 @@ export function DocCard({
               <span className="text-primary font-medium">{hit.count} 处命中{hit.seg ? ` · ${segLabel(d.kind, hit.seg)}` : ''}：</span>{hit.snippet}
             </span>
           )}
-          {pct > 0 && <span className="flex items-center gap-2 mt-2">
+          {pct > 0 && <span className={cn('flex items-center gap-2', compact ? 'mt-0.5' : 'mt-2')}>
             <span className="flex-1 h-1.5 rounded-full bg-surface-3 overflow-hidden">
               <span className={cn('block h-full w-full rounded-full transition-transform duration-[var(--dur-3)] origin-left', pct >= 100 ? 'bg-ok' : 'bg-primary')} style={{ transform: `scaleX(${pct / 100})` }} />
             </span>

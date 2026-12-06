@@ -128,7 +128,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
     <Dialog open={open} onOpenChange={onOpenChange} title="添加任务" widthClass="w-[min(620px,92vw)]" mobileSheet initialFocus={inputRef}>
       <div className="flex flex-col gap-3">
         {/* 输入区 */}
-        <div className="card px-3.5 py-3 focus-within:border-primary/50 transition-colors">
+        <div className="card px-3.5 py-3 max-md:bg-surface-2/75 max-md:shadow-none max-md:border-transparent focus-within:border-primary/50 transition-colors">
           <textarea
             ref={inputRef}
             value={value}
@@ -146,8 +146,8 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
         </div>
 
         {/* 优先级与清单可视化快选（移动端无需背 NLP 语法） */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="快捷优先级">
+        <div className="flex flex-col gap-2 text-xs md:flex-row md:flex-wrap md:items-center">
+          <div className="grid grid-cols-4 items-center gap-1 md:inline-flex md:flex-wrap" role="group" aria-label="快捷优先级">
             {([0, 1, 2, 3] as const).map((p) => {
               const active = effectivePriority === p
               return (
@@ -157,7 +157,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
                   onClick={() => setPriorityOverride((prev) => (prev === p ? null : p))}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 px-2 rounded-sm border text-xs font-medium transition-colors cursor-pointer',
+                    'h-11 md:h-7 px-2 rounded-sm border max-md:border-transparent text-xs font-medium transition-colors cursor-pointer',
                     active ? 'border-transparent text-white' : 'border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface',
                   )}
                   style={active ? { background: PRIORITY_VAR[p] } : undefined}
@@ -167,8 +167,8 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
               )
             })}
           </div>
-          <span className="w-px h-4 bg-outline/80" aria-hidden />
-          <div className="inline-flex items-center gap-1 flex-wrap" role="group" aria-label="快捷清单">
+          <span className="hidden w-px h-4 bg-outline/80 md:block" aria-hidden />
+          <div className="grid grid-cols-4 items-center gap-1 md:inline-flex md:flex-wrap" role="group" aria-label="快捷清单">
             {TIERS.map((t) => {
               const active = tierOverride === t
               return (
@@ -178,7 +178,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
                   onClick={() => setTierOverride((prev) => (prev === t ? null : t))}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 px-2 rounded-sm border text-xs font-medium transition-colors cursor-pointer',
+                    'h-11 md:h-7 px-2 rounded-sm border max-md:border-transparent text-xs font-medium transition-colors cursor-pointer',
                     active ? 'border-primary/50 bg-primary-soft text-primary' : 'border-outline bg-surface-2 text-on-surface-2 hover:text-on-surface',
                   )}
                 >
@@ -205,7 +205,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
         )}
 
         {/* 解析结果直接展示；用户手动修改后，以用户的输入为准 */}
-        <div className="card px-4 py-3.5 flex flex-col gap-2.5">
+        <div className="card px-4 py-3.5 flex flex-col gap-2.5 max-md:bg-surface-2/75 max-md:border-transparent max-md:shadow-none">
           <button type="button" aria-label="时间设置" aria-expanded={timeOpen} aria-controls="add-task-time-fields"
             onClick={() => setTimeExpansion({ key: scheduleKey, open: !timeOpen })}
             className="flex items-center gap-2 text-caption text-left cursor-pointer">
@@ -227,7 +227,7 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
         </div>
 
         {/* 流程分支：自动检测 + 手动选择兜底 */}
-        <div className="card px-4 py-3.5 flex flex-col gap-3">
+        <div className="card px-4 py-3.5 flex flex-col gap-3 max-md:bg-surface-2/75 max-md:border-transparent max-md:shadow-none">
           <div className="flex items-center gap-2 text-caption">
             {detectedRepeat ? (
               <>
