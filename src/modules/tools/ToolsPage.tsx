@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  ChevronDown,
   Compass,
   Ellipsis,
   FolderKanban,
@@ -101,7 +100,6 @@ export function ToolsPage() {
   const [query, setQuery] = useState('')
   const [filterKey, setFilterKey] = useState<string>('all')
   const [filterOpen, setFilterOpen] = useState(false)
-  const [rankingOpen, setRankingOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [dragState, setDragState] = useState<ActivePointerDrag | null>(null)
   const [actionItem, setActionItem] = useState<{ item: UnifiedGridItem; index: number } | null>(null)
@@ -430,16 +428,7 @@ export function ToolsPage() {
       <h1 className="sr-only">工具</h1>
 
       {/* 排行榜独立于目录的分类与排序。 */}
-      <div>
-        <button type="button" aria-controls="tool-ranking" aria-expanded={rankingOpen} onClick={() => setRankingOpen(open => !open)}
-          className="flex min-h-11 w-full items-center justify-between rounded-xl bg-surface-2 px-3 text-sm font-semibold md:hidden">
-          AI 模型智能排行榜
-          <ChevronDown size={16} className={cn('text-on-surface-2 transition-transform', rankingOpen && 'rotate-180')} aria-hidden />
-        </button>
-        <div id="tool-ranking" className={cn(rankingOpen ? 'mt-2 md:mt-0' : 'hidden md:block')}>
-          <IntelligenceCard />
-        </div>
-      </div>
+      <IntelligenceCard />
 
       <section
         aria-labelledby="tool-directory-heading"

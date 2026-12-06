@@ -99,16 +99,15 @@ try {
   await stat.waitFor()
   assert.equal(await stat.evaluate(el => getComputedStyle(el.parentElement.parentElement.parentElement).gridTemplateColumns.split(' ').length), 2)
   await mobile.goto(route('/tools'))
-  const rankingToggle = mobile.getByRole('button', { name: 'AI 模型智能排行榜' })
-  await rankingToggle.waitFor()
-  assert.equal(await mobile.locator('[data-pinned-leaderboard]').isVisible(), false)
-  await rankingToggle.tap()
-  await mobile.locator('[data-pinned-leaderboard]').waitFor()
+  await mobile.locator('[data-pinned-leaderboard]').waitFor({ timeout: 5000 })
+  assert.equal(await mobile.getByRole('button', { name: 'AI 模型智能排行榜', exact: true }).count(), 0)
+  await mobile.reload()
+  await mobile.locator('[data-pinned-leaderboard]').waitFor({ timeout: 5000 })
   await mobile.goto(route('/tools/qrcode'))
   const qrHeader = mobile.locator('main header').filter({ has: mobile.locator('h1').filter({ hasText: /^二维码$/ }) })
   await qrHeader.waitFor({ state: 'attached' })
   assert.equal(await qrHeader.isVisible(), false)
-  console.log('通过：412px 统计概览双列、工具榜单按需展开及二维码页内容上提')
+  console.log('通过：412px 统计概览双列、工具榜单常驻及二维码页内容上提')
 
   await mobile.route('https://source.example.test/**', request => request.fulfill({
     headers: { 'access-control-allow-origin': '*' },

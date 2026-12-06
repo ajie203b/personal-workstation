@@ -10,7 +10,6 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -21,6 +20,7 @@ import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -31,7 +31,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ImageButton;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
@@ -102,7 +101,6 @@ public class WebContainerPlugin extends Plugin {
 
     private Dialog dialog;
     private WebView web;
-    private TextView titleView;
     private String currentUrl;
 
     private static boolean isPublicIp(InetAddress addr, boolean allowTunFakeIp) {
@@ -220,7 +218,6 @@ public class WebContainerPlugin extends Plugin {
             web.destroy();
             web = null;
         }
-        titleView = null;
     }
 
     private int dp(float value) {
@@ -228,8 +225,7 @@ public class WebContainerPlugin extends Plugin {
             TypedValue.COMPLEX_UNIT_DIP, value, getContext().getResources().getDisplayMetrics()));
     }
 
-    private ImageButton makeBarButton(Context context, int icon, String label, int color) {
-        ImageButton button = new ImageButton(context);
+    private void configureBarButton(ImageButton button, int icon, String label, int color) {
         int rgb = color & 0x00ffffff;
         GradientDrawable mask = new GradientDrawable();
         mask.setShape(GradientDrawable.OVAL);
@@ -239,11 +235,8 @@ public class WebContainerPlugin extends Plugin {
         button.setImageTintList(new ColorStateList(
             new int[][] {new int[] {-android.R.attr.state_enabled}, new int[0]},
             new int[] {0x66000000 | rgb, color}));
-        button.setScaleType(ImageView.ScaleType.CENTER);
-        button.setPadding(0, 0, 0, 0);
         button.setContentDescription(label);
         TooltipCompat.setTooltipText(button, label);
-        return button;
     }
 
     @PluginMethod
@@ -281,37 +274,21 @@ public class WebContainerPlugin extends Plugin {
             root.setOrientation(LinearLayout.VERTICAL);
             root.setBackgroundColor(barColor);
 
-            LinearLayout bar = new LinearLayout(getActivity());
-            bar.setOrientation(LinearLayout.HORIZONTAL);
-            bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setBackgroundColor(barColor);
-            bar.setMinimumHeight(dp(56));
-            bar.setPaddingRelative(dp(4), dp(4), dp(4), dp(4));
-            int touchSize = dp(48);
-
             Context chromeContext = d.getContext();
-            ImageButton closeBtn = makeBarButton(chromeContext, R.drawable.ic_web_close, "关闭网页", fgColor);
-            ImageButton backBtn = makeBarButton(chromeContext, R.drawable.ic_web_back, "后退", fgColor);
-            ImageButton reloadBtn = makeBarButton(chromeContext, R.drawable.ic_web_refresh, "刷新", fgColor);
-            ImageButton moreBtn = makeBarButton(chromeContext, R.drawable.ic_web_more, "更多网页操作", fgColor);
+            LinearLayout bar = (LinearLayout) LayoutInflater.from(chromeContext).inflate(R.layout.web_container_toolbar, root, false);
+            ImageButton closeBtn = bar.findViewById(R.id.web_toolbar_close);
+            ImageButton backBtn = bar.findViewById(R.id.web_toolbar_back);
+            ImageButton reloadBtn = bar.findViewById(R.id.web_toolbar_reload);
+            ImageButton moreBtn = bar.findViewById(R.id.web_toolbar_more);
+            configureBarButton(closeBtn, R.drawable.ic_web_close, "关闭网页", fgColor);
+            configureBarButton(backBtn, R.drawable.ic_web_back, "后退", fgColor);
+            configureBarButton(reloadBtn, R.drawable.ic_web_refresh, "刷新", fgColor);
+            configureBarButton(moreBtn, R.drawable.ic_web_more, "更多网页操作", fgColor);
             backBtn.setEnabled(false);
 
-            TextView title = new TextView(chromeContext);
+            TextView title = bar.findViewById(R.id.web_toolbar_title);
             title.setText(initialTitle);
             title.setTextColor(fgColor);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            title.setMaxLines(2);
-            title.setEllipsize(TextUtils.TruncateAt.END);
-            titleView = title;
-
-            bar.addView(closeBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
-            bar.addView(backBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
-            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            titleLp.setMargins(dp(6), 0, dp(6), 0);
-            bar.addView(title, titleLp);
-            bar.addView(reloadBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
-            bar.addView(moreBtn, new LinearLayout.LayoutParams(touchSize, touchSize));
 
             ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
                 int barsAndCutout = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
@@ -345,8 +322,8 @@ public class WebContainerPlugin extends Plugin {
             wv.setWebChromeClient(new WebChromeClient() {
                 @Override
                 public void onReceivedTitle(WebView view, String pageTitle) {
-                    if (!TextUtils.isEmpty(pageTitle) && titleView != null) {
-                        titleView.setText(pageTitle);
+                    if (web == view && !TextUtils.isEmpty(pageTitle)) {
+                        title.setText(pageTitle);
                     }
                 }
 
@@ -480,8 +457,7 @@ public class WebContainerPlugin extends Plugin {
                 menu.show();
             });
 
-            root.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(bar);
             root.addView(progressBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, progHeight));
             root.addView(wv, new LinearLayout.LayoutParams(

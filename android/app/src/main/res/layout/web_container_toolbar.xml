@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="56dp"
+    android:baselineAligned="false"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp">
+
+    <ImageButton
+        android:id="@+id/web_toolbar_close"
+        style="@style/WebContainerToolbarButton" />
+
+    <ImageButton
+        android:id="@+id/web_toolbar_back"
+        style="@style/WebContainerToolbarButton" />
+
+    <TextView
+        android:id="@+id/web_toolbar_title"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="6dp"
+        android:layout_marginEnd="6dp"
+        android:layout_weight="1"
+        android:background="@null"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="start|center_vertical"
+        android:includeFontPadding="false"
+        android:singleLine="true"
+        android:textSize="16sp" />
+
+    <ImageButton
+        android:id="@+id/web_toolbar_reload"
+        style="@style/WebContainerToolbarButton" />
+
+    <ImageButton
+        android:id="@+id/web_toolbar_more"
+        style="@style/WebContainerToolbarButton" />
+</LinearLayout>
