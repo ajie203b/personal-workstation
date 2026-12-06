@@ -6,16 +6,17 @@ import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LocalFolder } from '@/lib/localMarkdown'
 
-const { read, list, pick, write, adjacent, setLinked, openLinked, win, closeHandler } = vi.hoisted(() => ({
+const { read, list, pick, write, adjacent, setLinked, openLinked, openWith, isMainWindowMock, win, closeHandler } = vi.hoisted(() => ({
   read: vi.fn(), list: vi.fn(), pick: vi.fn(), write: vi.fn(), adjacent: vi.fn(),
-  setLinked: vi.fn(), openLinked: vi.fn(),
+  setLinked: vi.fn(), openLinked: vi.fn(), openWith: vi.fn(),
+  isMainWindowMock: vi.fn(() => true),
   win: { setTitle: vi.fn(async () => {}), destroy: vi.fn(async () => {}), onCloseRequested: vi.fn() },
   closeHandler: { current: null as null | ((event: { preventDefault: () => void }) => void) },
 }))
-vi.mock('@/lib/native', () => ({ isTauri: () => true, isMainWindow: () => true }))
+vi.mock('@/lib/native', () => ({ isTauri: () => true, isMainWindow: () => isMainWindowMock() }))
 vi.mock('@/shared/theme', () => ({ useThemeEffect: () => {} }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }))
-vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, navigate: adjacent, linkedFolders: async () => [], setLinked, openLinked } }))
+vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, openWith, navigate: adjacent, linkedFolders: async () => [], setLinked, openLinked } }))
 import { LinkedLocalFolder } from './LinkedLocalFolder'
 import { LocalMarkdownPage } from './LocalMarkdownPage'
 
@@ -28,7 +29,7 @@ vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
   addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
 })))
 let cleanup = () => {}
-afterEach(() => { cleanup(); closeHandler.current = null; vi.clearAllMocks() })
+afterEach(() => { cleanup(); closeHandler.current = null; isMainWindowMock.mockReturnValue(true); vi.clearAllMocks() })
 
 it('本地阅读页展示同目录文件、切换文章并生成标题目录', async () => {
   HTMLElement.prototype.scrollTo = () => {}
@@ -269,4 +270,25 @@ it('本地非 Markdown 文档（如 TXT/HTML）同样开放阅读排版设置面
   expect(settingsBtn).not.toBeNull()
   await act(async () => settingsBtn!.click())
   expect(document.querySelector('[role="dialog"][aria-label="排版设置"]')).not.toBeNull()
+})
+
+it('独立文档窗口支持直接在本页实时编辑 Markdown，并可用其他应用打开', async () => {
+  isMainWindowMock.mockReturnValue(false)
+  list.mockResolvedValue(notesFolder)
+  read.mockResolvedValue({ path: 'D:/notes/a.md', version: '1', markdown: '# 原始正文' })
+  write.mockImplementation(async (path: string, markdown: string) => ({ path, version: '2', markdown }))
+  openWith.mockResolvedValue(undefined)
+  const host = await renderPage()
+
+  const editBtn = host.querySelector<HTMLButtonElement>('[aria-label="编辑文档"]')
+  const openWithBtn = host.querySelector<HTMLButtonElement>('[aria-label="用其他应用编辑"]')
+  expect(editBtn).not.toBeNull()
+  expect(openWithBtn).not.toBeNull()
+
+  await act(async () => editBtn!.click())
+  await enterSource(host)
+  await act(async () => typeDraft(host, '# 独立窗口实时修改'))
+  await act(async () => openWithBtn!.click())
+  expect(write).toHaveBeenCalledWith('D:/notes/a.md', '# 独立窗口实时修改', '1')
+  expect(openWith).toHaveBeenCalledWith('D:/notes/a.md')
 })

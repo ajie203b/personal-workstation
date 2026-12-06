@@ -1,6 +1,8 @@
 import { useNavigate } from 'react-router'
-import { BookOpen, FileType2, FolderInput, MoreHorizontal, PenLine, Quote, Star, Tag, Trash2, Wrench } from 'lucide-react'
-import { DOC_KIND_LABEL, type Doc } from '@/db/db'
+import { BookOpen, ExternalLink, FileType2, FolderInput, MoreHorizontal, PenLine, Quote, Star, Tag, Trash2, Wrench } from 'lucide-react'
+import { db, DOC_KIND_LABEL, type Doc } from '@/db/db'
+import { openExternal } from '@/lib/links'
+import { findMatchingSubscriptionSource } from '@/modules/tools/subscriptions/saveToDocs'
 import type { ImportProgress } from '@/db/docs'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { FileTypeIcon } from '@/shared/FileTypeIcon'
@@ -76,7 +78,7 @@ export function DocCard({
                   key={tag}
                   className="inline-flex items-center rounded-full bg-surface-3/85 px-2 py-0.5 text-xs font-medium text-on-surface-2 truncate max-w-[96px]"
                 >
-                  #{tag}
+                  {tag}
                 </span>
               ))}
               {d.tags.length > 2 && (
@@ -110,6 +112,22 @@ export function DocCard({
             {onEdit && <DropdownItem onSelect={onEdit}><PenLine size={16} aria-hidden />编辑文档</DropdownItem>}
             {onEditMeta && <DropdownItem onSelect={onEditMeta}><Tag size={16} aria-hidden />文献信息与标签</DropdownItem>}
             {onToggleStar && <DropdownItem onSelect={onToggleStar}><Star size={16} aria-hidden />{d.starred ? '取消星标' : '设为星标'}</DropdownItem>}
+            {d.sourceUrl && (
+              <DropdownItem
+                onSelect={() => {
+                  void db.rssSources.toArray().then((sources) => {
+                    const matched = findMatchingSubscriptionSource(d.sourceUrl, sources)
+                    if (matched) {
+                      navigate(`/tools/subscriptions/view/${matched.id}`, { state: { openUrl: d.sourceUrl } })
+                    } else if (d.sourceUrl && /^https?:\/\//i.test(d.sourceUrl)) {
+                      openExternal(d.sourceUrl)
+                    }
+                  })
+                }}
+              >
+                <ExternalLink size={16} aria-hidden />回到原订阅源 / 来源页
+              </DropdownItem>
+            )}
             <DropdownItem onSelect={onOpenCitation}><Quote size={16} aria-hidden />引用…</DropdownItem>
             {d.kind === 'pdf' && (
               <DropdownItem onSelect={() => navigate(`/tools/pdf?docId=${d.id}&tool=compress`)}>

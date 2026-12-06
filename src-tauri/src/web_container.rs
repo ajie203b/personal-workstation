@@ -36,6 +36,11 @@ const BLOCKED_DOWNLOAD_EXTS: &[&str] = &[
 
 static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
 
+struct PendingCapture {
+    token: String,
+    sender: std::sync::mpsc::SyncSender<String>,
+}
+
 #[derive(Default)]
 pub struct WebContainerState {
     current_url: Mutex<Option<String>>,
@@ -44,6 +49,8 @@ pub struct WebContainerState {
     current_script: Mutex<Option<String>>,
     /// 仅存内存的按域名会话 Cookie 罐（不落盘、不同步），供视频播放凭证等接口跨请求保持访客会话
     cookies: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// 用户主动触发「存到文档工作站」时的一次性页面快照通道（按随机 token 校验，用后即焚）
+    pending_capture: Mutex<Option<PendingCapture>>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +73,7 @@ pub enum ContainerAction {
     Forward,
     Reload,
     Detach,
+    Capture,
 }
 
 #[derive(Deserialize)]
@@ -277,6 +285,27 @@ fn focus_main_window(app: &AppHandle) {
 }
 
 fn handle_navigation(app: &AppHandle, url: &Url, track_embedded: bool) -> bool {
+    if url.scheme().eq_ignore_ascii_case("kairos-clip") {
+        if track_embedded {
+            if let Some(host) = url.host_str() {
+                let state = app.state::<WebContainerState>();
+                let matched = state.pending_capture.lock().ok().and_then(|mut guard| {
+                    if guard.as_ref().is_some_and(|p| p.token == host) {
+                        guard.take()
+                    } else {
+                        None
+                    }
+                });
+                if let Some(pending) = matched {
+                    if let Some((_, raw)) = url.query_pairs().find(|(k, _)| k == "d") {
+                        let _ = pending.sender.try_send(raw.into_owned());
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     if let Some(src) = extract_legado_import_src(url) {
         emit_to_main(
             app,
@@ -409,6 +438,46 @@ const DETACHED_SHORTCUTS_JS: &str = r#"(() => {
 // its referrer, cookies and POST body. Scripted popups still use on_new_window.
 const SAME_VIEW_LINKS_JS: &str = include_str!("web_container_links.js");
 
+// Passive in-page media URL observer for MSE/HLS players (zero IPC; read only when user clicks Save to Docs).
+const MEDIA_SNIFFER_JS: &str = r#"(() => {
+  if (window.__kairosMediaSniffer) return;
+  window.__kairosMediaSniffer = true;
+  const list = [];
+  const seen = new Set();
+  const MEDIA_RE = /\.(?:m3u8|mp4|webm|mov|m4v|mpd|flv)(?:[?#]|$)/i;
+  const record = (raw) => {
+    if (typeof raw !== 'string' || list.length >= 40) return;
+    let u = raw.trim();
+    if (!u || u.startsWith('blob:') || u.startsWith('data:')) return;
+    try { u = new URL(u, location.href).href; } catch { return; }
+    if (!/^https?:\/\//i.test(u) || !MEDIA_RE.test(u) || seen.has(u)) return;
+    seen.add(u);
+    list.push(u);
+  };
+  Object.defineProperty(window, '__kairosSniffedMedia', { value: list, configurable: false, enumerable: false, writable: false });
+  try {
+    if (typeof window.fetch === 'function') {
+      const origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        try {
+          const u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+          record(u);
+        } catch (_) {}
+        return origFetch.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
+  try {
+    if (window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.open) {
+      const origOpen = window.XMLHttpRequest.prototype.open;
+      window.XMLHttpRequest.prototype.open = function(method, url) {
+        try { if (typeof url === 'string') record(url); } catch (_) {}
+        return origOpen.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
+})();"#;
+
 fn open_detached_window_inner(
     app: &AppHandle,
     url: Url,
@@ -529,6 +598,7 @@ pub async fn web_container_control(
                 .data_directory(profile)
                 .devtools(false)
                 .initialization_script(SAME_VIEW_LINKS_JS)
+                .initialization_script(MEDIA_SNIFFER_JS)
                 .on_navigation(move |target| handle_navigation(&nav_app, target, true))
                 .on_page_load(move |_, payload| {
                     let loading = matches!(payload.event(), PageLoadEvent::Started);
@@ -673,7 +743,313 @@ pub async fn web_container_control(
 
             Ok(Some(result))
         }
+        ContainerAction::Capture => {
+            let child = existing.ok_or("内嵌容器尚未打开")?;
+            let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let token = format!("cap-{seq}-{nanos:x}");
+            let (sender, receiver) = std::sync::mpsc::sync_channel::<String>(1);
+            {
+                let state = app.state::<WebContainerState>();
+                if let Ok(mut guard) = state.pending_capture.lock() {
+                    *guard = Some(PendingCapture { token: token.clone(), sender });
+                };
+            }
+            let script = build_capture_script(&token);
+            if child.eval(&script).is_err() {
+                if let Ok(mut guard) = app.state::<WebContainerState>().pending_capture.lock() {
+                    if guard.as_ref().is_some_and(|p| p.token == token) {
+                        *guard = None;
+                    }
+                }
+                return Err("无法读取当前网页内容".into());
+            }
+            let captured = tauri::async_runtime::spawn_blocking(move || {
+                receiver.recv_timeout(Duration::from_secs(4)).ok()
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Ok(mut guard) = app.state::<WebContainerState>().pending_capture.lock() {
+                if guard.as_ref().is_some_and(|p| p.token == token) {
+                    *guard = None;
+                }
+            }
+            match captured {
+                Some(json) => Ok(Some(json)),
+                None => Err("提取页面内容超时".into()),
+            }
+        }
     }
+}
+
+fn build_capture_script(token: &str) -> String {
+    format!(
+        r##"(() => {{
+  const token = "{token}";
+  const abs = (u, base) => {{ try {{ return u ? new URL(u, base || location.href).href : ""; }} catch {{ return ""; }} }};
+  const isHttp = (u) => /^https?:\/\//i.test(u);
+  const isPlaceholderImg = (u) => !u || /(?:loading|placeholder|blank|spacer|transparent|1x1)\.(?:gif|png|svg|webp)(?:[?#]|$)/i.test(u) || /\/images\/loading/i.test(u) || /^data:image\/gif;base64,R0lGODlhAQAB/i.test(u);
+  const pickBestSrcset = (raw) => {{
+    if (!raw) return "";
+    let bestUrl = "";
+    let bestScore = -1;
+    for (const part of String(raw).split(",")) {{
+      const tokens = part.trim().split(/\s+/);
+      const u = tokens[0] || "";
+      if (!u) continue;
+      const desc = tokens[1] || "";
+      const num = parseFloat(desc) || 1;
+      const score = desc.endsWith("w") ? num : desc.endsWith("x") ? num * 1000 : 1;
+      if (score >= bestScore) {{ bestScore = score; bestUrl = u; }}
+    }}
+    return bestUrl;
+  }};
+  const LAZY_ATTRS = [
+    "z-image-loader-url", "data-original", "data-hi-res-src", "data-full-src", "data-big-src",
+    "data-origin", "data-actualsrc", "data-src", "data-lazy-src", "data-lazy",
+    "data-echo", "data-url", "data-img", "data-ks-lazyload", "lay-src"
+  ];
+  const getImgRaw = (img) => {{
+    for (const a of LAZY_ATTRS) {{
+      const v = img.getAttribute(a);
+      if (v && !isPlaceholderImg(v.trim())) return v.trim();
+    }}
+    const ss = pickBestSrcset(img.getAttribute("data-srcset") || img.getAttribute("srcset") || "");
+    if (ss && !isPlaceholderImg(ss)) return ss;
+    const cur = (img.currentSrc || img.getAttribute("src") || "").trim();
+    return isPlaceholderImg(cur) ? "" : cur;
+  }};
+
+  const seenImg = new Set();
+  const images = [];
+  const pushImg = (raw, alt, w, h, base) => {{
+    if (images.length >= 160) return;
+    const src = abs((raw || "").trim(), base);
+    if (!src || (!isHttp(src) && !/^data:image\//i.test(src)) || isPlaceholderImg(src) || seenImg.has(src)) return;
+    seenImg.add(src);
+    images.push({{ src, alt: (alt || "").trim().slice(0, 120), width: w || 0, height: h || 0 }});
+  }};
+
+  const seenVid = new Set();
+  const videos = [];
+  let defaultPoster = "";
+  const metaImg = document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');
+  if (metaImg) {{
+    const p = abs(metaImg.getAttribute("content") || "");
+    if (isHttp(p)) defaultPoster = p;
+  }}
+  const classifyVid = (u, mime) => {{
+    const m = (mime || "").toLowerCase();
+    if (/\.m3u8(?:[?#]|$)/i.test(u) || m.includes("mpegurl")) return "hls";
+    if (/\.(?:mp4|webm|ogg|mov|m4v)(?:[?#]|$)/i.test(u) || m.startsWith("video/")) return "direct";
+    return "embed";
+  }};
+  const addVid = (rawSrc, rawPoster, kind, base) => {{
+    if (videos.length >= 40) return;
+    const cleaned = String(rawSrc || "").replace(/\\\//g, "/").replace(/\\u0026/gi, "&").replace(/&amp;/g, "&").trim();
+    const u = abs(cleaned, base);
+    if (!u || !isHttp(u) || seenVid.has(u)) return;
+    if (/\.(?:js|css|json|jpg|jpeg|png|webp|gif|svg|woff2?)(?:[?#]|$)/i.test(u)) return;
+    seenVid.add(u);
+    const p = abs((rawPoster || defaultPoster || "").trim(), base);
+    videos.push({{ src: u, poster: isHttp(p) ? p : "", kind: kind || classifyVid(u, "") }});
+  }};
+
+  const scanDoc = (doc, win, base) => {{
+    for (const img of doc.querySelectorAll("img")) {{
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      if (img.complete && w > 0 && h > 0 && w < 48 && h < 48) continue;
+      const parentA = img.closest("a[href]");
+      const aHref = parentA ? (parentA.getAttribute("href") || "").trim() : "";
+      if (aHref && /\.(?:jpe?g|png|webp|avif|gif|bmp)(?:[?#]|$)/i.test(aHref)) {{
+        pushImg(aHref, img.alt || img.title || "", w, h, base);
+      }}
+      pushImg(getImgRaw(img), img.alt || img.title || "", w, h, base);
+    }}
+    for (const srcEl of doc.querySelectorAll("picture source")) {{
+      const best = pickBestSrcset(srcEl.getAttribute("data-srcset") || srcEl.getAttribute("srcset") || "");
+      if (best) pushImg(best, "", 0, 0, base);
+    }}
+    for (const a of doc.querySelectorAll("a[href]")) {{
+      const href = (a.getAttribute("href") || "").trim();
+      if (/\.(?:jpe?g|png|webp|avif|gif)(?:[?#]|$)/i.test(href)) {{
+        pushImg(href, a.getAttribute("title") || a.textContent || "", 0, 0, base);
+      }} else if (/\.(?:m3u8|mp4|webm|mov|m4v)(?:[?#]|$)/i.test(href)) {{
+        addVid(href, "", null, base);
+      }}
+    }}
+    let bgChecked = 0;
+    for (const el of doc.querySelectorAll("[style*='background'], .cover, .poster, .img, .thumb, [data-bg], [data-background]")) {{
+      if (bgChecked++ >= 220 || images.length >= 160) break;
+      const dataBg = el.getAttribute("data-bg") || el.getAttribute("data-background") || "";
+      if (dataBg) pushImg(dataBg, el.getAttribute("title") || "", 0, 0, base);
+      const st = el.getAttribute("style") || "";
+      const m = st.match(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/i);
+      if (m) pushImg(m[1], el.getAttribute("title") || "", 0, 0, base);
+      else if (win && win.getComputedStyle) {{
+        try {{
+          const rect = el.getBoundingClientRect();
+          if (rect.width >= 120 && rect.height >= 120) {{
+            const bg = win.getComputedStyle(el).backgroundImage || "";
+            const cm = bg.match(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/i);
+            if (cm) pushImg(cm[1], el.getAttribute("title") || "", Math.round(rect.width), Math.round(rect.height), base);
+          }}
+        }} catch (_) {{}}
+      }}
+    }}
+    let canvasCount = 0;
+    for (const cv of doc.querySelectorAll("canvas")) {{
+      if (canvasCount >= 12 || images.length >= 160) break;
+      if (cv.width >= 240 && cv.height >= 240) {{
+        try {{
+          const dataUrl = cv.toDataURL("image/webp", 0.82);
+          if (dataUrl && dataUrl.length < 180000) {{
+            pushImg(dataUrl, "画布图片", cv.width, cv.height, base);
+            canvasCount++;
+          }}
+        }} catch (_) {{}}
+      }}
+    }}
+
+    for (const v of doc.querySelectorAll("video")) {{
+      const poster = v.getAttribute("poster") || v.getAttribute("data-poster") || "";
+      if (poster && !defaultPoster) {{
+        const p = abs(poster, base);
+        if (isHttp(p)) defaultPoster = p;
+      }}
+      for (const attr of ["data-src", "data-url", "data-fallback", "data-hls", "data-video", "src"]) {{
+        const val = v.getAttribute(attr);
+        if (val) addVid(val, poster, null, base);
+      }}
+      if (v.currentSrc && isHttp(v.currentSrc)) addVid(v.currentSrc, poster, null, base);
+      for (const s of v.querySelectorAll("source")) {{
+        const su = s.getAttribute("data-src") || s.getAttribute("src") || "";
+        const st = s.getAttribute("type") || "";
+        if (su) addVid(su, poster, classifyVid(su, st), base);
+      }}
+    }}
+    for (const el of doc.querySelectorAll("#video-player[data-src], [data-video-url], [data-play-url], [data-hls-url], [data-svf-video], [data-inline-videos], [data-src*='.m3u8'], [data-src*='.mp4']")) {{
+      for (const attr of ["data-src", "data-video-url", "data-play-url", "data-hls-url", "data-fallback"]) {{
+        const val = el.getAttribute(attr);
+        if (val) addVid(val, el.getAttribute("data-poster") || "", null, base);
+      }}
+      const inlineRaw = el.getAttribute("data-inline-videos");
+      if (inlineRaw) {{
+        try {{
+          const arr = JSON.parse(inlineRaw);
+          if (Array.isArray(arr)) for (const item of arr) if (item && item.src) addVid(item.src, item.poster || "", null, base);
+        }} catch (_) {{}}
+      }}
+    }}
+    for (const m of doc.querySelectorAll('meta[property^="og:video"], meta[itemprop="contentUrl"]')) {{
+      const c = m.getAttribute("content") || "";
+      if (c) addVid(c, "", null, base);
+    }}
+    if (win && Array.isArray(win.__kairosSniffedMedia)) {{
+      for (const su of win.__kairosSniffedMedia) addVid(su, "", null, base);
+    }}
+    try {{
+      if (win && win.performance && win.performance.getEntriesByType) {{
+        for (const entry of win.performance.getEntriesByType("resource")) {{
+          const name = entry && entry.name ? String(entry.name) : "";
+          if (/\.(?:m3u8|mp4|webm|mov|m4v|mpd|flv)(?:[?#]|$)/i.test(name)) addVid(name, "", null, base);
+        }}
+      }}
+    }} catch (_) {{}}
+
+    for (const sc of doc.querySelectorAll("script")) {{
+      const txt = sc.textContent || "";
+      if (!txt || txt.length > 300000) continue;
+      if (sc.id === "ai-playback-data") {{
+        try {{
+          const c = JSON.parse(txt);
+          const eps = (c && Array.isArray(c.episodes) && c.episodes.length) ? c.episodes : (c && c.fullUrl ? String(c.fullUrl).split("#") : []);
+          for (const ep of eps) addVid(ep, "", null, base);
+        }} catch (_) {{}}
+      }}
+      if ((sc.getAttribute("type") || "").toLowerCase() === "application/ld+json") {{
+        try {{
+          const ld = JSON.parse(txt);
+          const items = Array.isArray(ld) ? ld : [ld];
+          for (const it of items) {{
+            if (it && it.contentUrl) addVid(it.contentUrl, it.thumbnailUrl || "", null, base);
+            if (it && it.embedUrl) addVid(it.embedUrl, it.thumbnailUrl || "", "embed", base);
+          }}
+        }} catch (_) {{}}
+      }}
+      const vc = txt.match(/window\.videoConfig\s*=\s*(\{{[\s\S]{{1,4000}}?\}})\s*;/);
+      if (vc) {{
+        try {{
+          const obj = JSON.parse(vc[1]);
+          if (obj && obj.img && !defaultPoster) defaultPoster = abs(obj.img, base);
+          if (obj && obj.url) addVid(obj.url, obj.img || "", null, base);
+        }} catch (_) {{}}
+      }}
+      const pa = txt.match(/player_aaaa\s*=\s*(\{{[\s\S]{{10,4000}}?\}})/);
+      if (pa) {{
+        try {{
+          const obj = JSON.parse(pa[1]);
+          if (obj && typeof obj.url === "string") {{
+            let u = obj.url.trim();
+            if (obj.encrypt === 1 || obj.encrypt === "1") try {{ u = decodeURIComponent(u); }} catch (_) {{}}
+            else if (obj.encrypt === 2 || obj.encrypt === "2") try {{ u = decodeURIComponent(atob(u)); }} catch (_) {{}}
+            addVid(u, "", null, base);
+          }}
+        }} catch (_) {{}}
+      }}
+      const urlRe = /["'](https?:\\?\/\\?\/[^"'\s<>]+\.(?:m3u8|mp4|webm|mov|m4v)(?:\?[^"'\s<>]*)?)["']/gi;
+      let um;
+      while ((um = urlRe.exec(txt)) !== null) {{
+        addVid(um[1], "", null, base);
+        if (videos.length >= 40) break;
+      }}
+    }}
+
+    for (const f of doc.querySelectorAll("iframe")) {{
+      const fu = abs(f.getAttribute("data-src") || f.getAttribute("src") || "", base);
+      if (isHttp(fu) && /(?:player|video|embed|play|m3u8|mp4|dplayer|artplayer|hls|vod|stream|bilibili|youtube|vimeo|iqiyi|youku)/i.test(fu)) {{
+        addVid(fu, "", "embed", base);
+      }}
+      try {{
+        if (f.contentDocument && f.contentDocument !== doc) {{
+          scanDoc(f.contentDocument, f.contentWindow, fu || base);
+        }}
+      }} catch (_) {{}}
+    }}
+  }};
+
+  scanDoc(document, window, location.href);
+  if (images.length === 0 && defaultPoster) pushImg(defaultPoster, document.title || "", 0, 0, location.href);
+
+  const root = document.querySelector("article, main, [role='main'], #content, .content, .article-content") || document.body;
+  let html = "";
+  if (root) {{
+    const clone = root.cloneNode(true);
+    for (const bad of clone.querySelectorAll("script,style,noscript,svg,iframe,nav,footer,aside,form,button,input,select,textarea")) bad.remove();
+    for (const img of clone.querySelectorAll("img")) {{
+      const u = abs(getImgRaw(img), location.href);
+      if (u && (isHttp(u) || /^data:image\//i.test(u))) img.setAttribute("src", u);
+      img.removeAttribute("srcset");
+    }}
+    for (const a of clone.querySelectorAll("a[href]")) {{
+      const u = abs(a.getAttribute("href") || "");
+      if (u && isHttp(u)) a.setAttribute("href", u);
+    }}
+    html = clone.innerHTML;
+  }}
+  const build = (h, imgs) => JSON.stringify({{ url: location.href, title: (document.title || "").trim(), html: h, images: imgs, videos }});
+  let payload = build(html, images);
+  if (encodeURIComponent(payload).length > 360000) payload = build(html.slice(0, 60000), images);
+  if (encodeURIComponent(payload).length > 360000) payload = build("", images);
+  if (encodeURIComponent(payload).length > 360000) payload = build("", images.filter((i) => isHttp(i.src)));
+  location.href = "kairos-clip://" + token + "?d=" + encodeURIComponent(payload);
+}})();"##
+    )
 }
 
 #[tauri::command]
@@ -823,6 +1199,7 @@ async fn perform_fetch(
     base_headers: &HeaderMap,
     proxy_url: Option<&str>,
     cookie_jar: &Mutex<HashMap<String, HashMap<String, String>>>,
+    binary: bool,
 ) -> Result<FetchUrlResult, String> {
     let via_proxy = proxy_url.is_some();
     let mut builder = reqwest::Client::builder()
@@ -932,16 +1309,21 @@ async fn perform_fetch(
             .to_owned();
 
         let mut resp = resp;
+        let max_bytes = if binary { 8 * 1024 * 1024 } else { MAX_FETCH_BYTES };
         let mut buf: Vec<u8> = Vec::new();
         while let Some(chunk) = resp.chunk().await.map_err(|err| format!("读取响应失败：{err}"))? {
-            if buf.len().saturating_add(chunk.len()) > MAX_FETCH_BYTES {
-                return Err("返回内容超过 5 MB 上限".into());
+            if buf.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(if binary { "返回二进制内容超过 8 MB 上限".into() } else { "返回内容超过 5 MB 上限".into() });
             }
             buf.extend_from_slice(&chunk);
         }
 
-        let raw_body = String::from_utf8_lossy(&buf);
-        let body = raw_body.strip_prefix('\u{feff}').unwrap_or(&raw_body).to_owned();
+        let body = if binary {
+            STANDARD.encode(&buf)
+        } else {
+            let raw_body = String::from_utf8_lossy(&buf);
+            raw_body.strip_prefix('\u{feff}').unwrap_or(&raw_body).to_owned()
+        };
         return Ok(FetchUrlResult {
             status: status.as_u16(),
             final_url: current.to_string(),
@@ -960,7 +1342,9 @@ pub async fn rss_fetch_url(
     headers: Option<HashMap<String, String>>,
     method: Option<String>,
     body: Option<String>,
+    binary: Option<bool>,
 ) -> Result<FetchUrlResult, String> {
+    let is_binary = binary.unwrap_or(false);
     let initial = Url::parse(url.trim()).map_err(|_| "网址格式无效")?;
     let http_method = method.unwrap_or_else(|| "GET".to_owned());
     if !http_method.eq_ignore_ascii_case("GET") && !http_method.eq_ignore_ascii_case("POST") {
@@ -976,7 +1360,7 @@ pub async fn rss_fetch_url(
     if let Some(custom) = headers {
         for (k, v) in custom {
             let lower = k.trim().to_ascii_lowercase();
-            if matches!(lower.as_str(), "cookie" | "authorization" | "host" | "content-length") {
+            if matches!(lower.as_str(), "cookie" | "host" | "content-length") {
                 continue;
             }
             if lower == "user-agent" { has_ua = true; }
@@ -1009,18 +1393,18 @@ pub async fn rss_fetch_url(
         .flatten();
 
     if let Some(px) = proxy_url {
-        match perform_fetch(initial.clone(), &http_method, body.as_deref(), &header_map, Some(&px), &state.cookies).await {
+        match perform_fetch(initial.clone(), &http_method, body.as_deref(), &header_map, Some(&px), &state.cookies, is_binary).await {
             Ok(res) => Ok(res),
             Err(proxy_err) => {
                 // 仅当代理本身连接失败时尝试直连，若直连撞本机 DNS 污染则返回原始代理错误避免误导
-                match perform_fetch(initial, &http_method, body.as_deref(), &header_map, None, &state.cookies).await {
+                match perform_fetch(initial, &http_method, body.as_deref(), &header_map, None, &state.cookies, is_binary).await {
                     Ok(res) => Ok(res),
                     Err(_) => Err(proxy_err),
                 }
             }
         }
     } else {
-        perform_fetch(initial, &http_method, body.as_deref(), &header_map, None, &state.cookies).await
+        perform_fetch(initial, &http_method, body.as_deref(), &header_map, None, &state.cookies, is_binary).await
     }
 }
 
@@ -1028,17 +1412,48 @@ pub async fn rss_fetch_url(
 pub async fn rss_fetch_image(
     url: String,
     referer: Option<String>,
+    headers: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     let initial = Url::parse(url.trim()).map_err(|_| "图片地址无效")?;
     if !is_safe_http_url(&initial) {
         return Err("仅支持加载公网 HTTP/HTTPS 图片".into());
     }
     let mut header_map = HeaderMap::new();
-    header_map.insert(HeaderName::from_static("user-agent"), HeaderValue::from_static(DEFAULT_UA));
-    header_map.insert(
-        HeaderName::from_static("accept"),
-        HeaderValue::from_static("image/avif,image/webp,image/apng,image/*,*/*;q=0.8"),
-    );
+    let mut has_ua = false;
+    let mut has_accept = false;
+    let mut has_lang = false;
+    if let Some(custom) = headers {
+        for (k, v) in custom {
+            let lower = k.trim().to_ascii_lowercase();
+            if matches!(lower.as_str(), "cookie" | "host" | "content-length") {
+                continue;
+            }
+            if lower == "user-agent" { has_ua = true; }
+            if lower == "accept" { has_accept = true; }
+            if lower == "accept-language" { has_lang = true; }
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.trim().as_bytes()),
+                HeaderValue::from_str(v.trim()),
+            ) {
+                header_map.insert(name, val);
+            }
+        }
+    }
+    if !has_ua {
+        header_map.insert(HeaderName::from_static("user-agent"), HeaderValue::from_static(DEFAULT_UA));
+    }
+    if !has_accept {
+        header_map.insert(
+            HeaderName::from_static("accept"),
+            HeaderValue::from_static("image/avif,image/webp,image/apng,image/*,*/*;q=0.8"),
+        );
+    }
+    if !has_lang {
+        header_map.insert(
+            HeaderName::from_static("accept-language"),
+            HeaderValue::from_static("zh-CN,zh;q=0.9,en;q=0.8"),
+        );
+    }
     if let Some(r) = referer.as_deref().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 1024) {
         if let Ok(val) = HeaderValue::from_str(r) {
             header_map.insert(HeaderName::from_static("referer"), val);
@@ -1212,5 +1627,16 @@ mod tests {
         h2.append("set-cookie", HeaderValue::from_static("tok=deleted; Max-Age=0"));
         absorb_set_cookies(&jar, "example.org", &h2);
         assert_eq!(build_cookie_header(&jar, "example.org").as_deref(), Some("sid=abc123"));
+    }
+
+    #[test]
+    fn builds_capture_script_with_one_time_token() {
+        let script = build_capture_script("cap-42-abcd");
+        assert!(script.contains("cap-42-abcd"));
+        assert!(script.contains("kairos-clip://"));
+        assert!(script.contains("__kairosSniffedMedia"));
+        assert!(script.contains("performance.getEntriesByType"));
+        assert!(script.contains("data-inline-videos"));
+        assert!(MEDIA_SNIFFER_JS.contains("__kairosSniffedMedia"));
     }
 }

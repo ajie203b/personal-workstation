@@ -13,6 +13,8 @@ export interface RssSourceRules {
   nextUrl?: string
   toc?: Pick<RssSourceRules, 'articles' | 'title' | 'link'>
   tocUrl?: string
+  searchUrl?: string
+  search?: Pick<RssSourceRules, 'articles' | 'title' | 'link' | 'pubDate' | 'image' | 'description'>
 }
 
 export interface RssSource {

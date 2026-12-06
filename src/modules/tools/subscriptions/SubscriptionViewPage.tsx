@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
+  BookmarkPlus,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Globe,
+  Loader2,
   PictureInPicture2,
   List,
+  Search,
   ShieldCheck,
+  SlidersHorizontal,
   Monitor,
   Trash2,
+  X,
 } from 'lucide-react'
 import { db } from '@/db/db'
 import { Button } from '@/shared/ui/Button'
 import { InfoTip } from '@/shared/ui/InfoTip'
 import { MenuItem } from '@/shared/ui/Menu'
+import { Dialog } from '@/shared/ui/Sheet'
 import { SubscriptionBrowserBar } from './SubscriptionBrowserBar'
 import { TopProgressLine } from '@/shared/ui/TopProgressLine'
 import { cn } from '@/lib/cn'
@@ -21,6 +29,7 @@ import { isNative, isTauri } from '@/lib/native'
 import { isSaveCancelled, saveBlob } from '@/lib/saveFile'
 import { useUi } from '@/stores/ui'
 import {
+  captureEmbeddedContainer,
   clearContainerBrowsingData,
   closeEmbeddedContainer,
   detachEmbeddedContainer,
@@ -34,17 +43,27 @@ import {
   showEmbeddedContainer,
   subscribeContainerEvents,
 } from './containerBridge'
+import { extractArticle } from '@/modules/tools/article/articleParse'
+import { SaveToDocsDialog, type SaveCaptureContext } from './SaveToDocsDialog'
+import { extractMediaFromHtml } from './saveToDocs'
 import { SmartSubscriptionImage } from './SmartSubscriptionImage'
 import { RichHtmlSandboxFrame } from './RichHtmlSandboxFrame'
 import { parseLegadoRequestSpec } from './legadoParser'
 import {
   createRuleRuntimeContext,
+  evalSourceLoginViewNameAsync,
+  extractSourceExtensions,
+  loadPersistedSourceVars,
   parseFeedText,
   parseRuleArticlesAsync,
   parseRuleContentAsync,
-  sanitizeArticleHtml,
-  resolveSortCategoriesAsync,
   resolveBookTocUrl,
+  resolveLegadoRequestSpecAsync,
+  resolveSortCategoriesAsync,
+  resolveSourceHeadersAsync,
+  runSourceLoginActionAsync,
+  sanitizeArticleHtml,
+  savePersistedSourceVars,
   type RuleRuntimeContext,
 } from './ruleEngine'
 import { markArticleRead, saveArticlesCache, setRssSourceAllowScript } from './store'
@@ -98,19 +117,42 @@ export function SubscriptionViewPage() {
   const [articleRevision, setArticleRevision] = useState(0)
   const [articleBase, setArticleBase] = useState('')
   const [articleError, setArticleError] = useState('')
+  const [articleScriptError, setArticleScriptError] = useState('')
+  const [sandboxIssue, setSandboxIssue] = useState('')
   const [mediaError, setMediaError] = useState(false)
   const [chapters, setChapters] = useState<RssArticleItem[]>([])
   const [menuOpen, setMenuOpen] = useState(false)
   const [containerRevision, setContainerRevision] = useState(0)
   const [articleHtml, setArticleHtml] = useState('')
+  const [articleRawHtml, setArticleRawHtml] = useState('')
   const [articleRenderMode, setArticleRenderMode] = useState<'clean' | 'rich'>('clean')
   const [loadingArticle, setLoadingArticle] = useState(false)
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
+  const [saveCapturing, setSaveCapturing] = useState(false)
+  const [saveCaptureError, setSaveCaptureError] = useState('')
+  const [saveContext, setSaveContext] = useState<SaveCaptureContext | null>(null)
+  const [capturingTrigger, setCapturingTrigger] = useState(false)
+  const [resolvedHeaders, setResolvedHeaders] = useState<Record<string, string> | undefined>(undefined)
+  const [searchInput, setSearchInput] = useState('')
+  const [activeSearchQuery, setActiveSearchQuery] = useState('')
+  const [categoriesExpanded, setCategoriesExpanded] = useState(false)
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [sourceSettingsOpen, setSourceSettingsOpen] = useState(false)
+  const [loginInputs, setLoginInputs] = useState<Record<string, string>>({})
+  const [loginViewLabels, setLoginViewLabels] = useState<Record<number, string>>({})
+  const [loginActionBusy, setLoginActionBusy] = useState(false)
+  const [categoriesRefreshSeq, setCategoriesRefreshSeq] = useState(0)
+  const handledOpenUrlRef = useRef('')
 
   const stageRef = useRef<HTMLDivElement>(null)
   const articleRef = useRef<HTMLElement>(null)
   const openedKeyRef = useRef('')
   const runtimeRef = useRef<RuleRuntimeContext | null>(null)
 
+  const sourceExt = useMemo(
+    () => (source ? extractSourceExtensions(source) : { loginUi: [] }),
+    [source?.rules, source?.rawJson],
+  )
   const hasRuleView = source?.kind !== 'webview' || Boolean(source?.rules?.articles || source?.rules?.content)
   const defaultWebview = !hasRuleView
   const compactView = compactOverride ?? (hostOf(currentUrl || source?.url || '') === 'cos.cosplayla.com' || /Android|iPhone|Mobile/i.test(source?.customUa ?? ''))
@@ -119,10 +161,28 @@ export function SubscriptionViewPage() {
 
   const activeCategory = categories[activeCategoryIdx]
   const rawCategorySpec = activeCategory?.rawUrl ?? source?.url ?? ''
+  const activeFeedSpec = activeSearchQuery && sourceExt.searchUrl ? sourceExt.searchUrl : rawCategorySpec
+  const filteredCategories = useMemo(() => {
+    const q = categoryFilter.trim().toLowerCase()
+    const indexed = categories.map((cat, idx) => ({ cat, idx }))
+    if (!q) return indexed
+    return indexed.filter(({ cat }) => cat.name.toLowerCase().includes(q))
+  }, [categories, categoryFilter])
+  const visibleCategories = categoriesExpanded || categoryFilter.trim()
+    ? filteredCategories
+    : filteredCategories.slice(0, 14)
 
   const topBusy = containerLoading || detaching || loadingFeed
   const topProg = useSmoothProgress(topBusy, loadingFeed ? feedStage : undefined)
   const articleProg = useSmoothProgress(Boolean(activeArticle && loadingArticle))
+
+  const showOriginal = useCallback((url: string) => {
+    if (isWebviewMode && url === (webviewTargetUrl || source?.url)) setContainerRevision(n => n + 1)
+    setWebviewTargetUrl(url)
+    setCurrentUrl(url)
+    setDetachedNotice(false)
+    setViewModeOverride('webview')
+  }, [isWebviewMode, webviewTargetUrl, source?.url])
 
   useEffect(() => {
     if (!source) return
@@ -140,10 +200,25 @@ export function SubscriptionViewPage() {
     setArticles([])
     setFeedError('')
     setFeedDebug('')
-    runtimeRef.current = createRuleRuntimeContext(source, source.url, 1)
+    setSearchInput('')
+    setActiveSearchQuery('')
+    setCategoriesExpanded(false)
+    setCategoryFilter('')
+    setResolvedHeaders(undefined)
+
+    const runtime = createRuleRuntimeContext(source, source.url, 1)
+    const persisted = loadPersistedSourceVars(source.id)
+    for (const [k, v] of persisted.entries()) runtime.vars.set(k, v)
+    runtime.onToast = (msg) => useUi.getState().toast(msg)
+    runtime.onOpenUrl = (u) => showOriginal(u)
+    runtimeRef.current = runtime
 
     let active = true
-    void resolveSortCategoriesAsync(source, runtimeRef.current).then((cats) => {
+    void resolveSourceHeadersAsync(source, runtime).then((hdrs) => {
+      if (active) setResolvedHeaders(Object.keys(hdrs).length ? hdrs : undefined)
+    }).catch(() => undefined)
+
+    void resolveSortCategoriesAsync(source, runtime).then((cats) => {
       if (active) {
         setCategories(cats)
         setCategoriesReady(true)
@@ -153,6 +228,19 @@ export function SubscriptionViewPage() {
     })
     return () => { active = false }
   }, [source?.id, source?.url, source?.sortUrl])
+
+  useEffect(() => {
+    if (!source || categoriesRefreshSeq === 0 || !runtimeRef.current) return
+    let active = true
+    void resolveSortCategoriesAsync(source, runtimeRef.current).then((cats) => {
+      if (!active) return
+      setCategories(cats)
+      setActiveCategoryIdx(0)
+      setPageNum(1)
+      setArticles([])
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [categoriesRefreshSeq, source?.id])
 
   useEffect(() => {
     let dispose: (() => void) | undefined
@@ -260,7 +348,7 @@ export function SubscriptionViewPage() {
     })
   }, [source, isWebviewMode, webviewTargetUrl])
 
-  // RSS / 规则源抓取（完整支持 POST、请求体、分页与受控 Legado JS 规则沙箱）
+  // RSS / 规则源抓取（完整支持 POST、请求体、动态 header、分页表达式、搜索与受控 Legado JS 规则沙箱）
   const feedRequest = useRef(0)
   const loadFeed = useCallback(async (
     src: RssSource,
@@ -268,6 +356,7 @@ export function SubscriptionViewPage() {
     page: number,
     append: boolean,
     catName?: string,
+    searchQuery?: string,
   ) => {
     const request = ++feedRequest.current
     setLoadingFeed(true)
@@ -275,7 +364,13 @@ export function SubscriptionViewPage() {
     setFeedError('')
     setFeedDebug('')
     try {
-      const spec = parseLegadoRequestSpec(rawSpec, src.url, page) ?? {
+      const runtime = runtimeRef.current ?? createRuleRuntimeContext(src, src.url, page)
+      runtime.page = page
+      runtime.searchKey = searchQuery || ''
+      runtimeRef.current = runtime
+
+      const srcHeaders = await resolveSourceHeadersAsync(src, runtime)
+      const spec = (await resolveLegadoRequestSpecAsync(rawSpec, src.url, page, runtime, searchQuery)) ?? {
         url: src.url,
         method: 'GET' as const,
       }
@@ -288,9 +383,9 @@ export function SubscriptionViewPage() {
         bodyText = spec.dataPayload
         finalUrl = src.url
       } else {
+        const mergedHeaders = { ...srcHeaders, ...(spec.headers ?? {}) }
         const resp = await fetchSubscriptionUrl(spec.url, {
-          headerJson: src.headerJson,
-          headers: spec.headers,
+          headers: Object.keys(mergedHeaders).length ? mergedHeaders : undefined,
           method: spec.method,
           body: spec.body,
         })
@@ -300,22 +395,24 @@ export function SubscriptionViewPage() {
       }
       if (request !== feedRequest.current) return
       setFeedStage(0.68)
+      const ext = extractSourceExtensions(src)
+      const effectiveRules = searchQuery && ext.searchRules
+        ? { ...(src.rules ?? {}), ...ext.searchRules }
+        : src.rules
       const preview = bodyText.replace(/\s+/g, ' ').slice(0, 260)
-      const debugLine = `${spec.method} ${spec.url} → HTTP ${status}\nruleArticles: ${src.rules?.articles ?? '(未设置)'}\n响应片段: ${preview || '(空)'}`
+      const debugLine = `${spec.method} ${spec.url} → HTTP ${status}\nruleArticles: ${effectiveRules?.articles ?? '(未设置)'}\n响应片段: ${preview || '(空)'}`
       if (status >= 400) {
         setFeedDebug(debugLine)
-        setFeedError(`目标站点返回 HTTP ${status}（可能是分类规则已失效或需要站点登录）`)
+        setFeedError(`目标站点返回 HTTP ${status}（可能是分类规则已失效、线路需切换或需要站点登录）`)
         return
       }
       const base = finalUrl
-      const runtime = runtimeRef.current ?? createRuleRuntimeContext(src, base, page)
       runtime.baseUrl = base
       runtime.page = page
-      runtimeRef.current = runtime
 
-      let parsed = src.kind === 'rss' ? parseFeedText(bodyText, base) : []
-      if (!parsed.length) parsed = await parseRuleArticlesAsync(bodyText, base, autoReader ? undefined : src.rules, runtime)
-      if (!parsed.length && (autoReader || !src.rules?.articles) && /<(?:article|main|video|p)\b/i.test(bodyText)) {
+      let parsed = !searchQuery && src.kind === 'rss' ? parseFeedText(bodyText, base) : []
+      if (!parsed.length) parsed = await parseRuleArticlesAsync(bodyText, base, autoReader ? undefined : effectiveRules, runtime)
+      if (!parsed.length && (autoReader || !effectiveRules?.articles) && /<(?:article|main|video|p)\b/i.test(bodyText)) {
         parsed = [{ id: src.id, title: catName || src.name, link: base }]
       }
 
@@ -337,10 +434,10 @@ export function SubscriptionViewPage() {
       } else {
         setArticles(parsed)
         if (parsed.length > 0) {
-          if (!autoReader) await saveArticlesCache(src.id, parsed, catName)
+          if (!autoReader && !searchQuery) await saveArticlesCache(src.id, parsed, catName)
         } else {
           setFeedDebug(debugLine)
-          setFeedError('规则未解析到条目，可展开下方详情或切换分类查看')
+          setFeedError(searchQuery ? `未搜到与「${searchQuery}」相关的内容` : '规则未解析到条目，可展开下方详情、切换分类或打开源设置切线路')
         }
       }
     } catch (e) {
@@ -356,25 +453,24 @@ export function SubscriptionViewPage() {
 
   useEffect(() => {
     setLoadingFeed(false)
-    if (!source || isWebviewMode || !categoriesReady || !rawCategorySpec) return
-    if (!autoReader && source.rules?.content && !source.rules.articles && source.kind !== 'rss') {
-      setArticles([{ id: source.id, link: rawCategorySpec, title: activeCategory?.name || source.name }])
+    if (!source || isWebviewMode || !categoriesReady || !activeFeedSpec) return
+    if (!activeSearchQuery && !autoReader && source.rules?.content && !source.rules.articles && source.kind !== 'rss') {
+      setArticles([{ id: source.id, link: activeFeedSpec, title: activeCategory?.name || source.name }])
       return
     }
-    if (!autoReader && pageNum === 1 && cached?.category === activeCategory?.name && cached?.items?.length && articles.length === 0) {
+    if (!activeSearchQuery && !autoReader && pageNum === 1 && cached?.category === activeCategory?.name && cached?.items?.length && articles.length === 0) {
       setArticles(cached.items)
     }
-    void loadFeed(source, rawCategorySpec, pageNum, pageNum > 1, activeCategory?.name)
+    void loadFeed(
+      source,
+      activeFeedSpec,
+      pageNum,
+      pageNum > 1,
+      activeSearchQuery ? `搜索：${activeSearchQuery}` : activeCategory?.name,
+      activeSearchQuery || undefined,
+    )
     return () => { feedRequest.current++ }
-  }, [source?.id, categoriesReady, rawCategorySpec, pageNum, isWebviewMode, autoReader])
-
-  const showOriginal = (url: string) => {
-    if (isWebviewMode && url === (webviewTargetUrl || source?.url)) setContainerRevision(n => n + 1)
-    setWebviewTargetUrl(url)
-    setCurrentUrl(url)
-    setDetachedNotice(false)
-    setViewModeOverride('webview')
-  }
+  }, [source?.id, categoriesReady, activeFeedSpec, pageNum, isWebviewMode, autoReader, activeSearchQuery, categoriesRefreshSeq])
 
   const openArticleDetail = (item: RssArticleItem) => {
     if (!source) return
@@ -388,54 +484,99 @@ export function SubscriptionViewPage() {
     let active = true
     setLoadingArticle(true)
     setArticleError('')
+    setArticleScriptError('')
+    setSandboxIssue('')
     setMediaError(false)
     setChapters([])
     setArticleHtml('')
+    setArticleRawHtml('')
     setArticleBase('')
     const load = async () => {
+      const runtime = runtimeRef.current ?? createRuleRuntimeContext(source, source.url)
+      const srcHeaders = await resolveSourceHeadersAsync(source, runtime)
       const spec = parseLegadoRequestSpec(activeArticle.link, source.url)
       if (!spec) throw new Error('文章地址无效')
       let base = spec.url
+      let rawBody = ''
       let result
       if (activeArticle.content) {
+        rawBody = activeArticle.content
         result = { mode: 'clean' as const, html: sanitizeArticleHtml(activeArticle.content, base) }
-      } else if (/\.(mp4|m3u8|webm)$/i.test(new URL(base).pathname)) {
+      } else if (/\.(mp4|m3u8|webm)(?:[?#]|$)/i.test(base)) {
         const video = document.createElement('video')
         video.setAttribute('src', base)
         result = { mode: 'clean' as const, html: sanitizeArticleHtml(video.outerHTML, base) }
       } else {
+        const mergedHeaders = { ...srcHeaders, ...(spec.headers ?? {}) }
         const resp = spec.dataPayload === undefined
-          ? await fetchSubscriptionUrl(base, { headerJson: source.headerJson, headers: spec.headers, method: spec.method, body: spec.body })
+          ? await fetchSubscriptionUrl(base, {
+              headers: Object.keys(mergedHeaders).length ? mergedHeaders : undefined,
+              method: spec.method,
+              body: spec.body,
+            })
           : { body: spec.dataPayload, status: 200, finalUrl: source.url }
         if (!active) return
         if (resp.status >= 400) throw new Error(`原网页返回 HTTP ${resp.status}`)
         base = resp.finalUrl || base
-        const runtime = runtimeRef.current ?? createRuleRuntimeContext(source, base)
+        rawBody = resp.body
         if (activeArticle.bookStage === 'book' && source.rules?.toc) {
           let tocBody = resp.body
+          let tocBase = base
           if (source.rules.tocUrl) {
             const target = await resolveBookTocUrl(resp.body, source.rules.tocUrl, { ...runtime, baseUrl: base, bookUrl: spec.url })
             const toc = target && parseLegadoRequestSpec(target, base)
             if (toc && (toc.url !== base || toc.method === 'POST')) {
-              const reply = await fetchSubscriptionUrl(toc.url, { headerJson: source.headerJson, headers: toc.headers, method: toc.method, body: toc.body })
+              const tocHeaders = { ...srcHeaders, ...(toc.headers ?? {}) }
+              const reply = await fetchSubscriptionUrl(toc.url, {
+                headers: Object.keys(tocHeaders).length ? tocHeaders : undefined,
+                method: toc.method,
+                body: toc.body,
+              })
               if (reply.status >= 400) throw new Error(`目录返回 HTTP ${reply.status}`)
               tocBody = reply.body
-              base = reply.finalUrl || toc.url
+              tocBase = reply.finalUrl || toc.url
             }
           }
-          const entries = await parseRuleArticlesAsync(tocBody, base, source.rules.toc, { ...runtime, baseUrl: base })
+          const entries = await parseRuleArticlesAsync(tocBody, tocBase, source.rules.toc, { ...runtime, baseUrl: tocBase })
           if (!active) return
           if (!entries.length) throw new Error('目录规则未找到章节')
-          setArticleBase(base)
-          setChapters(entries)
-          return
+          if (entries.length === 1) {
+            // 单章/单视频/短篇直达正文，避免多点一次只有 1 项的目录页
+            const only = entries[0]
+            const chSpec = parseLegadoRequestSpec(only.link, tocBase)
+            let chBody = tocBody
+            let chBase = tocBase
+            if (chSpec && chSpec.url !== tocBase && chSpec.url.split('#')[0] !== tocBase.split('#')[0]) {
+              const chHeaders = { ...srcHeaders, ...(chSpec.headers ?? {}) }
+              const chReply = await fetchSubscriptionUrl(chSpec.url, {
+                headers: Object.keys(chHeaders).length ? chHeaders : undefined,
+                method: chSpec.method,
+                body: chSpec.body,
+              })
+              if (chReply.status < 400) {
+                chBody = chReply.body
+                chBase = chReply.finalUrl || chSpec.url
+              }
+            }
+            base = chBase
+            rawBody = chBody
+            result = await parseRuleContentAsync(chBody, chBase, autoReader ? undefined : source.rules?.content, { ...runtime, baseUrl: chBase })
+          } else {
+            setArticleBase(tocBase)
+            setArticleRawHtml(tocBody)
+            setChapters(entries)
+            return
+          }
+        } else {
+          result = await parseRuleContentAsync(resp.body, base, autoReader ? undefined : source.rules?.content, { ...runtime, baseUrl: base })
         }
-        result = await parseRuleContentAsync(resp.body, base, autoReader ? undefined : source.rules?.content, { ...runtime, baseUrl: base })
       }
       if (!active) return
       setArticleBase(base)
+      setArticleRawHtml(rawBody)
       setArticleRenderMode(result.mode)
       setArticleHtml(result.html)
+      setArticleScriptError('scriptError' in result && result.scriptError ? result.scriptError : '')
       setMediaError('needsOriginalPlayer' in result && Boolean(result.needsOriginalPlayer))
       if (!result.html) setArticleError('未能提取正文，可在更多菜单中打开原网页。')
     }
@@ -445,8 +586,9 @@ export function SubscriptionViewPage() {
     return () => { active = false }
   }, [activeArticle, source, isWebviewMode, autoReader, articleRevision])
 
+  const overlayOpen = menuOpen || saveDialogOpen || sourceSettingsOpen
   useEffect(() => {
-    if (!isTauri() || !isWebviewMode || !stageRef.current || detachedNotice || !menuOpen) return
+    if (!isTauri() || !isWebviewMode || !stageRef.current || detachedNotice || !overlayOpen) return
     void hideEmbeddedContainer()
     return () => {
       const el = stageRef.current
@@ -454,7 +596,250 @@ export function SubscriptionViewPage() {
       const r = el.getBoundingClientRect()
       void showEmbeddedContainer(r.width > 10 && r.height > 10 ? { x: r.left, y: r.top, width: r.width, height: r.height } : undefined)
     }
-  }, [menuOpen, isWebviewMode, detachedNotice])
+  }, [overlayOpen, isWebviewMode, detachedNotice])
+
+  // 文档工作站点击「回到订阅源」时直达原页面
+  const openUrlState = (location.state as { openUrl?: string } | null)?.openUrl
+  useEffect(() => {
+    if (!source || !openUrlState || !/^https?:\/\//i.test(openUrlState)) return
+    const key = `${source.id}|${openUrlState}`
+    if (handledOpenUrlRef.current === key) return
+    handledOpenUrlRef.current = key
+    if (!hasRuleView || openUrlState === source.url) {
+      showOriginal(openUrlState)
+    } else {
+      openArticleDetail({ id: openUrlState, link: openUrlState, title: source.name })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source?.id, openUrlState])
+
+  const fetchChapterForSave = useCallback(async (chapter: RssArticleItem): Promise<{ html: string; baseUrl: string }> => {
+    if (!source) throw new Error('订阅源不存在')
+    const spec = parseLegadoRequestSpec(chapter.link, source.url)
+    if (!spec) throw new Error('章节地址无效')
+    if (chapter.content) {
+      return { html: sanitizeArticleHtml(chapter.content, spec.url), baseUrl: spec.url }
+    }
+    const runtime = runtimeRef.current ?? createRuleRuntimeContext(source, spec.url)
+    const srcHeaders = await resolveSourceHeadersAsync(source, runtime)
+    const mergedHeaders = { ...srcHeaders, ...(spec.headers ?? {}) }
+    const resp = spec.dataPayload === undefined
+      ? await fetchSubscriptionUrl(spec.url, {
+          headers: Object.keys(mergedHeaders).length ? mergedHeaders : undefined,
+          method: spec.method,
+          body: spec.body,
+        })
+      : { body: spec.dataPayload, status: 200, finalUrl: source.url }
+    if (resp.status >= 400) throw new Error(`章节返回 HTTP ${resp.status}`)
+    const base = resp.finalUrl || spec.url
+    const parsed = await parseRuleContentAsync(resp.body, base, autoReader ? undefined : source.rules?.content, { ...runtime, baseUrl: base })
+    return { html: parsed.html, baseUrl: base }
+  }, [source, autoReader])
+
+  const captureUrlByNetwork = useCallback(async (targetUrl: string, fallbackTitle: string): Promise<SaveCaptureContext> => {
+    if (!source) throw new Error('订阅源不存在')
+    const spec = parseLegadoRequestSpec(targetUrl, source.url)
+    if (!spec) throw new Error('目标地址无效')
+    const baseSpecUrl = spec.url
+    const runtime = runtimeRef.current ?? createRuleRuntimeContext(source, baseSpecUrl)
+    const srcHeaders = await resolveSourceHeadersAsync(source, runtime)
+    const cleanHeaders = Object.keys(srcHeaders).length ? srcHeaders : undefined
+
+    if (/\.(?:mp4|m3u8|webm|mov|m4v)(?:[?#]|$)/i.test(baseSpecUrl)) {
+      const videoHtml = `<video src="${baseSpecUrl.replace(/"/g, '&quot;')}"></video>`
+      const media = extractMediaFromHtml(videoHtml, baseSpecUrl)
+      return { title: fallbackTitle, url: baseSpecUrl, referer: source.url, headers: cleanHeaders, html: '', images: [], videos: media.videos }
+    }
+    const mergedHeaders = { ...srcHeaders, ...(spec.headers ?? {}) }
+    const resp = spec.dataPayload === undefined
+      ? await fetchSubscriptionUrl(baseSpecUrl, {
+          headers: Object.keys(mergedHeaders).length ? mergedHeaders : undefined,
+          method: spec.method,
+          body: spec.body,
+        })
+      : { body: spec.dataPayload, status: 200, finalUrl: source.url }
+    if (resp.status >= 400) throw new Error(`目标页返回 HTTP ${resp.status}`)
+    const finalUrl = resp.finalUrl || baseSpecUrl
+
+    // 书籍规则源从列表快捷保存时，先抓目录（多章时进入打包模式；单章/单视频时直取该章内容）
+    let bodyForContent = resp.body
+    let urlForContent = finalUrl
+    if (!isWebviewMode && !autoReader && source.rules?.toc) {
+      try {
+        let tocBody = resp.body
+        let tocBase = finalUrl
+        if (source.rules.tocUrl) {
+          const tocTarget = await resolveBookTocUrl(resp.body, source.rules.tocUrl, { ...runtime, baseUrl: finalUrl, bookUrl: baseSpecUrl })
+          const tocSpec = tocTarget && parseLegadoRequestSpec(tocTarget, finalUrl)
+          if (tocSpec && (tocSpec.url !== finalUrl || tocSpec.method === 'POST')) {
+            const tocHeaders = { ...srcHeaders, ...(tocSpec.headers ?? {}) }
+            const reply = await fetchSubscriptionUrl(tocSpec.url, {
+              headers: Object.keys(tocHeaders).length ? tocHeaders : undefined,
+              method: tocSpec.method,
+              body: tocSpec.body,
+            })
+            if (reply.status < 400) {
+              tocBody = reply.body
+              tocBase = reply.finalUrl || tocSpec.url
+            }
+          }
+        }
+        const entries = await parseRuleArticlesAsync(tocBody, tocBase, source.rules.toc, { ...runtime, baseUrl: tocBase })
+        if (entries.length > 1) {
+          return { title: fallbackTitle, url: finalUrl, referer: tocBase, headers: cleanHeaders, html: '', images: [], videos: [], chapters: entries }
+        }
+        if (entries.length === 1) {
+          const chSpec = parseLegadoRequestSpec(entries[0].link, tocBase)
+          if (chSpec && chSpec.url !== tocBase && chSpec.url.split('#')[0] !== tocBase.split('#')[0]) {
+            const chHeaders = { ...srcHeaders, ...(chSpec.headers ?? {}) }
+            const chReply = await fetchSubscriptionUrl(chSpec.url, {
+              headers: Object.keys(chHeaders).length ? chHeaders : undefined,
+              method: chSpec.method,
+              body: chSpec.body,
+            })
+            if (chReply.status < 400) {
+              bodyForContent = chReply.body
+              urlForContent = chReply.finalUrl || chSpec.url
+            }
+          }
+        }
+      } catch {
+        /* 退回正文提取 */
+      }
+    }
+
+    let html = ''
+    let title = fallbackTitle
+    if (!isWebviewMode && !autoReader && source.rules?.content) {
+      const parsed = await parseRuleContentAsync(bodyForContent, urlForContent, source.rules.content, { ...runtime, baseUrl: urlForContent })
+      html = parsed.html
+    }
+    if (!html) {
+      const extracted = extractArticle(bodyForContent, urlForContent)
+      html = extracted.contentHtml || bodyForContent
+      if (extracted.title && (!fallbackTitle || fallbackTitle === source.name)) title = extracted.title
+    }
+    const pageMedia = extractMediaFromHtml(bodyForContent, urlForContent)
+    const contentMedia = extractMediaFromHtml(html, urlForContent)
+    const seenImg = new Set(contentMedia.images.map((i) => i.src))
+    const mergedImages = [...contentMedia.images, ...pageMedia.images.filter((i) => !seenImg.has(i.src))]
+    const seenVid = new Set(contentMedia.videos.map((v) => v.src))
+    const mergedVideos = [...contentMedia.videos, ...pageMedia.videos.filter((v) => !seenVid.has(v.src))]
+    return {
+      title: title || source.name,
+      url: urlForContent,
+      referer: urlForContent,
+      headers: cleanHeaders,
+      html,
+      images: mergedImages,
+      videos: mergedVideos,
+    }
+  }, [source, isWebviewMode, autoReader])
+
+  const openSaveDialog = async (articleOverride?: RssArticleItem) => {
+    if (!source || capturingTrigger) return
+    setSaveCaptureError('')
+
+    // 1. 规则列表单项快捷保存
+    if (articleOverride) {
+      setSaveContext(null)
+      setSaveCapturing(true)
+      setSaveDialogOpen(true)
+      try {
+        if (articleOverride.content) {
+          const base = parseLegadoRequestSpec(articleOverride.link, source.url)?.url || source.url
+          const html = sanitizeArticleHtml(articleOverride.content, base)
+          const media = extractMediaFromHtml(html, base)
+          setSaveContext({
+            title: articleOverride.title || source.name,
+            url: base,
+            referer: base,
+            headers: resolvedHeaders,
+            html,
+            description: articleOverride.description,
+            images: media.images,
+            videos: media.videos,
+          })
+        } else {
+          const ctx = await captureUrlByNetwork(articleOverride.link, articleOverride.title || source.name)
+          setSaveContext({ ...ctx, description: articleOverride.description })
+        }
+      } catch (e) {
+        setSaveCaptureError(e instanceof Error ? e.message : '无法读取该条目内容')
+      } finally {
+        setSaveCapturing(false)
+      }
+      return
+    }
+
+    // 2. 规则阅读详情页 / 小说目录页：合并解析结果与原始页面 HTML 深度提取图片与视频
+    if (!isWebviewMode && activeArticle) {
+      const targetUrl = articleBase || parseLegadoRequestSpec(activeArticle.link, source.url)?.url || source.url
+      const contentMedia = extractMediaFromHtml(articleHtml, targetUrl)
+      const rawMedia = articleRawHtml && articleRawHtml !== articleHtml
+        ? extractMediaFromHtml(articleRawHtml, targetUrl)
+        : { images: [], videos: [] }
+      const seenImg = new Set(contentMedia.images.map((i) => i.src))
+      const mergedImages = [...contentMedia.images, ...rawMedia.images.filter((i) => !seenImg.has(i.src))]
+      if (activeArticle.image && !mergedImages.some((i) => i.src === activeArticle.image)) {
+        mergedImages.unshift({ src: activeArticle.image, alt: activeArticle.title })
+      }
+      const seenVid = new Set(contentMedia.videos.map((v) => v.src))
+      const mergedVideos = [...contentMedia.videos, ...rawMedia.videos.filter((v) => !seenVid.has(v.src))]
+      setSaveContext({
+        title: activeArticle.title || source.name,
+        url: targetUrl,
+        referer: targetUrl,
+        headers: resolvedHeaders,
+        html: articleHtml,
+        description: activeArticle.description,
+        images: mergedImages,
+        videos: mergedVideos,
+        chapters: chapters.length > 0 ? chapters : undefined,
+      })
+      setSaveCapturing(false)
+      setSaveDialogOpen(true)
+      return
+    }
+
+    // 3. 内嵌 WebView 轻应用：先在容器可见时抓取实时 DOM 快照，失败再走网络回退
+    const targetUrl = (isWebviewMode ? currentUrl : activeCategory?.url) || source.url
+    if (isWebviewMode && isTauri() && !detachedNotice) {
+      setCapturingTrigger(true)
+      try {
+        const snap = await captureEmbeddedContainer().catch(() => null)
+        if (snap && (snap.html.trim() || snap.images.length > 0 || snap.videos.length > 0)) {
+          setSaveContext({
+            title: snap.title || source.name,
+            url: snap.url || targetUrl,
+            referer: snap.url || targetUrl,
+            headers: resolvedHeaders,
+            html: snap.html,
+            images: snap.images,
+            videos: snap.videos,
+          })
+          setSaveCapturing(false)
+          setSaveDialogOpen(true)
+          return
+        }
+      } finally {
+        setCapturingTrigger(false)
+      }
+    }
+
+    // 4. 回退：通过订阅源网络通道拉取当前地址并提取正文/图片/视频
+    setSaveContext(null)
+    setSaveCapturing(true)
+    setSaveDialogOpen(true)
+    try {
+      const ctx = await captureUrlByNetwork(targetUrl, activeCategory?.name || source.name)
+      setSaveContext(ctx)
+    } catch (e) {
+      setSaveCaptureError(e instanceof Error ? e.message : '无法提取当前页面内容，可尝试进入具体文章/章节后再保存')
+    } finally {
+      setSaveCapturing(false)
+    }
+  }
 
   const downloadAttachment = async (link: HTMLAnchorElement) => {
     const url = new URL(link.href)
@@ -530,8 +915,10 @@ export function SubscriptionViewPage() {
         const onErr = () => {
           if (img.dataset.proxyTried === '1') return
           img.dataset.proxyTried = '1'
-          void fetchSubscriptionImage(rawSrc, referer).then((dataUrl) => {
-            if (!disposed && dataUrl) img.src = dataUrl
+          void fetchSubscriptionImage(rawSrc, referer, resolvedHeaders).then((dataUrl) => {
+            if (disposed) return
+            if (dataUrl) img.src = dataUrl
+            else img.style.display = 'none'
           })
         }
         img.addEventListener('error', onErr)
@@ -572,7 +959,12 @@ export function SubscriptionViewPage() {
         for (const { video, src } of hlsTargets) {
           if (video.canPlayType('application/vnd.apple.mpegurl')) continue
           if (!Hls.isSupported()) { reportMediaError(); continue }
-          const hls = new Hls({ enableWorker: true })
+          const hls = new Hls({
+            enableWorker: true,
+            enableSoftwareAES: true,
+            manifestLoadingMaxRetry: 5,
+            fragLoadingMaxRetry: 6,
+          })
           hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) reportMediaError() })
           hls.loadSource(src)
           hls.attachMedia(video)
@@ -585,7 +977,44 @@ export function SubscriptionViewPage() {
       disposed = true
       for (const fn of cleanups) fn()
     }
-  }, [articleHtml, articleRenderMode, articleBase, loadingArticle, isWebviewMode, source?.url])
+  }, [articleHtml, articleRenderMode, articleBase, loadingArticle, isWebviewMode, source?.url, resolvedHeaders])
+
+  const refreshLoginViewLabels = useCallback(async () => {
+    if (!source || !runtimeRef.current || !sourceExt.loginUi.length) return
+    const next: Record<number, string> = {}
+    for (let i = 0; i < sourceExt.loginUi.length; i++) {
+      const item = sourceExt.loginUi[i]
+      if (!item.viewName) continue
+      try {
+        const label = await evalSourceLoginViewNameAsync(source, item.viewName, runtimeRef.current)
+        if (label) next[i] = label
+      } catch { /* ignore */ }
+    }
+    setLoginViewLabels(next)
+  }, [source, sourceExt.loginUi])
+
+  useEffect(() => {
+    if (sourceSettingsOpen) void refreshLoginViewLabels()
+  }, [sourceSettingsOpen, refreshLoginViewLabels])
+
+  const handleRunLoginAction = async (action?: string) => {
+    if (!source || !action || loginActionBusy || !runtimeRef.current) return
+    setLoginActionBusy(true)
+    try {
+      const runtime = runtimeRef.current
+      runtime.exploreDirty = false
+      await runSourceLoginActionAsync(source, action, runtime, loginInputs)
+      savePersistedSourceVars(source.id, runtime.vars)
+      await refreshLoginViewLabels()
+      if (runtime.exploreDirty) {
+        setCategoriesRefreshSeq((n) => n + 1)
+      }
+    } catch (e) {
+      useUi.getState().toast(e instanceof Error ? e.message : '执行源设置动作失败')
+    } finally {
+      setLoginActionBusy(false)
+    }
+  }
 
   if (source === undefined) {
     return <div className="p-6 text-sm text-on-surface-2">加载订阅源…</div>
@@ -610,7 +1039,16 @@ export function SubscriptionViewPage() {
     if (embedded) void navigateEmbeddedContainer('reload')
     else if (detail) setArticleRevision(n => n + 1)
     else if (pageNum !== 1) setPageNum(1)
-    else if (autoReader || !source.rules?.content || source.rules.articles || source.kind === 'rss') void loadFeed(source, rawCategorySpec, 1, false, activeCategory?.name)
+    else if (autoReader || !source.rules?.content || source.rules.articles || source.kind === 'rss') {
+      void loadFeed(
+        source,
+        activeFeedSpec,
+        1,
+        false,
+        activeSearchQuery ? `搜索：${activeSearchQuery}` : activeCategory?.name,
+        activeSearchQuery || undefined,
+      )
+    }
   }
 
   return (
@@ -625,6 +1063,20 @@ export function SubscriptionViewPage() {
         onBack={embedded ? () => void navigateEmbeddedContainer('back') : !isWebviewMode && readerIndex ? () => navigate(-1) : undefined}
         onForward={embedded ? () => void navigateEmbeddedContainer('forward') : !isWebviewMode && readerIndex < forwardLimit.current ? () => navigate(1) : undefined}
         onReload={(isWebviewMode ? embedded : !loadingFeed && !(detail && loadingArticle)) ? reload : undefined}
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={capturingTrigger || Boolean(detail && loadingArticle)}
+            aria-label="保存到文档工作站"
+            title="将当前小说、文章、图片或视频保存到文档工作站"
+            onClick={() => void openSaveDialog()}
+            className="shrink-0"
+          >
+            {capturingTrigger ? <Loader2 size={15} className="animate-spin" /> : <BookmarkPlus size={15} />}
+            <span className="hidden sm:inline">存到文档</span>
+          </Button>
+        }
         menuOpen={menuOpen}
         onMenuOpenChange={setMenuOpen}
       >
@@ -732,27 +1184,126 @@ export function SubscriptionViewPage() {
       ) : (
         <div hidden={Boolean(detail)} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 md:px-6">
           <div className="mx-auto max-w-3xl flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {categories.length > 0 && categories.map((cat, idx) => (
+            {(sourceExt.searchUrl || sourceExt.loginUi.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {sourceExt.searchUrl && (
+                  <form
+                    className="flex flex-1 min-w-48 items-center gap-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const q = searchInput.trim()
+                      if (!q) return
+                      setActiveSearchQuery(q)
+                      setPageNum(1)
+                      setArticles([])
+                    }}
+                  >
+                    <div className="relative flex-1">
+                      <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-2" />
+                      <input
+                        type="text"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder={`在「${source.name}」中搜索…`}
+                        className="w-full h-9 pl-8 pr-7 rounded-md border border-outline bg-surface text-xs text-on-surface outline-none focus:border-primary/60"
+                      />
+                      {searchInput && (
+                        <button
+                          type="button"
+                          aria-label="清空搜索"
+                          onClick={() => {
+                            setSearchInput('')
+                            if (activeSearchQuery) {
+                              setActiveSearchQuery('')
+                              setPageNum(1)
+                              setArticles([])
+                            }
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-2 hover:text-on-surface cursor-pointer"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <Button size="sm" variant="outline" type="submit" disabled={!searchInput.trim() || loadingFeed}>
+                      搜索
+                    </Button>
+                  </form>
+                )}
+                {sourceExt.loginUi.length > 0 && (
+                  <Button size="sm" variant="outline" onClick={() => setSourceSettingsOpen(true)}>
+                    <SlidersHorizontal size={14} />
+                    源设置 / 切线路
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {activeSearchQuery && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary-soft/40 px-3 py-1.5 text-xs">
+                <span className="text-on-surface">正在查看搜索结果：<b>{activeSearchQuery}</b></span>
                 <button
-                  key={`${cat.name}-${idx}`}
                   type="button"
                   onClick={() => {
-                    setActiveCategoryIdx(idx)
+                    setActiveSearchQuery('')
+                    setSearchInput('')
                     setPageNum(1)
                     setArticles([])
                   }}
-                  className={cn(
-                    'rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                    idx === activeCategoryIdx
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-2 text-on-surface-2 hover:text-on-surface',
-                  )}
+                  className="text-primary hover:underline cursor-pointer"
                 >
-                  {cat.name}
+                  返回分类列表
                 </button>
-              ))}
-            </div>
+              </div>
+            )}
+
+            {categories.length > 0 && !activeSearchQuery && (
+              <div className="flex flex-col gap-2">
+                {categories.length > 14 && categoriesExpanded && (
+                  <input
+                    type="text"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    placeholder={`筛选 ${categories.length} 个分类…`}
+                    className="h-8 px-2.5 rounded-md border border-outline bg-surface text-xs text-on-surface outline-none focus:border-primary/60"
+                  />
+                )}
+                <div className={cn('flex flex-wrap items-center gap-1.5', categoriesExpanded && categories.length > 24 && 'max-h-56 overflow-y-auto pr-1')}>
+                  {visibleCategories.map(({ cat, idx }) => (
+                    <button
+                      key={`${cat.name}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setActiveCategoryIdx(idx)
+                        setPageNum(1)
+                        setArticles([])
+                      }}
+                      className={cn(
+                        'rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
+                        idx === activeCategoryIdx
+                          ? 'bg-primary text-on-primary'
+                          : 'bg-surface-2 text-on-surface-2 hover:text-on-surface',
+                      )}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                  {categories.length > 14 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoriesExpanded((v) => !v)
+                        if (categoriesExpanded) setCategoryFilter('')
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-outline bg-surface px-2.5 py-1 text-xs text-on-surface-2 hover:text-primary cursor-pointer"
+                    >
+                      {categoriesExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      {categoriesExpanded ? '收起分类' : `全部 ${categories.length} 个分类`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {feedError && (
               <div className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger flex flex-col gap-2">
@@ -790,32 +1341,46 @@ export function SubscriptionViewPage() {
               {articles.map((art) => {
                 const isRead = readSet.has(art.link)
                 return (
-                  <button
+                  <div
                     key={art.id}
-                    type="button"
-                    onClick={() => openArticleDetail(!autoReader && source.rules?.toc ? { ...art, bookStage: 'book' } : art)}
                     className={cn(
-                      'flex items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-2/70',
+                      'group flex items-stretch transition-colors hover:bg-surface-2/70',
                       isRead && 'opacity-65',
                     )}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium text-on-surface leading-snug line-clamp-2">{art.title}</div>
-                      {art.description && (
-                        <p className="mt-1 text-xs text-on-surface-2 line-clamp-2">{art.description}</p>
+                    <button
+                      type="button"
+                      onClick={() => openArticleDetail(!autoReader && source.rules?.toc ? { ...art, bookStage: 'book' } : art)}
+                      className="flex flex-1 min-w-0 items-start gap-3 px-4 py-3 text-left cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium text-on-surface leading-snug line-clamp-2">{art.title}</div>
+                        {art.description && (
+                          <p className="mt-1 text-xs text-on-surface-2 line-clamp-2">{art.description}</p>
+                        )}
+                        {art.pubDate && (
+                          <div className="mt-1 text-xs text-on-surface-2/80">{art.pubDate}</div>
+                        )}
+                      </div>
+                      {art.image && (
+                        <SmartSubscriptionImage
+                          src={art.image}
+                          referer={source.url}
+                          headers={resolvedHeaders}
+                          className="size-16 shrink-0 rounded-lg object-cover bg-surface-2"
+                        />
                       )}
-                      {art.pubDate && (
-                        <div className="mt-1 text-xs text-on-surface-2/80">{art.pubDate}</div>
-                      )}
-                    </div>
-                    {art.image && (
-                      <SmartSubscriptionImage
-                        src={art.image}
-                        referer={source.url}
-                        className="size-16 shrink-0 rounded-lg object-cover bg-surface-2"
-                      />
-                    )}
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      title="保存到文档工作站"
+                      aria-label={`保存「${art.title}」到文档工作站`}
+                      onClick={() => void openSaveDialog(art)}
+                      className="grid w-11 shrink-0 place-items-center text-on-surface-2/70 hover:text-primary hover:bg-primary-soft/50 transition-colors cursor-pointer"
+                    >
+                      <BookmarkPlus size={16} />
+                    </button>
+                  </div>
                 )
               })}
               {!loadingFeed && articles.length === 0 && !feedError && (
@@ -823,7 +1388,7 @@ export function SubscriptionViewPage() {
               )}
             </div>
 
-            {articles.length > 0 && /\{\{\s*page/i.test(rawCategorySpec) && (
+            {articles.length > 0 && /\{\{[^}]*\bpage\b/i.test(activeFeedSpec) && (
               <div className="flex justify-center pt-1">
                 <Button
                   size="sm"
@@ -844,6 +1409,18 @@ export function SubscriptionViewPage() {
           <TopProgressLine active={articleProg.visible} progress={articleProg.progress} label="正在提取正文" />
           <div className={cn('mx-auto flex w-full flex-col gap-3 p-4 md:p-6', articleRenderMode === 'clean' && 'max-w-5xl')}>
             {activeArticle.pubDate && <div className="text-xs text-on-surface-2">{activeArticle.pubDate}</div>}
+            {(articleScriptError || sandboxIssue) && !loadingArticle && !articleError && (
+              <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline bg-surface-2/70 px-3.5 py-2 text-xs text-on-surface-2">
+                <span className="min-w-0 break-all">
+                  {articleScriptError
+                    ? `该条目规则脚本解析异常（已回退通用正文）：${articleScriptError}`
+                    : `页面兼容提示：${sandboxIssue}`}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => showOriginal(articleBase || originalUrl || source.url)}>
+                  打开原网页
+                </Button>
+              </div>
+            )}
             {loadingArticle ? (
               <div className="py-10 text-center text-xs text-on-surface-2">正在解析无广告正文…</div>
             ) : articleError ? (
@@ -851,15 +1428,26 @@ export function SubscriptionViewPage() {
                 {articleError}<Button size="sm" variant="outline" onClick={() => showOriginal(originalUrl || source.url)}>打开原网页</Button>
               </div>
             ) : chapters.length ? (
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {chapters.map(chapter => <Button key={chapter.id} variant="outline" onClick={() => openArticleDetail({ ...chapter, bookStage: 'chapter' })}>{chapter.title}</Button>)}
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline bg-surface-2/60 px-3.5 py-2.5">
+                  <span className="text-xs text-on-surface-2">共解析到 <b className="text-on-surface">{chapters.length}</b> 个章节，可直接整本或选章打包保存</span>
+                  <Button size="sm" variant="primary" onClick={() => void openSaveDialog()}>
+                    <BookmarkPlus size={15} />
+                    打包存到文档工作站
+                  </Button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {chapters.map(chapter => <Button key={chapter.id} variant="outline" onClick={() => openArticleDetail({ ...chapter, bookStage: 'chapter' })}>{chapter.title}</Button>)}
+                </div>
               </div>
             ) : articleRenderMode === 'rich' ? (
               <RichHtmlSandboxFrame
                 title={activeArticle.title}
                 html={articleHtml}
                 baseUrl={articleBase}
-                headerJson={source.headerJson}
+                rawPageHtml={articleRawHtml}
+                headerJson={resolvedHeaders ? JSON.stringify(resolvedHeaders) : source.headerJson}
+                onRuntimeIssue={(msg) => setSandboxIssue((prev) => prev || msg)}
                 onNavigateLink={(nextUrl) => {
                   void openArticleDetail({ ...activeArticle, link: nextUrl, content: undefined })
                 }}
@@ -884,6 +1472,75 @@ export function SubscriptionViewPage() {
           </div>
         </section>
       )}
+      <Dialog
+        open={sourceSettingsOpen}
+        onOpenChange={setSourceSettingsOpen}
+        title={`${source.name} · 源设置与线路`}
+        description="支持切换线路、测速与筛选搜索类型（设置将自动记住）"
+        widthClass="w-[min(560px,94vw)]"
+        mobileSheet
+      >
+        <div className="flex flex-col gap-3">
+          {source.comment && (
+            <p className="whitespace-pre-line rounded-lg border border-outline bg-surface-2/60 p-2.5 text-xs text-on-surface-2 max-h-36 overflow-y-auto">
+              {source.comment}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {sourceExt.loginUi.map((item, idx) => {
+              if (item.type === 'text' || item.type === 'password') {
+                return (
+                  <label key={`${item.name}-${idx}`} className="w-full block">
+                    <span className="block text-xs text-on-surface-2 mb-1">{item.name}</span>
+                    <input
+                      type={item.type}
+                      value={loginInputs[item.name] ?? ''}
+                      disabled={loginActionBusy}
+                      onChange={(e) => setLoginInputs((prev) => ({ ...prev, [item.name]: e.target.value }))}
+                      placeholder={item.name}
+                      className="w-full h-9 px-3 rounded-md border border-outline bg-surface-2 text-xs text-on-surface outline-none focus:border-primary/60"
+                    />
+                  </label>
+                )
+              }
+              const label = loginViewLabels[idx] || item.name
+              return (
+                <Button
+                  key={`${item.name}-${idx}`}
+                  size="sm"
+                  variant="outline"
+                  disabled={loginActionBusy}
+                  onClick={() => void handleRunLoginAction(item.action)}
+                  className="flex-1 min-w-36 justify-center"
+                >
+                  {label}
+                </Button>
+              )
+            })}
+          </div>
+          {loginActionBusy && (
+            <div role="status" className="flex items-center gap-1.5 text-xs text-primary">
+              <Loader2 size={14} className="animate-spin" />
+              <span>正在执行源脚本（获取线路或测速可能需要数秒）…</span>
+            </div>
+          )}
+        </div>
+      </Dialog>
+      <SaveToDocsDialog
+        open={saveDialogOpen}
+        onOpenChange={setSaveDialogOpen}
+        source={source}
+        capturing={saveCapturing}
+        captureError={saveCaptureError}
+        context={saveContext}
+        fetchChapterHtml={fetchChapterForSave}
+        onSaved={(doc, updated) => {
+          useUi.getState().toast(
+            updated ? `已更新文档工作站中的《${doc.title}》` : `已保存到文档工作站：《${doc.title}》`,
+            { label: '立即阅读', run: () => navigate(`/docs/${doc.id}`) },
+          )
+        }}
+      />
     </div>
   )
 }

@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "local-reader",
-  "description": "独立文档窗口只能读取本地文档和浏览已授权的目录",
+  "description": "独立文档窗口可读写已授权目录中的本地文档并浏览相邻目录",
   "webviews": ["md-*"],
   "permissions": [
     "allow-local-markdown-list",
     "allow-local-markdown-navigate",
     "allow-local-markdown-open-linked",
     "allow-local-markdown-read",
+    "allow-local-markdown-write",
     "allow-local-markdown-image",
     "allow-local-document-open-with",
     "core:window:allow-set-title",

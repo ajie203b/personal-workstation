@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, BookDown, BookmarkPlus, Crop, FileDown, List, MessageSquareText,
+  ArrowLeft, BookDown, BookmarkPlus, Crop, ExternalLink, FileDown, List, MessageSquareText,
   MoreHorizontal, PanelLeft, PanelRight, PenLine, Quote, Search, Settings2, Share2, Wrench,
 } from 'lucide-react'
 import type { Doc, DocSettings } from '@/db/db'
@@ -40,6 +40,7 @@ export function ReaderToolbar({
   onExportAnnotatedPdf,
   onOpenCitation,
   onOpenInTool,
+  onOpenSource,
 }: {
   doc: Doc
   numPages: number
@@ -71,6 +72,7 @@ export function ReaderToolbar({
   onExportAnnotatedPdf?: () => void
   onOpenCitation?: () => void
   onOpenInTool?: { label: string; run: () => void }
+  onOpenSource?: { label: string; run: () => void }
 }) {
   return (
     <header
@@ -153,9 +155,10 @@ export function ReaderToolbar({
               )}
             </>
           )}
-          {(onOpenCitation || onOpenInTool) && (
+          {(onOpenCitation || onOpenInTool || onOpenSource) && (
             <>
               <MenuSeparator />
+              {onOpenSource && <MenuItem onSelect={onOpenSource.run}><ExternalLink size={16} /> {onOpenSource.label}</MenuItem>}
               {onOpenCitation && <MenuItem onSelect={onOpenCitation}><Quote size={16} /> 引用…</MenuItem>}
               {onOpenInTool && <MenuItem onSelect={onOpenInTool.run}><Wrench size={16} /> {onOpenInTool.label}</MenuItem>}
             </>
@@ -180,7 +183,7 @@ export function ReaderToolbar({
           <Crop size={20} />
         </IconBtn>
       )}
-      {(hasAnnotations || onOpenCitation || onOpenInTool) && (
+      {(hasAnnotations || onOpenCitation || onOpenInTool || onOpenSource) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -199,9 +202,15 @@ export function ReaderToolbar({
               <MenuItem onSelect={onExportAnnotatedPdf}><FileDown size={16} /> 导出带批注 PDF</MenuItem>
             )}
             {onOpenCitation && <MenuItem onSelect={onOpenCitation}><Quote size={16} /> 引用…</MenuItem>}
-            {onOpenInTool && (
+            {onOpenSource && (
               <>
                 {(hasAnnotations || onOpenCitation) && <MenuSeparator />}
+                <MenuItem onSelect={onOpenSource.run}><ExternalLink size={16} /> {onOpenSource.label}</MenuItem>
+              </>
+            )}
+            {onOpenInTool && (
+              <>
+                {(hasAnnotations || onOpenCitation || onOpenSource) && <MenuSeparator />}
                 <MenuItem onSelect={onOpenInTool.run}><Wrench size={16} /> {onOpenInTool.label}</MenuItem>
               </>
             )}

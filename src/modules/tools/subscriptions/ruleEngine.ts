@@ -1,7 +1,10 @@
 import { fetchSubscriptionUrl } from './containerBridge'
-import { expandPageTemplate, parseLegadoRequestSpec, parseSortUrls } from './legadoParser'
+import { expandPageTemplate, parseLegadoRequestSpec, parseSafeHeaders, parseSortUrls } from './legadoParser'
 import { runAstSandboxedJs } from './sandboxJs'
-import type { RssArticleItem, RssSource, RssSourceRules, SortCategory } from './types'
+import type { LegadoRequestSpec, RssArticleItem, RssSource, RssSourceRules, SortCategory } from './types'
+
+const DEFAULT_RULE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+const JSOUP_NODE = Symbol('jsoupNode')
 
 function resolveUrl(href: string | undefined, baseUrl: string): string {
   if (!href?.trim()) return ''
@@ -482,7 +485,17 @@ function extractValueFromDomSingle(doc: Document, scope: Element | Document, raw
       if (attrMode === 'html' || attrMode === 'all') {
         value = targets.map(el => attrMode === 'all' || (content && el.matches('video,audio,iframe,img,picture'))
           ? el.outerHTML : el.innerHTML).join('\n').trim()
-      } else if (attrMode === 'text' || attrMode === 'textnodes' || attrMode === 'owntext') {
+      } else if (attrMode === 'owntext' || attrMode === 'textnodes') {
+        value = targets
+          .map((el) => Array.from(el.childNodes)
+            .filter((n) => n.nodeType === Node.TEXT_NODE)
+            .map((n) => n.textContent?.trim() ?? '')
+            .filter(Boolean)
+            .join(attrMode === 'textnodes' ? '\n' : ' '))
+          .filter(Boolean)
+          .join('\n')
+          .trim()
+      } else if (attrMode === 'text') {
         value = targets.map((el) => el.textContent?.trim() ?? '').filter(Boolean).join('\n').trim()
       } else {
         const values = targets.map((el) => el.getAttribute(attrMode)?.trim()).filter(Boolean)
@@ -645,13 +658,34 @@ function extractJsonField(item: unknown, rawRule?: string, content = false): str
 
 /* ==================== 受控 Legado 规则 JS 沙箱兼容层 ==================== */
 
+export interface SourceLoginUiItem {
+  name: string
+  type: 'text' | 'password' | 'button'
+  action?: string
+  viewName?: string
+}
+
+export interface SourceExtensions {
+  searchUrl?: string
+  searchRules?: Pick<RssSourceRules, 'articles' | 'title' | 'link' | 'pubDate' | 'image' | 'description'>
+  loginUrl?: string
+  loginUi: SourceLoginUiItem[]
+}
+
 export interface RuleRuntimeContext {
   source: Pick<RssSource, 'id' | 'url' | 'name' | 'headerJson' | 'icon' | 'jsLib' | 'rawJson'>
   baseUrl: string
   bookUrl?: string
   page: number
+  searchKey?: string
   vars: Map<string, string>
   cache: Map<string, string>
+  loginInfo?: Record<string, string>
+  resolvedHeaders?: Record<string, string>
+  exploreDirty?: boolean
+  lastScriptError?: string
+  onToast?: (message: string) => void
+  onOpenUrl?: (url: string) => void
   /** 可注入自定义 fetcher 供单测使用，默认走防 SSRF 的 fetchSubscriptionUrl */
   fetcher?: (specUrl: string, opts?: { headerJson?: string; headers?: Record<string, string>; method?: 'GET' | 'POST'; body?: string }) => Promise<{ status: number; finalUrl: string; body: string }>
 }
@@ -670,6 +704,89 @@ export function createRuleRuntimeContext(
   }
 }
 
+const SOURCE_VARS_PREFIX = 'kairos:rss-vars:'
+
+export function loadPersistedSourceVars(sourceId: string): Map<string, string> {
+  const map = new Map<string, string>()
+  if (!sourceId || typeof localStorage === 'undefined') return map
+  try {
+    const raw = localStorage.getItem(`${SOURCE_VARS_PREFIX}${sourceId}`)
+    if (!raw) return map
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'string') map.set(k, v)
+      }
+    }
+  } catch { /* ignore */ }
+  return map
+}
+
+export function savePersistedSourceVars(sourceId: string, vars: Map<string, string>): void {
+  if (!sourceId || typeof localStorage === 'undefined') return
+  try {
+    const obj: Record<string, string> = {}
+    for (const [k, v] of vars.entries()) {
+      if (k === '__source_var__' || k.startsWith('src:')) obj[k] = v
+    }
+    localStorage.setItem(`${SOURCE_VARS_PREFIX}${sourceId}`, JSON.stringify(obj))
+  } catch { /* ignore */ }
+}
+
+/** 从 source.rules 或 rawJson 提取搜索规则与自定义登录/切线路面板配置 */
+export function extractSourceExtensions(source: Pick<RssSource, 'rules' | 'rawJson'>): SourceExtensions {
+  let raw: Record<string, unknown> = {}
+  if (source.rawJson) {
+    try {
+      const parsed = JSON.parse(source.rawJson) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        raw = parsed as Record<string, unknown>
+      }
+    } catch { /* ignore */ }
+  }
+  const strVal = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+  const rawSearch = raw.ruleSearch && typeof raw.ruleSearch === 'object' && !Array.isArray(raw.ruleSearch)
+    ? (raw.ruleSearch as Record<string, unknown>)
+    : undefined
+
+  const searchUrl = source.rules?.searchUrl ?? strVal(raw.searchUrl)
+  const searchRules = source.rules?.search ?? (rawSearch && strVal(rawSearch.bookList)
+    ? {
+        articles: strVal(rawSearch.bookList),
+        title: strVal(rawSearch.name),
+        link: strVal(rawSearch.bookUrl),
+        image: strVal(rawSearch.coverUrl),
+        description: strVal(rawSearch.intro),
+      }
+    : undefined)
+  const loginUrl = strVal(raw.loginUrl)
+  const loginUi: SourceLoginUiItem[] = []
+  const rawLoginUi = raw.loginUi
+  let uiList: unknown[] = []
+  if (Array.isArray(rawLoginUi)) {
+    uiList = rawLoginUi
+  } else if (typeof rawLoginUi === 'string' && rawLoginUi.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawLoginUi) as unknown
+      if (Array.isArray(parsed)) uiList = parsed
+    } catch { /* ignore */ }
+  }
+  for (const item of uiList) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Record<string, unknown>
+    const name = strVal(obj.name)
+    const type = strVal(obj.type)?.toLowerCase()
+    if (!name || (type !== 'text' && type !== 'password' && type !== 'button')) continue
+    loginUi.push({
+      name,
+      type,
+      action: strVal(obj.action),
+      viewName: strVal(obj.viewName),
+    })
+  }
+  return { searchUrl, searchRules, loginUrl, loginUi }
+}
+
 function getEffectiveJsLib(source: RuleRuntimeContext['source']): string {
   if (source.jsLib?.trim()) return source.jsLib
   if (!source.rawJson) return ''
@@ -681,40 +798,53 @@ function getEffectiveJsLib(source: RuleRuntimeContext['source']): string {
   }
 }
 
+interface JsoupElem {
+  [JSOUP_NODE]: Element | Document
+  select: (css: string) => JsoupElems
+  selectFirst: (css: string) => JsoupElem | null
+  attr: (name: string) => string
+  hasAttr: (name: string) => boolean
+  text: () => string
+  ownText: () => string
+  html: () => string
+  outerHtml: () => string
+  tagName: () => string
+  id: () => string
+  className: () => string
+  children: () => JsoupElems
+  parent: () => JsoupElem | null
+  toString: () => string
+  valueOf: () => string
+}
+
+interface JsoupElems {
+  readonly length: number
+  size: () => number
+  isEmpty: () => boolean
+  get: (index: number) => JsoupElem | null
+  first: () => JsoupElem | null
+  last: () => JsoupElem | null
+  select: (css: string) => JsoupElems
+  selectFirst: (css: string) => JsoupElem | null
+  attr: (name: string) => string
+  text: () => string
+  ownText: () => string
+  html: () => string
+  outerHtml: () => string
+  eachText: () => string[]
+  toArray: () => JsoupElem[]
+  toString: () => string
+  [Symbol.iterator]: () => Iterator<JsoupElem>
+}
+
+function isJsoupElem(v: unknown): v is JsoupElem {
+  return typeof v === 'object' && v !== null && JSOUP_NODE in v
+}
+
 /** 轻量 Jsoup 兼容适配器：支持绝大多数 Legado 脚本使用的 Packages.org.jsoup.Jsoup.parse(...) */
 function createJsoupAdapter() {
-  interface JsoupElem {
-    select: (css: string) => JsoupElems
-    selectFirst: (css: string) => JsoupElem | null
-    attr: (name: string) => string
-    hasAttr: (name: string) => boolean
-    text: () => string
-    ownText: () => string
-    html: () => string
-    outerHtml: () => string
-    tagName: () => string
-    id: () => string
-    className: () => string
-    children: () => JsoupElems
-    parent: () => JsoupElem | null
-  }
-  interface JsoupElems {
-    size: () => number
-    isEmpty: () => boolean
-    get: (index: number) => JsoupElem | null
-    first: () => JsoupElem | null
-    last: () => JsoupElem | null
-    select: (css: string) => JsoupElems
-    attr: (name: string) => string
-    text: () => string
-    html: () => string
-    outerHtml: () => string
-    eachText: () => string[]
-    toArray: () => JsoupElem[]
-    [Symbol.iterator]: () => Iterator<JsoupElem>
-  }
-
   const wrapEl = (node: Element | Document, baseUrl: string): JsoupElem => ({
+    [JSOUP_NODE]: node,
     select(css: string) {
       let matched: Element[] = []
       try {
@@ -772,11 +902,18 @@ function createJsoupAdapter() {
     parent() {
       return node instanceof Element && node.parentElement ? wrapEl(node.parentElement, baseUrl) : null
     },
+    toString() {
+      return this.outerHtml()
+    },
+    valueOf() {
+      return this.outerHtml()
+    },
   })
 
   const wrapList = (els: Element[], baseUrl: string): JsoupElems => {
     const wrapped = els.map((e) => wrapEl(e, baseUrl))
     return {
+      get length() { return wrapped.length },
       size: () => wrapped.length,
       isEmpty: () => wrapped.length === 0,
       get: (i: number) => wrapped[i] ?? null,
@@ -794,12 +931,17 @@ function createJsoupAdapter() {
         }
         return wrapList(merged, baseUrl)
       },
+      selectFirst(css: string) {
+        return this.select(css).first()
+      },
       attr: (name: string) => wrapped[0]?.attr(name) ?? '',
       text: () => wrapped.map((w) => w.text()).filter(Boolean).join(' '),
+      ownText: () => wrapped.map((w) => w.ownText()).filter(Boolean).join(' '),
       html: () => wrapped.map((w) => w.html()).join('\n'),
       outerHtml: () => wrapped.map((w) => w.outerHtml()).join('\n'),
       eachText: () => wrapped.map((w) => w.text()),
       toArray: () => wrapped,
+      toString: () => wrapped.map((w) => w.outerHtml()).join('\n'),
       [Symbol.iterator]: () => wrapped[Symbol.iterator](),
     }
   }
@@ -809,6 +951,8 @@ function createJsoupAdapter() {
       const doc = new DOMParser().parseFromString(String(html ?? ''), 'text/html')
       return wrapEl(doc, String(baseUrl || ''))
     },
+    wrapEl,
+    wrapList,
   }
 }
 
@@ -833,24 +977,55 @@ function splitRuleAndJs(rawRule: string): { prefix: string; jsBlocks: string[] }
   return { prefix: rest, jsBlocks }
 }
 
-function base64DecodeSafe(input: string): string {
+function base64DecodeBytesSafe(input: string): Uint8Array {
   try {
     const bin = atob(input.replace(/\s+/g, ''))
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
-    return new TextDecoder('utf-8').decode(bytes)
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0))
+  } catch {
+    return new TextEncoder().encode(input)
+  }
+}
+
+class JavaByteArray extends Uint8Array {
+  override toString(): string {
+    return new TextDecoder('utf-8').decode(this)
+  }
+}
+
+function JavaLangString(this: unknown, val: unknown, charset?: unknown): unknown {
+  let decoded: string
+  if (val instanceof Uint8Array) {
+    const enc = typeof charset === 'string' && charset.trim() ? charset.trim().toLowerCase() : 'utf-8'
+    try {
+      decoded = new TextDecoder(enc).decode(val)
+    } catch {
+      decoded = new TextDecoder('utf-8').decode(val)
+    }
+  } else {
+    decoded = val === undefined || val === null ? '' : String(val)
+  }
+  if (new.target) {
+    return new String(decoded)
+  }
+  return decoded
+}
+
+function base64DecodeSafe(input: string): string {
+  try {
+    return new TextDecoder('utf-8').decode(base64DecodeBytesSafe(input))
   } catch {
     return input
   }
 }
 
-function base64EncodeSafe(input: string): string {
+function base64EncodeSafe(input: string | Uint8Array): string {
   try {
-    const bytes = new TextEncoder().encode(input)
+    const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(input)
     let bin = ''
     for (const b of bytes) bin += String.fromCharCode(b)
     return btoa(bin)
   } catch {
-    return input
+    return String(input ?? '')
   }
 }
 
@@ -873,7 +1048,8 @@ async function runSandboxedJs(
   ctx: RuleRuntimeContext,
   scopeNode?: { doc?: Document; el?: Element | Document; json?: unknown },
 ): Promise<unknown> {
-  if (!code.trim() || code.length > 64_000) return initialResult
+  if (!code.trim() || code.length > 128_000) return initialResult
+  ctx.lastScriptError = undefined
 
   let contentHtml = typeof initialResult === 'string' ? initialResult : ''
   let contentDoc: Document | undefined = scopeNode?.doc
@@ -890,154 +1066,9 @@ async function runSandboxedJs(
     return { doc: d, scope: d }
   }
 
-  const doFetch = async (
-    rawTarget: string,
-    overrideMethod?: 'GET' | 'POST',
-    overrideBody?: string,
-    extraHeaders?: Record<string, string>,
-  ): Promise<string> => {
-    const spec = parseLegadoRequestSpec(rawTarget, currentBase, ctx.page)
-    if (!spec) return ''
-    const method = overrideMethod ?? spec.method
-    const body = overrideBody ?? spec.body
-    const headers = extraHeaders ? { ...(spec.headers ?? {}), ...extraHeaders } : spec.headers
-    const fn = ctx.fetcher ?? fetchSubscriptionUrl
-    const resp = await fn(spec.url, {
-      headerJson: ctx.source.headerJson,
-      headers,
-      method,
-      body,
-    })
-    return resp.body
-  }
-
-  const toHeaderMap = (raw: unknown): Record<string, string> | undefined => {
-    if (!raw || typeof raw !== 'object') return undefined
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (v !== undefined && v !== null) out[k] = String(v)
-    }
-    return out
-  }
-
-  const javaApi = {
-    ajax: (u: string) => doFetch(String(u ?? '')),
-    post: async (u: string, b?: string, h?: Record<string, unknown>) => ({
-      body: () => doFetch(String(u ?? ''), 'POST', b ? String(b) : '', toHeaderMap(h)),
-    }),
-    connect: (u: string, h?: Record<string, unknown>) => doFetch(String(u ?? ''), undefined, undefined, toHeaderMap(h)),
-    /** 兼容线路测速类订阅源调用的 java.webView(...)：避免阻塞崩溃，返回安全降级结果 */
-    webView: (htmlOrNull: unknown, _url?: string, _js?: string) => {
-      const s = String(htmlOrNull ?? '')
-      // 探测是否为多线路延时测速脚本（如 AI风月 / AI女友），返回占位数组让全部线路立即可见可点
-      const arrMatch = s.match(/checkUrls\s*\(\s*(\[[\s\S]*?\])\s*\)|targets\s*=\s*(\[[\s\S]*?\])/)
-      if (arrMatch) {
-        try {
-          const urls = JSON.parse(arrMatch[1] || arrMatch[2] || '[]') as unknown[]
-          return JSON.stringify(urls.map(() => 200))
-        } catch { /* ignore */ }
-      }
-      return '[]'
-    },
-    startBrowserAwait: () => ({ body: () => '' }),
-    put: (k: string, v: unknown) => {
-      const s = v === undefined || v === null ? '' : String(v)
-      ctx.vars.set(String(k), s)
-      return s
-    },
-    get: (k: string, headers?: Record<string, unknown>) => {
-      if (headers !== undefined && /^https?:\/\//i.test(String(k ?? ''))) {
-        return Promise.resolve({ body: () => doFetch(String(k), 'GET', undefined, toHeaderMap(headers)) })
-      }
-      return ctx.vars.get(String(k)) ?? ''
-    },
-    setContent: (val: unknown, nextBase?: string) => {
-      if (nextBase) currentBase = String(nextBase)
-      if (typeof val === 'string') {
-        contentHtml = val
-        contentDoc = undefined
-        contentScope = undefined
-        if (val.trim().startsWith('{') || val.trim().startsWith('[')) {
-          try { contentJson = JSON.parse(val) } catch { contentJson = undefined }
-        }
-      } else {
-        contentJson = val
-      }
-    },
-    getString: (rule: string) => {
-      const r = String(rule ?? '').trim()
-      if (!r) return ''
-      if (contentJson !== undefined && !/^@?(?:css|xpath):|^\/\//i.test(r)) {
-        return extractJsonField(contentJson, r)
-      }
-      const { doc, scope } = ensureDom()
-      return extractValueFromDom(doc, scope, r)
-    },
-    getStringList: (rule: string) => {
-      const val = javaApi.getString(rule)
-      return val ? val.split('\n').filter(Boolean) : []
-    },
-    getElements: (rule: string) => {
-      const { doc, scope } = ensureDom()
-      const r = String(rule ?? '').trim()
-      if (/^@?xpath:|^\/\//i.test(r)) {
-        return selectByXPath(doc, scope, r).map((n) => (n instanceof Element ? n.outerHTML : n.textContent ?? ''))
-      }
-      return selectElementsCss(scope, r).map((el) => el.outerHTML)
-    },
-    base64Decode: (s: string) => base64DecodeSafe(String(s ?? '')),
-    base64Encode: (s: string) => base64EncodeSafe(String(s ?? '')),
-    hexDecodeToString: (s: string) => hexDecodeSafe(String(s ?? '')),
-    encodeURI: (s: string) => encodeURIComponent(String(s ?? '')),
-    decodeURI: (s: string) => {
-      try { return decodeURIComponent(String(s ?? '')) } catch { return String(s ?? '') }
-    },
-    toURL: (u: string, b?: string) => resolveUrl(String(u ?? ''), b ? String(b) : currentBase),
-    timeFormat: (ts: number | string) => {
-      const n = Number(ts)
-      if (!Number.isFinite(n)) return ''
-      const ms = n < 1e12 ? n * 1000 : n
-      return new Date(ms).toLocaleString('zh-CN', { hour12: false })
-    },
-    t2s: (s: string) => String(s ?? ''),
-    s2t: (s: string) => String(s ?? ''),
-    log: () => undefined,
-    toast: () => undefined,
-  }
-
-  const sourceApi = {
-    sourceUrl: ctx.source.url,
-    sourceName: ctx.source.name,
-    sourceIcon: ctx.source.icon ?? '',
-    getKey: () => ctx.source.url,
-    getTag: () => ctx.source.name,
-    get: (k: string) => ctx.vars.get(`src:${k}`) ?? '',
-    put: (k: string, v: unknown) => {
-      const s = v === undefined || v === null ? '' : String(v)
-      ctx.vars.set(`src:${k}`, s)
-      return s
-    },
-    getVariable: () => ctx.vars.get('__source_var__') ?? '',
-    setVariable: (v: unknown) => { ctx.vars.set('__source_var__', String(v ?? '')) },
-    getLoginInfoMap: () => ({}),
-    getLoginHeaderMap: () => ({}),
-  }
-
-  const cacheApi = {
-    get: (k: string) => ctx.cache.get(String(k)) ?? null,
-    put: (k: string, v: unknown) => { ctx.cache.set(String(k), String(v ?? '')) },
-    delete: (k: string) => { ctx.cache.delete(String(k)) },
-  }
-
-  const cookieApi = {
-    getCookie: () => '',
-    getKey: () => '',
-    removeCookie: () => undefined,
-  }
-
   const jsoup = createJsoupAdapter()
 
-  // 常用 Java 标准库轻量兼容层（支持黑料网等高级源的 `new Packages.java.util.ArrayList()` 等写法）
+  // 常用 Java 标准库轻量兼容层（支持黑料网 / 啪啪TV 等高级源的 `new Packages.java.util.ArrayList()` / `java.util.Base64` / `new java.lang.String(...)` 等写法）
   class JavaArrayList {
     private readonly items: unknown[] = []
     constructor(initial?: Iterable<unknown>) {
@@ -1096,12 +1127,15 @@ async function runSandboxedJs(
         HashSet: JavaHashSet,
         LinkedHashSet: JavaHashSet,
         Base64: {
-          getDecoder: () => ({ decode: (s: string) => base64DecodeSafe(s) }),
-          getEncoder: () => ({ encodeToString: (s: string) => base64EncodeSafe(s) }),
+          getDecoder: () => ({ decode: (s: string) => new JavaByteArray(base64DecodeBytesSafe(String(s ?? ''))) }),
+          getEncoder: () => ({ encodeToString: (s: string | Uint8Array) => base64EncodeSafe(s) }),
         },
       },
       lang: {
-        String: (v: unknown) => String(v ?? ''),
+        String: JavaLangString,
+        Thread: {
+          sleep: () => undefined,
+        },
       },
       net: {
         URLEncoder: { encode: (s: string) => encodeURIComponent(String(s ?? '')) },
@@ -1109,8 +1143,219 @@ async function runSandboxedJs(
       },
     },
   }
+
+  const doFetchResp = async (
+    rawTarget: string,
+    overrideMethod?: 'GET' | 'POST',
+    overrideBody?: string,
+    extraHeaders?: Record<string, string>,
+  ): Promise<{ status: number; finalUrl: string; body: string }> => {
+    const spec = parseLegadoRequestSpec(rawTarget, currentBase, ctx.page)
+    if (!spec) return { status: 0, finalUrl: currentBase, body: '' }
+    const method = overrideMethod ?? spec.method
+    const body = overrideBody ?? spec.body
+    const headers = {
+      ...(ctx.resolvedHeaders ?? {}),
+      ...(spec.headers ?? {}),
+      ...(extraHeaders ?? {}),
+    }
+    const fn = ctx.fetcher ?? fetchSubscriptionUrl
+    return fn(spec.url, {
+      headerJson: ctx.resolvedHeaders ? undefined : ctx.source.headerJson,
+      headers: Object.keys(headers).length ? headers : undefined,
+      method,
+      body,
+    })
+  }
+
+  const doFetch = async (
+    rawTarget: string,
+    overrideMethod?: 'GET' | 'POST',
+    overrideBody?: string,
+    extraHeaders?: Record<string, string>,
+  ): Promise<string> => (await doFetchResp(rawTarget, overrideMethod, overrideBody, extraHeaders)).body
+
+  const toHeaderMap = (raw: unknown): Record<string, string> | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== undefined && v !== null) out[k] = String(v)
+    }
+    return out
+  }
+
+  const javaApi = {
+    util: packagesApi.java.util,
+    lang: packagesApi.java.lang,
+    net: packagesApi.java.net,
+    ajax: (u: string) => doFetch(String(u ?? '')),
+    post: async (u: string, b?: string, h?: Record<string, unknown>) => {
+      const resp = await doFetchResp(String(u ?? ''), 'POST', b ? String(b) : '', toHeaderMap(h))
+      return { body: () => resp.body, statusCode: () => resp.status, url: () => resp.finalUrl }
+    },
+    connect: (u: string, h?: Record<string, unknown>) => doFetch(String(u ?? ''), undefined, undefined, toHeaderMap(h)),
+    getWebViewUA: () => DEFAULT_RULE_UA,
+    /** 兼容线路测速类订阅源调用的 java.webView(...)：避免阻塞崩溃，返回安全降级结果 */
+    webView: (htmlOrNull: unknown, _url?: string, _js?: string) => {
+      const s = String(htmlOrNull ?? '')
+      // 探测是否为多线路延时测速脚本（如 AI风月 / AI女友），返回占位数组让全部线路立即可见可点
+      const arrMatch = s.match(/checkUrls\s*\(\s*(\[[\s\S]*?\])\s*\)|targets\s*=\s*(\[[\s\S]*?\])/)
+      if (arrMatch) {
+        try {
+          const urls = JSON.parse(arrMatch[1] || arrMatch[2] || '[]') as unknown[]
+          return JSON.stringify(urls.map(() => 200))
+        } catch { /* ignore */ }
+      }
+      return '[]'
+    },
+    startBrowserAwait: () => ({ body: () => '' }),
+    startBrowser: (u?: unknown) => {
+      const target = String(u ?? '').trim()
+      if (/^https?:\/\//i.test(target)) ctx.onOpenUrl?.(target)
+    },
+    openUrl: (u?: unknown) => {
+      const target = String(u ?? '').trim()
+      if (/^https?:\/\//i.test(target)) ctx.onOpenUrl?.(target)
+    },
+    put: (k: string, v: unknown) => {
+      const s = v === undefined || v === null ? '' : String(v)
+      ctx.vars.set(String(k), s)
+      return s
+    },
+    get: (k: string, headers?: Record<string, unknown>) => {
+      if (headers !== undefined && /^https?:\/\//i.test(String(k ?? ''))) {
+        return doFetchResp(String(k), 'GET', undefined, toHeaderMap(headers)).then((resp) => ({
+          body: () => resp.body,
+          statusCode: () => resp.status,
+          url: () => resp.finalUrl,
+        }))
+      }
+      return ctx.vars.get(String(k)) ?? ''
+    },
+    setContent: (val: unknown, nextBase?: string) => {
+      if (nextBase) currentBase = String(nextBase)
+      if (typeof val === 'string') {
+        contentHtml = val
+        contentDoc = undefined
+        contentScope = undefined
+        if (val.trim().startsWith('{') || val.trim().startsWith('[')) {
+          try { contentJson = JSON.parse(val) } catch { contentJson = undefined }
+        }
+      } else if (isJsoupElem(val)) {
+        const node = val[JSOUP_NODE]
+        contentDoc = node instanceof Document ? node : (node.ownerDocument ?? undefined)
+        contentScope = node
+        contentHtml = val.outerHtml()
+      } else {
+        contentJson = val
+      }
+    },
+    getString: (rule: string, targetOrIsUrl?: unknown, isUrlFlag?: unknown) => {
+      const r = String(rule ?? '').trim()
+      if (!r) return ''
+      const isUrl = targetOrIsUrl === true || isUrlFlag === true
+      let out = ''
+      if (targetOrIsUrl !== undefined && targetOrIsUrl !== null && typeof targetOrIsUrl !== 'boolean') {
+        if (isJsoupElem(targetOrIsUrl)) {
+          const node = targetOrIsUrl[JSOUP_NODE]
+          const ownerDoc = node instanceof Document ? node : node.ownerDocument
+          out = ownerDoc ? extractValueFromDom(ownerDoc, node, r) : ''
+        } else if (typeof targetOrIsUrl === 'string' && targetOrIsUrl.trim().startsWith('<')) {
+          const parsedDoc = new DOMParser().parseFromString(targetOrIsUrl, 'text/html')
+          out = extractValueFromDom(parsedDoc, parsedDoc.body.firstElementChild ?? parsedDoc.body, r)
+        } else if (typeof targetOrIsUrl === 'object') {
+          out = extractJsonField(targetOrIsUrl, r)
+        }
+      } else if (contentJson !== undefined && !/^@?(?:css|xpath):|^\/\//i.test(r)) {
+        out = extractJsonField(contentJson, r)
+      } else {
+        const { doc, scope } = ensureDom()
+        out = extractValueFromDom(doc, scope, r)
+      }
+      return isUrl && out ? resolveUrl(out, currentBase) : out
+    },
+    getStringList: (rule: string, targetOrIsUrl?: unknown, isUrlFlag?: unknown) => {
+      const val = javaApi.getString(rule, targetOrIsUrl, isUrlFlag)
+      return val ? val.split('\n').filter(Boolean) : []
+    },
+    getElements: (rule: string) => {
+      const { doc, scope } = ensureDom()
+      const r = String(rule ?? '').trim()
+      if (/^@?xpath:|^\/\//i.test(r)) {
+        const els = selectByXPath(doc, scope, r).filter((n): n is Element => n instanceof Element)
+        return jsoup.wrapList(els, currentBase)
+      }
+      return jsoup.wrapList(selectElementsCss(scope, r), currentBase)
+    },
+    base64Decode: (s: string) => base64DecodeSafe(String(s ?? '')),
+    base64Encode: (s: string) => base64EncodeSafe(String(s ?? '')),
+    hexDecodeToString: (s: string) => hexDecodeSafe(String(s ?? '')),
+    encodeURI: (s: string) => encodeURIComponent(String(s ?? '')),
+    decodeURI: (s: string) => {
+      try { return decodeURIComponent(String(s ?? '')) } catch { return String(s ?? '') }
+    },
+    toURL: (u: string, b?: string) => resolveUrl(String(u ?? ''), b ? String(b) : currentBase),
+    timeFormat: (ts: number | string) => {
+      const n = Number(ts)
+      if (!Number.isFinite(n)) return ''
+      const ms = n < 1e12 ? n * 1000 : n
+      return new Date(ms).toLocaleString('zh-CN', { hour12: false })
+    },
+    t2s: (s: string) => String(s ?? ''),
+    s2t: (s: string) => String(s ?? ''),
+    refreshExplore: () => { ctx.exploreDirty = true },
+    reLoginView: () => undefined,
+    log: () => undefined,
+    toast: (msg?: unknown) => {
+      const s = String(msg ?? '').trim()
+      if (s) ctx.onToast?.(s)
+    },
+    longToast: (msg?: unknown) => {
+      const s = String(msg ?? '').trim()
+      if (s) ctx.onToast?.(s)
+    },
+  }
+
+  const sourceApi = {
+    sourceUrl: ctx.source.url,
+    sourceName: ctx.source.name,
+    sourceIcon: ctx.source.icon ?? '',
+    getKey: () => ctx.source.url,
+    getTag: () => ctx.source.name,
+    get: (k: string) => ctx.vars.get(`src:${k}`) ?? '',
+    put: (k: string, v: unknown) => {
+      const s = v === undefined || v === null ? '' : String(v)
+      ctx.vars.set(`src:${k}`, s)
+      return s
+    },
+    getVariable: () => ctx.vars.get('__source_var__') ?? '',
+    setVariable: (v: unknown) => { ctx.vars.set('__source_var__', String(v ?? '')) },
+    getLoginInfo: () => JSON.stringify(ctx.loginInfo ?? {}),
+    getLoginInfoMap: () => ({ ...(ctx.loginInfo ?? {}) }),
+    getLoginHeader: () => '',
+    getLoginHeaderMap: () => ({}),
+    getHeaderMap: () => ({ ...(ctx.resolvedHeaders ?? parseSafeHeaders(ctx.source.headerJson)) }),
+    refreshExplore: () => { ctx.exploreDirty = true },
+  }
+
+  const cacheApi = {
+    get: (k: string) => ctx.cache.get(String(k)) ?? null,
+    put: (k: string, v: unknown) => { ctx.cache.set(String(k), String(v ?? '')) },
+    delete: (k: string) => { ctx.cache.delete(String(k)) },
+  }
+
+  const cookieApi = {
+    getCookie: () => '',
+    getKey: () => '',
+    removeCookie: () => undefined,
+  }
+
   const jsLibCode = getEffectiveJsLib(ctx.source)
   const bookApi = {
+    name: '',
+    author: '',
+    coverUrl: '',
+    type: 0,
     bookUrl: ctx.bookUrl || currentBase,
     tocUrl: '',
     getVariable: (k: string) => ctx.vars.get(`book:${k}`) ?? '',
@@ -1128,6 +1373,8 @@ async function runSandboxedJs(
     src: initialResult,
     baseUrl: currentBase,
     page: ctx.page,
+    key: ctx.searchKey ?? '',
+    chapter: { url: currentBase, title: '' },
     java: javaApi,
     source: sourceApi,
     book: bookApi,
@@ -1143,7 +1390,7 @@ async function runSandboxedJs(
     Object, Array, String, Number, Boolean, Math, Date, RegExp, JSON,
     Map, Set, WeakMap, WeakSet, Promise, Error, TypeError, RangeError, SyntaxError,
     parseInt, parseFloat, isNaN, isFinite, NaN, Infinity, undefined,
-    encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, atob, btoa,
+    encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, escape, unescape, atob, btoa,
     URL, URLSearchParams, Int8Array, Uint8Array, TextEncoder, TextDecoder,
     console: { log: () => {}, warn: () => {}, error: () => {} },
   }
@@ -1157,7 +1404,8 @@ async function runSandboxedJs(
     })
     if (out !== undefined) return out
     return sandboxScope.result !== initialResult ? sandboxScope.result : initialResult
-  } catch {
+  } catch (err) {
+    ctx.lastScriptError = err instanceof Error ? err.message : String(err)
     return initialResult
   }
 }
@@ -1216,8 +1464,108 @@ async function evalFieldRuleAsync(
   }
 
   if (current === null || current === undefined) return ''
+  if (jsBlocks.length > 0 && !prefix && current === target.rawValue && isJsoupElem(current)) {
+    return ''
+  }
   const strOut = typeof current === 'string' ? current.trim() : String(current).trim()
   return strOut.includes('{{') ? interpolateTemplates(strOut, target.rawValue, ctx, target) : strOut
+}
+
+/** 解析动态 `header`（支持静态 JSON 以及 `@js:` / `<js>` 动态生成请求头，如啪啪TV） */
+export async function resolveSourceHeadersAsync(
+  source: Pick<RssSource, 'id' | 'url' | 'name' | 'headerJson' | 'icon' | 'jsLib' | 'rawJson'>,
+  ctx?: RuleRuntimeContext,
+): Promise<Record<string, string>> {
+  const raw = source.headerJson?.trim()
+  if (!raw) return {}
+  if (ctx?.resolvedHeaders) return ctx.resolvedHeaders
+  if (!/^@js:|<js>/i.test(raw)) {
+    const parsed = parseSafeHeaders(raw)
+    if (ctx) ctx.resolvedHeaders = parsed
+    return parsed
+  }
+  const runtime = ctx ?? createRuleRuntimeContext(source, source.url, 1)
+  const { jsBlocks } = splitRuleAndJs(raw)
+  let out: unknown = ''
+  for (const code of jsBlocks) {
+    out = await runSandboxedJs(code, out, runtime)
+  }
+  const serialized = typeof out === 'string' ? out : out && typeof out === 'object' ? JSON.stringify(out) : ''
+  const parsed = parseSafeHeaders(serialized)
+  if (ctx) ctx.resolvedHeaders = parsed
+  return parsed
+}
+
+/** 异步解析 Legado 请求串（支持 `@js:` / `<js>` 动态地址、`{{key}}` 搜索关键词与 `{{page == 1 ? ...}}` 分页表达式） */
+export async function resolveLegadoRequestSpecAsync(
+  rawSpec: string,
+  baseUrl: string,
+  page: number,
+  ctx: RuleRuntimeContext,
+  searchKey?: string,
+): Promise<LegadoRequestSpec | null> {
+  const trimmed = rawSpec.trim()
+  if (!trimmed) return null
+  const prevPage = ctx.page
+  const prevKey = ctx.searchKey
+  ctx.page = Math.max(1, Math.floor(page))
+  if (searchKey !== undefined) ctx.searchKey = searchKey
+
+  try {
+    let working = trimmed
+    if (/^@js:|<js>/i.test(working)) {
+      const { jsBlocks } = splitRuleAndJs(working)
+      let out: unknown = ''
+      for (const code of jsBlocks) {
+        out = await runSandboxedJs(code, out, ctx)
+      }
+      working = typeof out === 'string' ? out.trim() : out ? String(out).trim() : ''
+      if (!working) return null
+    }
+
+    if (searchKey !== undefined && working.includes('{{')) {
+      working = working.replace(/\{\{\s*key\s*\}\}/gi, encodeURIComponent(searchKey))
+    }
+
+    working = expandPageTemplate(working, ctx.page)
+
+    if (working.includes('{{')) {
+      const matches = Array.from(working.matchAll(/\{\{([\s\S]+?)\}\}/g))
+      for (const m of matches) {
+        const expr = m[1].trim()
+        const evaluated = await runSandboxedJs(expr, '', ctx)
+        working = working.replace(m[0], evaluated === null || evaluated === undefined ? '' : String(evaluated))
+      }
+    }
+
+    return parseLegadoRequestSpec(working, baseUrl, ctx.page)
+  } finally {
+    ctx.page = prevPage
+    ctx.searchKey = prevKey
+  }
+}
+
+/** 执行 Legado `loginUi` 按钮动作（如切线路、测速、切换搜索类型） */
+export async function runSourceLoginActionAsync(
+  source: Pick<RssSource, 'id' | 'url' | 'name' | 'headerJson' | 'icon' | 'jsLib' | 'rawJson' | 'rules'>,
+  actionCode: string,
+  ctx: RuleRuntimeContext,
+  loginInfo?: Record<string, string>,
+): Promise<unknown> {
+  const ext = extractSourceExtensions(source)
+  if (loginInfo) ctx.loginInfo = { ...loginInfo }
+  const code = ext.loginUrl ? `${ext.loginUrl}\n${actionCode}` : actionCode
+  return runSandboxedJs(code, '', ctx)
+}
+
+/** 评估 Legado `loginUi` 按钮的动态 `viewName`（如显示已测速线路名称） */
+export async function evalSourceLoginViewNameAsync(
+  source: Pick<RssSource, 'id' | 'url' | 'name' | 'headerJson' | 'icon' | 'jsLib' | 'rawJson' | 'rules'>,
+  viewNameCode: string,
+  ctx: RuleRuntimeContext,
+): Promise<string> {
+  const out = await runSourceLoginActionAsync(source, viewNameCode, ctx)
+  return typeof out === 'string' ? out.trim() : out ? String(out).trim() : ''
 }
 
 /** 解析动态 `sortUrl`（同时支持静态 `名称::URL`、`{{source.get(...) || '...'}}` 模板和 `@js:` / `<js>` 动态生成分类） */
@@ -1239,12 +1587,13 @@ export async function resolveSortCategoriesAsync(
     if (!raw) return []
   }
 
-  // 展开 sortUrl 里非 {{page}} 的 Legado JS 表达式（如 `{{source.get('yz_host')+''||'https://youzidj.com'}}`）
+  // 展开 sortUrl 里不含 page 的 Legado JS 表达式（如 `{{source.get('yz_host')+''||'https://youzidj.com'}}`），
+  // 含 page 的表达式（如 `{{page == 1 ? '' : '?p=' + page}}`）必须保留到分页请求时再动态求值！
   if (raw.includes('{{')) {
     const matches = Array.from(raw.matchAll(/\{\{([\s\S]+?)\}\}/g))
     for (const m of matches) {
       const expr = m[1].trim()
-      if (/^page(?:\s*-\s*1)?$/i.test(expr)) continue
+      if (/\bpage\b/i.test(expr)) continue
       const evaluated = await runSandboxedJs(expr, '', runtime)
       if (evaluated !== undefined && evaluated !== null) {
         raw = raw.replace(m[0], String(evaluated))
@@ -1450,25 +1799,32 @@ export async function parseRuleArticlesAsync(
     }
   }
 
-  // 情况 A：数组条目（来自 JSONPath 或 JS 脚本返回的数组，兼容 JsoupElem 包装节点与 HTML 字符串）
+  // 情况 A：数组条目（来自 JSONPath 或 JS 脚本返回的数组，保留 JsoupElem 包装节点供子规则调用 .select() / .attr() / java.getString(..., result)）
   if (Array.isArray(listData) && !domNodes) {
+    const jsoup = createJsoupAdapter()
     const out: RssArticleItem[] = []
     for (let idx = 0; idx < listData.length; idx++) {
       const rawNode = listData[idx]
-      const node = rawNode && typeof rawNode === 'object' && typeof (rawNode as { outerHtml?: unknown }).outerHtml === 'function'
-        ? (rawNode as { outerHtml: () => string }).outerHtml()
-        : rawNode
       let target: { doc?: Document; el?: Element | Document; json?: unknown; rawValue: unknown }
-      if (typeof node === 'string' && node.trim().startsWith('<')) {
-        const d = new DOMParser().parseFromString(node, 'text/html')
-        const rootEl = d.body.firstElementChild ?? d.body
-        target = { doc: d, el: rootEl, rawValue: node }
-      } else if (typeof node === 'string' && (node.trim().startsWith('{') || node.trim().startsWith('['))) {
-        let parsedItem: unknown = node
-        try { parsedItem = JSON.parse(node) } catch { /* keep raw string */ }
-        target = { json: parsedItem, rawValue: node }
+      if (isJsoupElem(rawNode)) {
+        const domNode = rawNode[JSOUP_NODE]
+        const ownerDoc = domNode instanceof Document ? domNode : (domNode.ownerDocument ?? undefined)
+        target = { doc: ownerDoc, el: domNode, rawValue: rawNode }
       } else {
-        target = { json: node, rawValue: node }
+        const node = rawNode && typeof rawNode === 'object' && typeof (rawNode as { outerHtml?: unknown }).outerHtml === 'function'
+          ? (rawNode as { outerHtml: () => string }).outerHtml()
+          : rawNode
+        if (typeof node === 'string' && node.trim().startsWith('<')) {
+          const d = new DOMParser().parseFromString(node, 'text/html')
+          const rootEl = d.body.firstElementChild ?? d.body
+          target = { doc: d, el: rootEl, rawValue: jsoup.wrapEl(rootEl, baseUrl) }
+        } else if (typeof node === 'string' && (node.trim().startsWith('{') || node.trim().startsWith('['))) {
+          let parsedItem: unknown = node
+          try { parsedItem = JSON.parse(node) } catch { /* keep raw string */ }
+          target = { json: parsedItem, rawValue: node }
+        } else {
+          target = { json: node, rawValue: node }
+        }
       }
 
       const rawLink = await evalFieldRuleAsync(rules.link, ctx, target)
@@ -1495,10 +1851,11 @@ export async function parseRuleArticlesAsync(
 
   // 情况 B：HTML DOM 元素列表
   if (domDoc && domNodes) {
+    const jsoup = createJsoupAdapter()
     const out: RssArticleItem[] = []
     for (let idx = 0; idx < domNodes.length; idx++) {
       const el = domNodes[idx]
-      const target = { doc: domDoc, el, rawValue: el.outerHTML }
+      const target = { doc: domDoc, el, rawValue: jsoup.wrapEl(el, baseUrl) }
       const rawLink = await evalFieldRuleAsync(rules.link, ctx, target)
       const link = resolveUrl(rawLink, baseUrl) || baseUrl
       const rawTitle = (await evalFieldRuleAsync(rules.title, ctx, target))
@@ -1547,6 +1904,8 @@ export interface ParsedArticleContent {
   mode: 'rich' | 'clean'
   html: string
   needsOriginalPlayer?: boolean
+  /** 若 ruleContent 脚本执行报错而退回通用净化正文，附带错误摘要方便排查或切原网页 */
+  scriptError?: string
 }
 
 export async function resolveBookTocUrl(body: string, rule: string, ctx: RuleRuntimeContext) {
@@ -1594,7 +1953,7 @@ function cleanContent(fragment: string, pageUrl: string, original: string, page:
   return { mode: 'clean', html: sanitizeArticleHtml(video.outerHTML, pageUrl) + html }
 }
 
-/** 从动漫/影视详情页常见脚本（如苹果 CMS player_aaaa）里兜底探测直链视频流 */
+/** 从动漫/影视详情页常见脚本（如苹果 CMS player_aaaa / videoConfig / #video-player[data-src]）里兜底探测直链视频流 */
 function probeEmbeddedVideoUrl(html: string, baseUrl: string): string | null {
   // 1) MacCMS / 樱花动漫类通用 `var player_aaaa = {... "url":"https://...m3u8" ...}`
   const maccms = html.match(/player_aaaa\s*=\s*(\{[\s\S]{10,4000}?\})\s*;?\s*<\/script>/i)
@@ -1609,14 +1968,31 @@ function probeEmbeddedVideoUrl(html: string, baseUrl: string): string | null {
           try { u = decodeURIComponent(atob(u)) } catch { /* ignore */ }
         }
         const resolved = resolveUrl(u, baseUrl)
-        if (resolved && /\.(?:m3u8|mp4|webm)(?:\?|$)/i.test(resolved)) return resolved
+        if (resolved && /\.(?:m3u8|mp4|webm)(?:[?#]|$)/i.test(resolved)) return resolved
       }
     } catch { /* ignore */ }
   }
-  // 2) 直接出现的 .m3u8 / .mp4 直链
-  const direct = html.match(/["'](https?:\\?\/\\?\/[^"'\s<>]+\.(?:m3u8|mp4)(?:\?[^"'\s<>]*)?)["']/i)
+  // 2) #video-player / 播放器容器上的 data-src
+  const dataSrc = html.match(/<(?:div|section|video)[^>]+(?:id=["']video-player["']|data-svf-video)[^>]+data-src=["']([^"']+)["']/i)
+  if (dataSrc) {
+    const resolved = resolveUrl(dataSrc[1].replace(/&amp;/g, '&'), baseUrl)
+    if (resolved) return resolved
+  }
+  // 3) window.videoConfig = { url: "..." }
+  const vc = html.match(/window\.videoConfig\s*=\s*(\{[\s\S]{10,4000}?\})\s*;/i)
+  if (vc) {
+    try {
+      const obj = JSON.parse(vc[1]) as { url?: unknown }
+      if (typeof obj.url === 'string') {
+        const resolved = resolveUrl(obj.url.replace(/\\\//g, '/'), baseUrl)
+        if (resolved) return resolved
+      }
+    } catch { /* ignore */ }
+  }
+  // 4) 直接出现的 .m3u8 / .mp4 / .webm 直链
+  const direct = html.match(/["'](https?:\\?\/\\?\/[^"'\s<>]+\.(?:m3u8|mp4|webm)(?:\?[^"'\s<>]*)?)["']/i)
   if (direct) {
-    const cleaned = direct[1].replace(/\\\//g, '/')
+    const cleaned = direct[1].replace(/\\\//g, '/').replace(/&amp;/g, '&')
     const resolved = resolveUrl(cleaned, baseUrl)
     if (resolved) return resolved
   }
@@ -1653,8 +2029,10 @@ export async function parseRuleContentAsync(
         result = extractValueFromDom(doc, doc, normalizedPrefix, true)
       }
     }
+    let scriptError: string | undefined
     for (const code of jsBlocks) {
       result = await runSandboxedJs(code, result, ctx, { doc, el: doc, json: parsedJson })
+      if (ctx.lastScriptError) scriptError = ctx.lastScriptError
     }
     const strRes = typeof result === 'string' ? result.trim() : result ? String(result).trim() : ''
     if (strRes) {
@@ -1664,7 +2042,7 @@ export async function parseRuleContentAsync(
         const url = resolveUrl(line, pageUrl)
         if (!url) return null
         const path = new URL(url).pathname
-        const tag = /\.(?:mp4|webm|m3u8)$/i.test(path) ? 'video'
+        const tag = /\.(?:mp4|webm|m3u8|mov|m4v)$/i.test(path) || /\.m3u8(?:[?#]|$)/i.test(url) ? 'video'
           : /\.(?:png|jpe?g|webp|avif|gif|bmp)$/i.test(path) ? 'img' : null
         if (!tag) return null
         const el = document.createElement(tag)
@@ -1678,7 +2056,11 @@ export async function parseRuleContentAsync(
           && /<(?:html|style|script)\b/i.test(strRes)) {
         return { mode: 'rich', html: strRes }
       }
-      return cleanContent(strRes, pageUrl, trimmed, doc)
+      const cleaned = cleanContent(strRes, pageUrl, trimmed, doc)
+      return scriptError ? { ...cleaned, scriptError } : cleaned
+    }
+    if (scriptError) {
+      return { ...cleanContent(doc?.body.innerHTML ?? '', pageUrl, trimmed, doc), scriptError }
     }
   }
 

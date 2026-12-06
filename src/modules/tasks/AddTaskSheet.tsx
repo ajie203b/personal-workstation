@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, ChevronDown, Clock3, Flag, Hash, ListChecks, Repeat, Sparkles, Target, Timer, X } from 'lucide-react'
+import { CalendarDays, ChevronDown, Clock3, Flag, Hash, Repeat, Target, Timer } from 'lucide-react'
 import { inferTier, parseQuickAdd, parseSummary } from '@/lib/nlp'
 import { repeatLabel } from '@/lib/repeat'
 import { addTask } from '@/db/tasks'
 import { fmtDue, fmtStartAt, fmtTime, toDateStr } from '@/lib/date'
-import { uid } from '@/lib/id'
 import { PRIORITY_LABEL, PRIORITY_VAR, TIERS, TIER_LABEL, type Priority, type RepeatKind, type Tier } from '@/db/db'
 import { Dialog } from '@/shared/ui/Sheet'
 import { Segmented } from '@/shared/ui/Segmented'
@@ -12,7 +11,6 @@ import { Button, useAsyncButton } from '@/shared/ui/Button'
 import { InfoTip } from '@/shared/ui/InfoTip'
 import { DateTimeField } from '@/shared/ui/TimePicker'
 import { HabitTimesField } from './HabitTimesField'
-import { TASK_TEMPLATES, type TaskTemplate } from './taskTemplates'
 import { cn } from '@/lib/cn'
 
 interface Props {
@@ -27,7 +25,7 @@ type Mode = 'single' | 'repeat'
 
 /**
  * 添加任务抽屉（方案迭代 v0.6 + Phase 4）：
- * 支持 NLP 自然语言解析、移动端优先级/清单可视化快选，以及内置子任务模板一键填充。
+ * 支持 NLP 自然语言解析、移动端优先级/清单可视化快选。
  */
 export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', todayContext = false }: Props) {
   const [value, setValue] = useState('')
@@ -35,8 +33,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
   const [freqOverride, setFreqOverride] = useState<RepeatKind>('daily')
   const [priorityOverride, setPriorityOverride] = useState<Priority | null>(null)
   const [tierOverride, setTierOverride] = useState<Tier | null>(null)
-  const [extraTags, setExtraTags] = useState<string[]>([])
-  const [templateSubtasks, setTemplateSubtasks] = useState<string[]>([])
   // null = 尚未手动操作，跟随解析；'' = 用户明确清空，不再回填。
   const [startInput, setStartInput] = useState<string | null>(null)
   const [dueInput, setDueInput] = useState<string | null>(null)
@@ -52,8 +48,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
       setFreqOverride('daily')
       setPriorityOverride(null)
       setTierOverride(null)
-      setExtraTags([])
-      setTemplateSubtasks([])
       setStartInput(null)
       setDueInput(null)
       setHabitTimes(null)
@@ -80,15 +74,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
   const scheduleKey = [parsed.startAt, parsed.due, parsed.dueTime, parsed.repeat, parsed.repeatDays?.join(','), parsed.repeatTimes?.join(',')].filter(v => v != null).join('|')
   const timeOpen = timeExpansion?.key === scheduleKey ? timeExpansion.open : Boolean(scheduleKey || effectiveStart || effectiveDue)
   const effectivePriority: Priority | undefined = priorityOverride ?? parsed.priority
-  const mergedTags = useMemo(() => Array.from(new Set([...parsed.tags, ...extraTags])), [parsed.tags, extraTags])
-
-  const applyTemplate = (tpl: TaskTemplate) => {
-    setValue(tpl.title)
-    setPriorityOverride(tpl.priority)
-    if (tpl.tier) setTierOverride(tpl.tier)
-    setExtraTags(tpl.tags)
-    setTemplateSubtasks(tpl.subtasks)
-  }
 
   const { state: saveState, run: runSave } = useAsyncButton({ successHoldMs: 520 })
 
@@ -111,9 +96,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
       ? Math.min(99, Math.round(countRaw as number))
       : undefined
     const startAt = effectiveStart ? new Date(effectiveStart.length === 10 ? `${effectiveStart}T00:00` : effectiveStart).getTime() : undefined
-    const subtasks = templateSubtasks.length
-      ? templateSubtasks.map((title) => ({ id: uid(), title, done: false }))
-      : undefined
     let saved = false
     try {
       await runSave(async () => {
@@ -124,14 +106,13 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
           due,
           dueTime,
           startAt,
-          tags: mergedTags,
+          tags: parsed.tags,
           repeat: effectiveRepeat,
           repeatDays: keepsDetectedDays ? parsed.repeatDays : undefined,
           repeatMonthDay: keepsDetectedDays ? parsed.repeatMonthDay : undefined,
           repeatCount,
           repeatTimes: times.length > 1 ? times : undefined,
           estimateMinutes: p.estimateMinutes,
-          subtasks,
         })
         saved = true
       })
@@ -146,23 +127,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="添加任务" widthClass="w-[min(620px,92vw)]" mobileSheet initialFocus={inputRef}>
       <div className="flex flex-col gap-3">
-        {/* 预设模板快捷芯片 */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mb-1">
-          <span className="inline-flex items-center gap-1 text-xs text-on-surface-2 shrink-0">
-            <Sparkles size={16} /> 模板
-          </span>
-          {TASK_TEMPLATES.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => applyTemplate(tpl)}
-              className="shrink-0 h-7 px-2.5 rounded-full border border-outline bg-surface-2 text-xs text-on-surface-2 hover:text-primary hover:border-primary/40 hover:bg-primary-soft/50 transition-colors cursor-pointer"
-            >
-              {tpl.name}
-            </button>
-          ))}
-        </div>
-
         {/* 输入区 */}
         <div className="card px-3.5 py-3 focus-within:border-primary/50 transition-colors">
           <textarea
@@ -224,26 +188,6 @@ export function AddTaskSheet({ open, onOpenChange, defaultTier = 'anytime', toda
             })}
           </div>
         </div>
-
-        {templateSubtasks.length > 0 && (
-          <div className="rounded-md border border-outline bg-surface-2/70 px-3 py-2 flex flex-col gap-1">
-            <div className="flex items-center justify-between text-xs text-on-surface-2">
-              <span className="inline-flex items-center gap-1 font-medium text-on-surface">
-                <ListChecks size={16} className="text-primary" /> 附带 {templateSubtasks.length} 条子任务
-              </span>
-              <button
-                type="button"
-                onClick={() => setTemplateSubtasks([])}
-                className="inline-flex items-center gap-0.5 text-on-surface-2 hover:text-danger cursor-pointer"
-              >
-                <X size={16} /> 移除
-              </button>
-            </div>
-            <ul className="text-xs text-on-surface-2 space-y-0.5 pl-4 list-disc">
-              {templateSubtasks.map((s, idx) => <li key={idx}>{s}</li>)}
-            </ul>
-          </div>
-        )}
 
         {/* 识别预览：日期/时间/次数/时长/重复/优先级/标签，猜出来的会带（猜） */}
         {chips.length > 0 && (

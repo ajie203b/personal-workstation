@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, Doc, FocusSession, Task } from '@/db/db'
 import type { QuotaRecord } from '@/modules/stats/aiQuota'
-import { filterTasks, TASK_TEMPLATES } from '@/modules/tasks/taskTemplates'
+import { filterTasks } from '@/modules/tasks/taskFilter'
 import { buildDailyDigest, buildDailyDigestMarkdown, dismissQuotaAlerts, findExpiringQuotas, loadDismissedQuotaAlerts, quotaAlertKey } from './dailyDigest'
 
 describe('dailyDigest & quota expiry alerts', () => {
@@ -73,7 +73,7 @@ describe('dailyDigest & quota expiry alerts', () => {
   })
 })
 
-describe('taskTemplates & filterTasks', () => {
+describe('filterTasks', () => {
   it('按关键词（含子任务）、优先级、标签与关联文档多维过滤任务', () => {
     const tasks: Task[] = [
       {
@@ -100,7 +100,6 @@ describe('taskTemplates & filterTasks', () => {
       },
     ]
 
-    expect(TASK_TEMPLATES.length).toBeGreaterThanOrEqual(4)
     expect(filterTasks(tasks, { query: '7714' }).map((t) => t.id)).toEqual(['1'])
     expect(filterTasks(tasks, { priority: 3 }).map((t) => t.id)).toEqual(['2'])
     expect(filterTasks(tasks, { tag: '科研', onlyWithDoc: true }).map((t) => t.id)).toEqual(['1'])

@@ -12,7 +12,7 @@ interface AnyNode extends Node {
   [key: string]: unknown
 }
 
-const MAX_STEPS = 250_000
+const MAX_STEPS = 1_000_000
 const INTERPRETED_FN = Symbol('interpretedFn')
 const BLOCKED_PROPS = new Set(['__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 

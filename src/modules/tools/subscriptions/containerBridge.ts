@@ -9,6 +9,27 @@ export interface ContainerBounds {
   height: number
 }
 
+export interface CapturedContainerImage {
+  src: string
+  alt: string
+  width?: number
+  height?: number
+}
+
+export interface CapturedContainerVideo {
+  src: string
+  poster?: string
+  kind: 'direct' | 'hls' | 'embed'
+}
+
+export interface CapturedContainerPage {
+  url: string
+  title: string
+  html: string
+  images: CapturedContainerImage[]
+  videos: CapturedContainerVideo[]
+}
+
 export interface FetchUrlResponse {
   status: number
   finalUrl: string
@@ -114,6 +135,20 @@ export async function navigateEmbeddedContainer(action: 'back' | 'forward' | 're
   await controlContainer({ action })
 }
 
+export async function captureEmbeddedContainer(): Promise<CapturedContainerPage | null> {
+  if (!isTauri()) return null
+  const raw = await controlContainer<string | null>({ action: 'capture' })
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as Partial<CapturedContainerPage>
+  return {
+    url: typeof parsed.url === 'string' ? parsed.url : '',
+    title: typeof parsed.title === 'string' ? parsed.title : '',
+    html: typeof parsed.html === 'string' ? parsed.html : '',
+    images: Array.isArray(parsed.images) ? parsed.images : [],
+    videos: Array.isArray(parsed.videos) ? parsed.videos : [],
+  }
+}
+
 export async function detachEmbeddedContainer(options?: {
   url?: string
   title?: string
@@ -187,6 +222,7 @@ export interface FetchSubscriptionOptions {
   headers?: Record<string, string>
   method?: 'GET' | 'POST'
   body?: string
+  binary?: boolean
 }
 
 export async function fetchSubscriptionUrl(
@@ -202,9 +238,10 @@ export async function fetchSubscriptionUrl(
   }
   const method = opts.method ?? 'GET'
   const body = opts.body
+  const binary = Boolean(opts.binary)
 
   if (isTauri()) {
-    return tauriInvoke<FetchUrlResponse>('rss_fetch_url', { url, headers, method, body })
+    return tauriInvoke<FetchUrlResponse>('rss_fetch_url', { url, headers, method, body, binary })
   }
   if (isNative()) {
     return NativeWebContainer.fetchUrl({ url, headers, method, body })
@@ -226,16 +263,21 @@ export async function fetchSubscriptionUrl(
 
 const IMAGE_CACHE = new Map<string, string>()
 
-/** 防盗链图片原生代理回退（带源站 Referer + 系统代理 + 内存缓存） */
-export async function fetchSubscriptionImage(url: string, referer?: string): Promise<string | null> {
-  const key = `${url}|${referer ?? ''}`
+/** 防盗链图片原生代理回退（带源站 Referer + 自定义请求头 + 系统代理 + 内存缓存） */
+export async function fetchSubscriptionImage(
+  url: string,
+  referer?: string,
+  headers?: Record<string, string>,
+): Promise<string | null> {
+  const headerSig = headers ? JSON.stringify(headers) : ''
+  const key = `${url}|${referer ?? ''}|${headerSig}`
   const cached = IMAGE_CACHE.get(key)
   if (cached) return cached
 
   try {
     let dataUrl: string | null = null
     if (isTauri()) {
-      dataUrl = await tauriInvoke<string>('rss_fetch_image', { url, referer })
+      dataUrl = await tauriInvoke<string>('rss_fetch_image', { url, referer, headers })
     } else if (isNative()) {
       const res = await NativeWebContainer.fetchImage({ url, referer })
       dataUrl = res?.dataUrl ?? null

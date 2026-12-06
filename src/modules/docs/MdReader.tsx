@@ -17,6 +17,7 @@ import { usePinch } from '@/lib/usePinch'
 import { remarkHighlight } from './mdHighlight'
 import { remarkWikiLinks } from './wikiLinks'
 import { MermaidBlock, prepareMermaidPrint } from './MermaidBlock'
+import { VideoMediaBlock } from './VideoMediaBlock'
 import { markdownTableRanges, normalizeMarkdown } from './markdownContent'
 import { MarkdownWordCount } from './MarkdownWordCount'
 import { markdownSchema, rehypeReaderStyles } from './markdownPlugins'
@@ -112,7 +113,7 @@ export function splitMdBlocks(md: string): { source: string; complex: boolean }[
     if (node.type === 'image' || (node.type === 'listItem' && 'checked' in node && node.checked != null)) return true
     // The rich editor serializes code using three backticks. Keep longer
     // fences intact when the sample itself contains a closing fence.
-    if (node.type === 'code' && ((node.lang ?? '').trim().toLowerCase() === 'mermaid' || /(?:^|\n) {0,3}`{3,}[ \t]*(?:\n|$)/.test(node.value))) return true
+    if (node.type === 'code' && (['mermaid', 'kairos-video'].includes((node.lang ?? '').trim().toLowerCase()) || /(?:^|\n) {0,3}`{3,}[ \t]*(?:\n|$)/.test(node.value))) return true
     if ('children' in node) return (node.children as RootContent[]).some(lossy)
     return false
   }
@@ -601,6 +602,9 @@ function CodeBlockPre({ children }: { children?: ReactNode }) {
     const text = (Array.isArray(props.children) ? props.children.join('') : String(props.children ?? '')).replace(/\n+$/, '')
     if (/(?:^|\s)language-mermaid(?:\s|$)/.test(cls)) {
       return <MermaidBlock chart={text} />
+    }
+    if (/(?:^|\s)language-kairos-video(?:\s|$)/.test(cls)) {
+      return <VideoMediaBlock config={text} />
     }
     const langMatch = cls.match(/language-([a-zA-Z0-9_+#-]+)/)
     const lang = langMatch?.[1] ?? ''

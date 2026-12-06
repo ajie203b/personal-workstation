@@ -10,9 +10,9 @@ pub struct LocalMarkdownState {
     roots: Mutex<HashMap<String, Scope>>,
     registry_lock: Mutex<()>,
     write_lock: Mutex<()>,
-    /// 冷启动时主窗口晚于文档窗口创建，记下标签等主窗口就绪后再置顶
-    pub main_ready: Mutex<bool>,
-    pub pending_focus: Mutex<Vec<String>>,
+    /// 记录新开待置顶的文档窗口标签：各自页面就绪及冷启动主窗口就绪时把文档窗口置顶到主窗口之上
+    pending_focus: Mutex<Vec<String>>,
+    startup_focus: Mutex<Vec<String>>,
 }
 
 const TEXT_EXTENSIONS: &[&str] = &["md", "markdown", "txt", "csv", "tsv", "json", "html", "htm"];
@@ -89,6 +89,12 @@ pub fn revoke_window(state: &LocalMarkdownState, label: &str) {
     if let Ok(mut map) = state.roots.lock() {
         map.remove(label);
     }
+    if let Ok(mut pending) = state.pending_focus.lock() {
+        pending.retain(|item| item != label);
+    }
+    if let Ok(mut startup) = state.startup_focus.lock() {
+        startup.retain(|item| item != label);
+    }
 }
 
 /// 文件路径进 URL 查询串：只保留 unreserved 字符，其余按 UTF-8 百分号编码
@@ -112,9 +118,150 @@ fn window_label(path: &Path) -> String {
     format!("md-{:016x}", hash)
 }
 
-/// 资源管理器递入的每个文件各开一个独立窗口；同一文件复用已有窗口。不触碰主窗口。
+pub fn has_document_args(args: &[String], cwd: &Path) -> bool {
+    args.iter().skip(1).any(|arg| {
+        let path = PathBuf::from(arg);
+        let path = if path.is_absolute() { path } else { cwd.join(path) };
+        is_document(&path) && fs::canonicalize(&path).is_ok_and(|p| p.is_file() && is_document(&p))
+    })
+}
+
+pub fn build_main_window(app: &tauri::AppHandle, focused: bool) -> tauri::Result<tauri::WebviewWindow> {
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .title("Kairos")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(380.0, 560.0)
+        .center()
+        .focused(focused)
+        .build()
+}
+
+#[cfg(windows)]
+fn bring_window_to_front(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn BringWindowToTop(hwnd: *mut c_void) -> i32;
+        fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+        fn GetForegroundWindow() -> *mut c_void;
+        fn SetWindowPos(hwnd: *mut c_void, insert_after: *mut c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+
+    const HWND_TOPMOST: isize = -1;
+    const HWND_NOTOPMOST: isize = -2;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    if let Ok(hwnd) = window.hwnd() {
+        let raw = hwnd.0 as *mut c_void;
+        unsafe {
+            BringWindowToTop(raw);
+            SetForegroundWindow(raw);
+            if GetForegroundWindow() != raw {
+                SetWindowPos(raw, HWND_TOPMOST as *mut c_void, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetWindowPos(raw, HWND_NOTOPMOST as *mut c_void, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                BringWindowToTop(raw);
+                SetForegroundWindow(raw);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn bring_window_to_front(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+#[cfg(windows)]
+fn place_window_behind(lower: &tauri::WebviewWindow, upper: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(hwnd: *mut c_void, insert_after: *mut c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+
+    if lower.is_minimized().unwrap_or(false) {
+        return;
+    }
+    if let (Ok(lower_hwnd), Ok(upper_hwnd)) = (lower.hwnd(), upper.hwnd()) {
+        unsafe {
+            SetWindowPos(
+                lower_hwnd.0 as *mut c_void,
+                upper_hwnd.0 as *mut c_void,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn place_window_behind(_lower: &tauri::WebviewWindow, _upper: &tauri::WebviewWindow) {}
+
+fn focus_document_window(app: &tauri::AppHandle, label: &str) {
+    let app_handle = app.clone();
+    let label = label.to_owned();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(doc) = app_handle.get_webview_window(&label) {
+            bring_window_to_front(&doc);
+            if label != "main" {
+                if let Some(main) = app_handle.get_webview_window("main") {
+                    place_window_behind(&main, &doc);
+                }
+            }
+        }
+    });
+}
+
+fn focus_main_window(app: &tauri::AppHandle) {
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(main) = app_handle.get_webview_window("main") {
+            bring_window_to_front(&main);
+        }
+    });
+}
+
+pub fn handle_page_loaded(window: &tauri::Webview) {
+    let state = window.state::<LocalMarkdownState>();
+    let label = window.label();
+    if label == "main" {
+        let labels = state.startup_focus.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
+        for doc_label in labels.iter().rev() {
+            focus_document_window(window.app_handle(), doc_label);
+        }
+        return;
+    }
+    let should_focus = state.pending_focus.lock().map(|mut pending| {
+        if let Some(pos) = pending.iter().position(|item| item == label) {
+            pending.remove(pos);
+            true
+        } else {
+            false
+        }
+    }).unwrap_or(false);
+    if should_focus {
+        focus_document_window(window.app_handle(), label);
+    }
+}
+
+/// 资源管理器递入的每个文件各开一个独立窗口；同一文件复用已有窗口，并把文档窗口置顶于主窗口之上。
 /// restore_main 只在运行中的单实例回调里开：没带文件而主窗口已被关闭时，把主窗口找回来。
-/// 冷启动 setup 阶段配置主窗口尚未创建，不能在那里抢建同标签窗口。
 pub fn open_files(app: &tauri::AppHandle, args: &[String], cwd: &Path, restore_main: bool) {
     let mut opened = false;
     for arg in args.iter().skip(1) {
@@ -125,8 +272,7 @@ pub fn open_files(app: &tauri::AppHandle, args: &[String], cwd: &Path, restore_m
         if !path.is_file() || !is_document(&path) { continue; }
         let label = window_label(&path);
         if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+            focus_document_window(app, &label);
             let _ = window.emit_to(window.label(), "kairos-open-original", path.to_string_lossy().into_owned());
             opened = true;
             continue;
@@ -136,28 +282,24 @@ pub fn open_files(app: &tauri::AppHandle, args: &[String], cwd: &Path, restore_m
         let title = format!("{} — Kairos", path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Markdown".into()));
         let url = format!("index.html#/local-markdown?file={}", encode_component(&path.to_string_lossy()));
         let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-            .title(title).inner_size(1100.0, 800.0).min_inner_size(380.0, 560.0).center().build();
-        let Ok(window) = window else { continue };
+            .title(title).inner_size(1100.0, 800.0).min_inner_size(380.0, 560.0).center().focused(true).build();
+        if window.is_err() { continue; }
         opened = true;
-        let main_ready = state.main_ready.lock().map(|ready| *ready).unwrap_or(true);
-        if main_ready {
-            let _ = window.set_focus();
-        } else if let Ok(mut pending) = state.pending_focus.lock() {
-            pending.push(label);
+        if let Ok(mut pending) = state.pending_focus.lock() {
+            if !pending.contains(&label) { pending.push(label.clone()); }
         }
+        if !restore_main {
+            if let Ok(mut startup) = state.startup_focus.lock() {
+                if !startup.contains(&label) { startup.push(label.clone()); }
+            }
+        }
+        focus_document_window(app, &label);
     }
     if restore_main && !opened && !args.iter().skip(1).any(|arg| is_document(Path::new(arg))) {
-        if let Some(main) = app.get_webview_window("main") {
-            let _ = main.unminimize();
-            let _ = main.set_focus();
+        if app.get_webview_window("main").is_some() {
+            focus_main_window(app);
         } else {
-            let state = app.state::<LocalMarkdownState>();
-            if let Ok(mut ready) = state.main_ready.lock() { *ready = false; }
-            if WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("Kairos").inner_size(1280.0, 820.0).min_inner_size(380.0, 560.0).center().build().is_err()
-            {
-                if let Ok(mut ready) = state.main_ready.lock() { *ready = true; }
-            }
+            let _ = build_main_window(app, true);
         }
     }
 }
@@ -439,7 +581,7 @@ pub async fn local_markdown_write(app: tauri::AppHandle, window: tauri::Window, 
 pub async fn local_document_open_with(window: tauri::Window, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = scoped(&roots(&window.state::<LocalMarkdownState>(), window.label())?, Path::new(&path))?;
-        if !path.is_file() || !has_extension(&path, PREVIEW_EXTENSIONS) { return Err("不支持用其他应用打开此文件".into()); }
+        if !path.is_file() || !is_document(&path) { return Err("不支持用其他应用打开此文件".into()); }
         #[cfg(windows)]
         {
             let (send, receive) = std::sync::mpsc::sync_channel(1);
@@ -501,6 +643,17 @@ mod tests {
         assert!(is_document(Path::new("报告.DOCX")));
         assert!(is_document(Path::new("表格.csv")));
         assert!(!is_document(Path::new("readme.md.exe")));
+    }
+    #[test]
+    fn detects_existing_document_arguments_only() {
+        let dir = std::env::temp_dir().join(format!("kairos-doc-args-{}-{}", std::process::id(), line!()));
+        fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("note.md");
+        fs::write(&md, "# hello").unwrap();
+        assert!(has_document_args(&["kairos.exe".into(), "note.md".into()], &dir));
+        assert!(!has_document_args(&["kairos.exe".into(), "missing.md".into()], &dir));
+        assert!(!has_document_args(&["kairos.exe".into()], &dir));
+        fs::remove_dir_all(&dir).ok();
     }
     #[test]
     fn cannot_escape_granted_folder() {

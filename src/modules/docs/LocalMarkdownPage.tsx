@@ -51,7 +51,7 @@ export function LocalMarkdownPage() {
   const [doc, setDoc] = useState<LocalDocument | null>(null)
   const kind = doc ? localFileKind(doc.path) : undefined
   const mainWindow = isMainWindow()
-  const editable = mainWindow && (kind === 'md' || kind === 'text' || kind === 'html')
+  const editable = kind === 'md' || kind === 'text' || kind === 'html'
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [sideOpen, setSideOpen] = useState(true)
@@ -192,7 +192,7 @@ export function LocalMarkdownPage() {
 
   useEffect(() => {
     if (!editing || conflict || saveState !== 'unsaved') return
-    const timer = window.setTimeout(() => void saveDraft(), 1000)
+    const timer = window.setTimeout(() => void saveDraft(), 600)
     return () => window.clearTimeout(timer)
   }, [editing, conflict, saveState, draft, saveDraft])
 
@@ -436,6 +436,11 @@ export function LocalMarkdownPage() {
   const renderImage = useCallback((src: string | undefined, alt: string | undefined) => <LocalImage file={file} src={src} alt={alt} refresh={imageRefresh} />, [file, imageRefresh])
 
   const updateDraft = (text: string) => { draftRef.current = text; setDraft(text); updateSaveState('unsaved') }
+  const openWithOtherApp = async () => {
+    if (!file) return
+    if (editingRef.current && !(await saveDraft())) return
+    await localMarkdown.openWith(file).catch(e => toast(String(e)))
+  }
 
   if (!isTauri()) return <div className="p-8 text-on-surface"><h1 className="text-xl font-semibold">本地文档</h1><p className="mt-3 text-on-surface-2">请在 Windows 桌面版中打开本地文件夹。</p><button className="mt-5 text-primary" onClick={() => navigate('/docs')}>返回文档工作站</button></div>
   return <div className="local-markdown h-full min-h-0 flex flex-col bg-surface text-on-surface">
@@ -451,9 +456,11 @@ export function LocalMarkdownPage() {
         <Button size="sm" disabled={picking} aria-label="打开本地文件夹" onClick={() => void pick(true)}><FolderOpen size={16} /><span className="hidden sm:inline">打开文件夹</span></Button>
       </>}
       {doc && !loading && editable && (editing
-        ? <Button size="icon" variant="primary" title="完成编辑（Ctrl+S 立即保存）" aria-label="完成编辑" onClick={() => void finishEditing()}><Check size={16} /></Button>
-        : <Button size="icon" title="编辑原文件，修改直接写回磁盘" aria-label="编辑文档" onClick={startEditing}><PenLine size={16} /></Button>)}
-      {file && localFileKind(file) && (!mainWindow || !editable) && !loading && <Button size="sm" onClick={() => void localMarkdown.openWith(file).catch(e => toast(String(e)))}><ExternalLink size={16} />用其他应用编辑</Button>}
+        ? <Button size="sm" variant="primary" title="完成编辑（Ctrl+S 立即保存）" aria-label="完成编辑" onClick={() => void finishEditing()}><Check size={16} /><span className="hidden sm:inline">完成编辑</span></Button>
+        : <Button size="sm" variant="outline" title="在本页实时编辑原文件，修改自动写回磁盘" aria-label="编辑文档" onClick={startEditing}><PenLine size={16} /><span className="hidden sm:inline">编辑</span></Button>)}
+      {file && localFileKind(file) && !loading && (editable
+        ? <Button size="icon" title="用其他应用编辑" aria-label="用其他应用编辑" onClick={() => void openWithOtherApp()}><ExternalLink size={16} /></Button>
+        : <Button size="sm" aria-label="用其他应用编辑" onClick={() => void openWithOtherApp()}><ExternalLink size={16} />用其他应用编辑</Button>)}
       <Button size="icon" state={refresh.state} disabled={!file && !folder} title="刷新文档和文件夹" aria-label="刷新文档" onClick={() => void refreshDocument()}><RefreshCw size={16} /></Button>
       {kind === 'md' && !loading && !editing && <button className={cn(iconButton, annotationsOpen && 'bg-surface-3')} title="批注与评论" aria-label="批注与评论" aria-expanded={annotationsOpen} onClick={() => setAnnotationsOpen(v => !v)}><MessageSquareText size={16} /></button>}
       {doc && <button className={cn(iconButton, settings && 'bg-surface-3', editing && 'opacity-40')} disabled={editing} title="阅读设置" aria-label="阅读设置" aria-controls="reader-settings" aria-expanded={settings} onClick={() => setSettings(v => !v)}><Settings2 size={16} /></button>}

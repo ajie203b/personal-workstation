@@ -55,9 +55,10 @@ function cleanLegadoUrlCandidate(raw: string): string {
   if (optIdx > 0) s = s.slice(0, optIdx).trim()
   // 展开 Legado 常见分页模板变量到第 1 页
   s = s
-    .replace(/<[^<>]*\{\{\s*page\s*\}\}[^<>]*>/gi, '')
+    .replace(/<[^<>]*\{\{[^}]*page[^}]*\}\}[^<>]*>/gi, '')
     .replace(/\{\{\s*page\s*-\s*1\s*\}\}/gi, '0')
     .replace(/\{\{\s*page\s*\}\}/gi, '1')
+    .replace(/\{\{[^}]*\bpage\b[^}]*\}\}/gi, '')
   // 去掉剩余行尾注释或多余换行
   s = s.split(/[\r\n]/)[0]?.trim() ?? ''
   if (s.startsWith('//')) s = `https:${s}`
@@ -127,14 +128,22 @@ export function extractUserAgent(headerJson?: string): string | undefined {
   return undefined
 }
 
-/** 展开 Legado 常见分页模板变量（`<第一页,第N页>` / `{{page}}` / `{{page-1}}`） */
+/** 展开 Legado 常见分页模板变量（`<第一页,第N页>` / `{{page}}` / `{{page-1}}` / `{{page == 1 ? 'a' : 'b' + page}}`） */
 export function expandPageTemplate(raw: string, page = 1): string {
   const safePage = Math.max(1, Math.floor(page))
   return raw
     .replace(/<([^<>]*),([^<>]*)>/g, (full, firstPart: string, nextPart: string) => {
-      if (!/\{\{\s*page/i.test(firstPart) && !/\{\{\s*page/i.test(nextPart)) return full
+      if (!/\{\{[^}]*\bpage\b/i.test(firstPart) && !/\{\{[^}]*\bpage\b/i.test(nextPart)) return full
       return safePage <= 1 ? firstPart : nextPart
     })
+    .replace(
+      /\{\{\s*page\s*={2,3}\s*1\s*\?\s*(['"])([^'"]*)\1\s*:\s*(['"])([^'"]*)\3\s*\+\s*page\s*\}\}/gi,
+      (_, _q1: string, firstVal: string, _q2: string, prefix: string) => (safePage <= 1 ? firstVal : `${prefix}${safePage}`),
+    )
+    .replace(
+      /\{\{\s*page\s*!={1,2}\s*1\s*\?\s*(['"])([^'"]*)\1\s*\+\s*page\s*:\s*(['"])([^'"]*)\3\s*\}\}/gi,
+      (_, _q1: string, prefix: string, _q2: string, firstVal: string) => (safePage <= 1 ? firstVal : `${prefix}${safePage}`),
+    )
     .replace(/\{\{\s*page\s*-\s*1\s*\}\}/gi, String(Math.max(0, safePage - 1)))
     .replace(/\{\{\s*page\s*\}\}/gi, String(safePage))
 }
@@ -330,19 +339,33 @@ function analyzeRawSource(raw: Record<string, unknown>, originUrl?: string): Par
   const nested = ruleObject(raw.rules)
   const explore = isBookSource ? ruleObject(raw.ruleExplore) : {}
   const toc = isBookSource ? ruleObject(raw.ruleToc) : {}
+  const search = isBookSource ? ruleObject(raw.ruleSearch) : {}
   const rules: RssSourceRules = {
-    articles: str(raw.ruleArticles) ?? str(nested.articles) ?? str(explore.bookList),
-    title: str(raw.ruleTitle) ?? str(nested.title) ?? str(explore.name),
-    link: str(raw.ruleLink) ?? str(nested.link) ?? str(explore.bookUrl),
+    articles: str(raw.ruleArticles) ?? str(nested.articles) ?? str(explore.bookList) ?? str(search.bookList),
+    title: str(raw.ruleTitle) ?? str(nested.title) ?? str(explore.name) ?? str(search.name),
+    link: str(raw.ruleLink) ?? str(nested.link) ?? str(explore.bookUrl) ?? str(search.bookUrl),
     pubDate: str(raw.rulePubDate) ?? str(nested.pubDate),
-    image: str(raw.ruleImage) ?? str(nested.image) ?? str(explore.coverUrl),
-    description: str(raw.ruleDescription) ?? str(nested.description) ?? str(explore.intro),
+    image: str(raw.ruleImage) ?? str(nested.image) ?? str(explore.coverUrl) ?? str(search.coverUrl),
+    description: str(raw.ruleDescription) ?? str(nested.description) ?? str(explore.intro) ?? str(search.intro),
     content: str(raw.ruleContent) ?? str(nested.content) ?? str(ruleObject(raw.ruleContent).content),
     nextUrl: str(raw.ruleNextPage) ?? str(nested.nextUrl),
   }
   if (str(toc.chapterList)) {
     rules.toc = { articles: str(toc.chapterList), title: str(toc.chapterName), link: str(toc.chapterUrl) }
     rules.tocUrl = str(ruleObject(raw.ruleBookInfo).tocUrl)
+  }
+  const searchUrl = str(raw.searchUrl) ?? str(nested.searchUrl)
+  if (searchUrl) {
+    rules.searchUrl = searchUrl
+  }
+  if (str(search.bookList)) {
+    rules.search = {
+      articles: str(search.bookList),
+      title: str(search.name),
+      link: str(search.bookUrl),
+      image: str(search.coverUrl),
+      description: str(search.intro),
+    }
   }
   const hasAnyRule = isBookSource ? Boolean(rules.articles && rules.link) : Object.values(rules).some(Boolean)
   const singleUrl = bool(raw.singleUrl, !hasAnyRule && !looksLikeFeedUrl(url))

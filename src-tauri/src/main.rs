@@ -235,27 +235,22 @@ fn main() {
                 local_markdown::revoke_window(&window.state::<local_markdown::LocalMarkdownState>(), window.label());
             }
         })
-        // 冷启动带文件时主窗口在 setup 之后才创建，会盖住文档窗口；等它加载完再把文档窗口置顶
+        // 冷启动带文件时在主窗口与文档窗口各自加载完成后再次确保文档窗口保持在前台
         .on_page_load(|window, payload| {
             #[cfg(kairos_private_tools)]
             if window.label() == "archive-browser" {
                 archive::record_page(window, payload.url());
                 return;
             }
-            if window.label() != "main" || !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) { return; }
-            let state = window.state::<local_markdown::LocalMarkdownState>();
-            if let Ok(mut ready) = state.main_ready.lock() { *ready = true; }
-            let labels = state.pending_focus.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
-            for label in labels.iter().rev() {
-                if let Some(doc) = window.app_handle().get_webview_window(label) {
-                    let _ = doc.unminimize();
-                    let _ = doc.set_focus();
-                }
-            }
+            if !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) { return; }
+            local_markdown::handle_page_loaded(window);
         })
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
-            local_markdown::open_files(app.handle(), &args, &std::env::current_dir().unwrap_or_default(), false);
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let has_docs = local_markdown::has_document_args(&args, &cwd);
+            local_markdown::build_main_window(app.handle(), !has_docs)?;
+            local_markdown::open_files(app.handle(), &args, &cwd, false);
             // 应用内更新：读 Release 上的 latest.json，校验签名后下载安装（配置见 tauri.conf.json 的 plugins.updater）
             #[cfg(desktop)]
             app.handle()

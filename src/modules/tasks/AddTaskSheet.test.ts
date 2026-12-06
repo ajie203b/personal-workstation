@@ -175,4 +175,11 @@ describe('添加任务的自然语言时间与手动表单', () => {
     expect(task.dueTime).toBeUndefined()
     expect(task.repeatTimes).toBeUndefined()
   })
+
+  it('不展示任务模板快捷入口', () => {
+    const text = document.querySelector('[role="dialog"]')!.textContent ?? ''
+    expect(text).not.toContain('周报流程')
+    expect(text).not.toContain('考前复习')
+    expect(text).not.toContain('模板')
+  })
 })

@@ -11,6 +11,7 @@ interface Props {
   onBack?: () => void
   onForward?: () => void
   onReload?: () => void
+  actions?: ReactNode
   menuOpen: boolean
   onMenuOpenChange: (open: boolean) => void
   children: ReactNode
@@ -18,7 +19,7 @@ interface Props {
 
 const button = 'grid size-8 shrink-0 place-items-center rounded-md text-on-surface-2 hover:bg-surface-2 disabled:opacity-35'
 
-export function SubscriptionBrowserBar({ title, address, icon, exitLabel, onExit, onBack, onForward, onReload, menuOpen, onMenuOpenChange, children }: Props) {
+export function SubscriptionBrowserBar({ title, address, icon, exitLabel, onExit, onBack, onForward, onReload, actions, menuOpen, onMenuOpenChange, children }: Props) {
   let host = address
   try { host = new URL(address).hostname || address } catch { /* Display the source label */ }
   return (
@@ -33,6 +34,7 @@ export function SubscriptionBrowserBar({ title, address, icon, exitLabel, onExit
         <div className="truncate text-sm font-semibold text-on-surface">{title}</div>
         <div className="truncate text-xs text-on-surface-2">{host}</div>
       </div>
+      {actions}
       <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
         <DropdownMenuTrigger asChild>
           <button className={button} type="button" aria-label="更多" title="更多"><Ellipsis size={18} /></button>

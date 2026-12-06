@@ -10,7 +10,9 @@ import { isFutureTask } from '@/lib/date'
 import { READER_PANEL_LIMITS, useUi } from '@/stores/ui'
 import { cn } from '@/lib/cn'
 import { readDocumentText } from '@/lib/readDocumentText'
+import { openExternal } from '@/lib/links'
 import { isSaveCancelled, openSavedAction } from '@/lib/saveFile'
+import { findMatchingSubscriptionSource } from '@/modules/tools/subscriptions/saveToDocs'
 import { shareMarkdown } from '@/lib/shareDoc'
 import { useDocumentPrintTitle } from '@/lib/printDocument'
 import { Skeleton } from '@/shared/ui/Skeleton'
@@ -70,6 +72,11 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
   useDocumentPrintTitle(doc?.title)
   const annotations = useAnnotations(doc?.hash)
   const backlinks = useDocBacklinks(docId)
+  const matchedSource = useLiveQuery(async () => {
+    if (!doc?.sourceUrl) return null
+    const sources = await db.rssSources.toArray()
+    return findMatchingSubscriptionSource(doc.sourceUrl, sources) ?? null
+  }, [doc?.sourceUrl], null)
 
   const handleWikiLink = useCallback((target: string) => {
     void db.docs.toArray().then((docs) => {
@@ -512,6 +519,18 @@ function StandardDocReader({ doc, docId }: { doc?: Doc | null; docId?: string })
             .catch((e) => { if (!isSaveCancelled(e)) toast(e instanceof Error ? e.message : '导出带批注 PDF 失败') })
         } : undefined}
         onOpenCitation={() => setCitationOpen(true)}
+        onOpenSource={
+          doc.sourceUrl
+            ? matchedSource
+              ? {
+                  label: `回到订阅源：${matchedSource.name}`,
+                  run: () => navigate(`/tools/subscriptions/view/${matchedSource.id}`, { state: { openUrl: doc.sourceUrl } }),
+                }
+              : /^https?:\/\//i.test(doc.sourceUrl)
+                ? { label: '打开来源网页', run: () => openExternal(doc.sourceUrl!) }
+                : undefined
+            : undefined
+        }
         onOpenInTool={
           doc.kind === 'pdf'
             ? { label: '用 PDF 工具箱处理', run: () => navigate(`/tools/pdf?docId=${doc.id}&tool=compress`) }

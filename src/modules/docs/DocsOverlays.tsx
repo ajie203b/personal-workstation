@@ -75,7 +75,7 @@ export function DocsFilterControls({
       label: '标签',
       value: tagFilter,
       change: onTagChange,
-      options: [{ value: '', label: '全部标签' }, ...allTags.map((value) => ({ value, label: `#${value}` }))],
+      options: [{ value: '', label: '全部标签' }, ...allTags.map((value) => ({ value, label: value }))],
     }] : []),
     {
       label: '排序',
