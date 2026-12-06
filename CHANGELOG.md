@@ -1,5 +1,11 @@
 # 更新记录
 
+## v4.1.42 · 2026年12月6日
+
+- Restore the pinned leaderboard and constrain the Android web toolbar
+
+安卓版本码为 146。
+
 ## v4.1.41 · 2026年12月6日
 
 - Improve mobile Kairos workflows and local Markdown editing
