@@ -8,6 +8,9 @@ mod archive;
 #[cfg(kairos_private_tools)]
 #[path = "../../extensions/private-tools/tauri/reading_source.rs"]
 mod reading_source;
+#[cfg(kairos_private_tools)]
+#[path = "../../extensions/private-tools/tauri/legado_runtime.rs"]
+mod legado_runtime;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -161,7 +164,8 @@ fn main() {
     #[cfg(kairos_private_tools)]
     let builder = builder
         .manage(archive::ArchiveState::default())
-        .manage(archive::ArchiveHistory::default());
+        .manage(archive::ArchiveHistory::default())
+        .manage(legado_runtime::LegadoRuntimeState::default());
 
     let builder = builder
         // 资源管理器再开文件：各开独立文档窗口，不打断主窗口正在进行的工作
@@ -200,6 +204,9 @@ fn main() {
         archive::archive_download_save_local,
         archive::archive_open_downloads_dir,
         reading_source::reading_source_request,
+        legado_runtime::legado_http_request,
+        legado_runtime::legado_webview_eval,
+        legado_runtime::legado_cookies,
     ]);
 
     #[cfg(not(kairos_private_tools))]

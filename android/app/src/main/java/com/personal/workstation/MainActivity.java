@@ -61,6 +61,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppAppearancePlugin.class);
         registerOptionalPlugin("com.personal.workstation.ArchiveBrowserPlugin");
         registerOptionalPlugin("com.personal.workstation.ReadingSourcePlugin");
+        registerOptionalPlugin("com.personal.workstation.LegadoRuntimePlugin");
         registerPlugin(HtmlPreviewPlugin.class);
         registerPlugin(WebContainerPlugin.class);
         super.onCreate(savedInstanceState);

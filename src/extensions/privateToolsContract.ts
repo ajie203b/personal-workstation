@@ -35,6 +35,9 @@ export interface PrivateToolsExtension {
   readonly FanqiePage?: ComponentType
   readonly ArchivePage?: ComponentType
   readonly MediaParsePage?: ComponentType
+  /** 私有构建提供的增强版订阅源阅读/播放视图与管理页（支持完整 Legado 规则、多形态观感与书源显隐） */
+  readonly SubscriptionViewPage?: ComponentType
+  readonly SubscriptionsManagePage?: ComponentType
   /** 工具中心各私有卡片的实时徽标状态 */
   useToolBadges: () => Record<string, PrivateToolBadge | undefined>
   /** 私有构建预置的订阅源聚集地快捷入口（公开版不内置第三方聚合站） */

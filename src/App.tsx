@@ -279,9 +279,9 @@ export default function App() {
             <Route path="tools/ocr" element={<OcrPage />} />
             <Route path="tools/math-notes" element={<MathNotesPage />} />
             <Route path="tools/njust-report" element={<NjustReportPage />} />
-            <Route path="tools/subscriptions" element={<SubscriptionsManagePage />} />
+            <Route path="tools/subscriptions" element={privateTools.SubscriptionsManagePage ? <privateTools.SubscriptionsManagePage /> : <SubscriptionsManagePage />} />
             <Route path="tools/subscriptions/market" element={<SubscriptionMarketPage />} />
-            <Route path="tools/subscriptions/view/:id" element={<SubscriptionViewPage />} />
+            <Route path="tools/subscriptions/view/:id" element={privateTools.SubscriptionViewPage ? <privateTools.SubscriptionViewPage /> : <SubscriptionViewPage />} />
             <Route path="review" element={<Navigate to="/docs" replace />} />
             <Route path="docs" element={<DocsPage />} />
             <Route path="docs/new" element={<MdEditorRoute />} />

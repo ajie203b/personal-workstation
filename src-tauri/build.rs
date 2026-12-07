@@ -49,6 +49,9 @@ const ALL_COMMANDS: &[&str] = &[
     "archive_download_save_local",
     "archive_open_downloads_dir",
     "reading_source_request",
+    "legado_http_request",
+    "legado_webview_eval",
+    "legado_cookies",
 ];
 
 fn main() {
@@ -56,11 +59,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=KAIROS_PUBLIC_ONLY");
     let archive_rs = std::path::Path::new("../extensions/private-tools/tauri/archive.rs");
     let reading_rs = std::path::Path::new("../extensions/private-tools/tauri/reading_source.rs");
+    let legado_rs = std::path::Path::new("../extensions/private-tools/tauri/legado_runtime.rs");
     println!("cargo:rerun-if-changed={}", archive_rs.display());
     println!("cargo:rerun-if-changed={}", reading_rs.display());
+    println!("cargo:rerun-if-changed={}", legado_rs.display());
 
     let public_only = std::env::var("KAIROS_PUBLIC_ONLY").is_ok_and(|v| v == "1");
-    let private_tools = !public_only && archive_rs.exists() && reading_rs.exists();
+    let private_tools = !public_only && archive_rs.exists() && reading_rs.exists() && legado_rs.exists();
     if private_tools {
         println!("cargo:rustc-cfg=kairos_private_tools");
     }
