@@ -1,5 +1,11 @@
 # 更新记录
 
+## v4.2.1 · 2026年12月7日
+
+- fix(release): avoid reusing previous checkpoint when private-tools head changed
+
+安卓版本码为 148。
+
 ## v4.2.0 · 2026年12月7日
 
 - feat: 升级 Legado 统一源规则引擎扩展挂钩与双端运行时接口（订阅源多形态阅读/播放、三层去广告、小说下载重构）
