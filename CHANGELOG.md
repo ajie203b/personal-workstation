@@ -1,5 +1,11 @@
 # 更新记录
 
+## v4.2.0 · 2026年12月7日
+
+- feat: 升级 Legado 统一源规则引擎扩展挂钩与双端运行时接口（订阅源多形态阅读/播放、三层去广告、小说下载重构）
+
+安卓版本码为 147。
+
 ## v4.1.42 · 2026年12月6日
 
 - Restore the pinned leaderboard and constrain the Android web toolbar
