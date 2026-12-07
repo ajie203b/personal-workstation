@@ -306,27 +306,33 @@ if (-not $SkipPull -and -not $Resume) {
 }
 
 $Result.stage = '校验版本和检查点'
+$privateToolsHead = $null
 $privateToolsEntry = Join-Path $Root 'extensions/private-tools/src/index.ts'
 if (Test-Path -LiteralPath $privateToolsEntry -PathType Leaf) {
     $privateToolsEnabled = $env:KAIROS_PUBLIC_ONLY -ne '1'
     $Result.privateTools = $privateToolsEnabled
     Write-Host "私有工具扩展：$(if ($privateToolsEnabled) { '已启用（打进本机构建，不入公开主仓）' } else { '已禁用（KAIROS_PUBLIC_ONLY=1 纯公开构建）' })"
     $privateRepoDir = Join-Path $Root 'extensions/private-tools'
-    if ($privateToolsEnabled -and -not $Resume -and (Test-Path -LiteralPath (Join-Path $privateRepoDir '.git'))) {
-        try {
-            $privateDirty = @(Run git @('-C', $privateRepoDir, 'status', '--porcelain') -Capture | Where-Object { $_.Trim() })
-            if ($privateDirty.Count -gt 0) {
-                Step '自动提交私有工具本地仓库改动'
-                Run git @('-C', $privateRepoDir, 'add', '-A')
-                Run git @('-C', $privateRepoDir, 'commit', '-m', "chore(private-tools): auto-commit before release ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))")
-                $privateSha = ((Run git @('-C', $privateRepoDir, 'rev-parse', '--short', 'HEAD') -Capture) | Out-String).Trim()
-                $Result.privateToolsCommitted = if ($privateSha) { $privateSha } else { $true }
-                Write-Host "已自动本地提交 extensions/private-tools 改动（$($Result.privateToolsCommitted)，仅本地独立仓库，不入公开主仓）" -ForegroundColor Green
+    if ($privateToolsEnabled -and (Test-Path -LiteralPath (Join-Path $privateRepoDir '.git'))) {
+        if (-not $Resume) {
+            try {
+                $privateDirty = @(Run git @('-C', $privateRepoDir, 'status', '--porcelain') -Capture | Where-Object { $_.Trim() })
+                if ($privateDirty.Count -gt 0) {
+                    Step '自动提交私有工具本地仓库改动'
+                    Run git @('-C', $privateRepoDir, 'add', '-A')
+                    Run git @('-C', $privateRepoDir, 'commit', '-m', "chore(private-tools): auto-commit before release ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))")
+                    $privateSha = ((Run git @('-C', $privateRepoDir, 'rev-parse', '--short', 'HEAD') -Capture) | Out-String).Trim()
+                    $Result.privateToolsCommitted = if ($privateSha) { $privateSha } else { $true }
+                    Write-Host "已自动本地提交 extensions/private-tools 改动（$($Result.privateToolsCommitted)，仅本地独立仓库，不入公开主仓）" -ForegroundColor Green
+                }
+            } catch {
+                $Result.privateToolsWarning = "extensions/private-tools 自动提交失败（$($_.Exception.Message)），不影响公开主仓发版，建议手动检查提交"
+                Write-Host "提示：$($Result.privateToolsWarning)" -ForegroundColor Yellow
             }
-        } catch {
-            $Result.privateToolsWarning = "extensions/private-tools 自动提交失败（$($_.Exception.Message)），不影响公开主仓发版，建议手动检查提交"
-            Write-Host "提示：$($Result.privateToolsWarning)" -ForegroundColor Yellow
         }
+        try {
+            $privateToolsHead = ((Run git @('-C', $privateRepoDir, 'rev-parse', '--short', 'HEAD') -Capture) | Out-String).Trim()
+        } catch { $privateToolsHead = $null }
     }
 }
 if ($Publish) {
@@ -378,7 +384,8 @@ if ($Publish) {
     $remoteTags = @(Run git @('ls-remote', '--tags', 'origin', "refs/tags/$tag", "refs/tags/$tag^{}") -Capture -Retry)
     if (-not $Resume) {
         $checkpoint = if (Test-Path -LiteralPath $statePath) { Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable } else { $null }
-        if ($checkpoint -and $checkpoint.schema -eq 1 -and $checkpoint.commit -eq $commit -and $checkpoint.version -eq $verName) {
+        $privateMatchesCheckpoint = -not $Result.privateToolsCommitted -and (-not $privateToolsHead -or $checkpoint.privateToolsCommit -eq $privateToolsHead)
+        if ($checkpoint -and $checkpoint.schema -eq 1 -and $checkpoint.commit -eq $commit -and $checkpoint.version -eq $verName -and $privateMatchesCheckpoint) {
             Write-Host "发现匹配的发布检查点，自动续跑 $tag"
             $Resume = $true
         } elseif ($localTag -or $remoteTags.Count) {
@@ -560,14 +567,15 @@ if ($useLocalDesktop) {
 
         if ($Publish) {
             $state = @{
-                schema       = 1
-                commit       = $commit
-                version      = $verName
-                desktopMode  = 'local'
-                apkHash      = (Get-FileHash -LiteralPath $apkOut).Hash
-                exeHash      = (Get-FileHash -LiteralPath $exeOut).Hash
-                sigHash      = $sigHash
-                manifestHash = $manifestHash
+                schema             = 1
+                commit             = $commit
+                privateToolsCommit = $privateToolsHead
+                version            = $verName
+                desktopMode        = 'local'
+                apkHash            = (Get-FileHash -LiteralPath $apkOut).Hash
+                exeHash            = (Get-FileHash -LiteralPath $exeOut).Hash
+                sigHash            = $sigHash
+                manifestHash       = $manifestHash
             }
             Save-Checkpoint
             $Result.resume = $true
