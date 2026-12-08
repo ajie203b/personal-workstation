@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T13:37:42.255Z",
+  "generatedAt": "2026-12-08T02:12:30.235Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -204,7 +204,7 @@
       "creator": "Anthropic"
     },
     {
-      "name": "MiniMax-M4",
+      "name": "MiniMax-M4 (Max)",
       "score": 47,
       "creator": "MiniMax"
     },
@@ -334,6 +334,11 @@
       "creator": "Meta"
     },
     {
+      "name": "GLM-5.4 (High)",
+      "score": 36,
+      "creator": "Z AI"
+    },
+    {
       "name": "Grok 4.7 (High)",
       "score": 35,
       "creator": "SpaceXAI"
@@ -407,6 +412,11 @@
       "name": "Grok 4.7 (Low)",
       "score": 31,
       "creator": "SpaceXAI"
+    },
+    {
+      "name": "GLM-5.4 (Low)",
+      "score": 31,
+      "creator": "Z AI"
     },
     {
       "name": "Gemini 3.8 Flash (High)",
