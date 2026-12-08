@@ -1,5 +1,13 @@
 # 更新记录
 
+## v4.2.2 · 2026年12月8日
+
+- fix(subscriptions): intercept direct video streams in sandboxed player iframes
+- data: 更新官方模型图表
+- data: 每日更新模型智能排名
+
+安卓版本码为 149。
+
 ## v4.2.1 · 2026年12月7日
 
 - fix(release): avoid reusing previous checkpoint when private-tools head changed
