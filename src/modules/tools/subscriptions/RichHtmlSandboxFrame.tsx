@@ -463,6 +463,98 @@ a{color:#2563eb;}
     }
   }, true);
 
+  function extractDirectStreamFromPlayerUrl(rawSrc) {
+    if (!rawSrc || typeof rawSrc !== 'string') return null;
+    let u;
+    try { u = new URL(rawSrc, BASE); } catch (_) { return null; }
+    if (!/^https?:$/i.test(u.protocol)) return null;
+    for (const key of ['vid', 'url', 'v', 'src', 'play']) {
+      const val = u.searchParams.get(key);
+      if (!val) continue;
+      const cleaned = val.trim().replace(/\$(?:mp4|m3u8|hls|flv|webm|ckplayer|dplayer|yun).*$/i, '').trim();
+      if (/^https?:\/\/\S+\.(?:m3u8|mp4|webm|mov)(?:[?#]|$)/i.test(cleaned)) {
+        return cleaned;
+      }
+    }
+    return null;
+  }
+
+  function mountNativeVideoForIframe(iframe, streamUrl) {
+    if (!iframe || !iframe.parentNode) return;
+    let host = iframe.__kairosVideoHost;
+    if (!host) {
+      host = document.createElement('div');
+      host.setAttribute('data-kairos-player-host', '1');
+      host.style.cssText = 'width:100%;aspect-ratio:16/9;min-height:300px;max-height:70vh;background:#000;border-radius:10px;overflow:hidden;margin-bottom:10px;';
+      const video = document.createElement('video');
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.style.cssText = 'width:100%;height:100%;display:block;background:#000;';
+      host.appendChild(video);
+      iframe.parentNode.insertBefore(host, iframe);
+      iframe.style.display = 'none';
+      iframe.__kairosVideoHost = host;
+      iframe.__kairosVideo = video;
+    }
+    if (iframe.__kairosLastStream === streamUrl) return;
+    iframe.__kairosLastStream = streamUrl;
+    const video = iframe.__kairosVideo;
+    if (iframe.__kairosHls) {
+      try { iframe.__kairosHls.destroy(); } catch (_) {}
+      iframe.__kairosHls = null;
+    }
+    const isHls = /\.m3u8(?:[?#]|$)/i.test(streamUrl);
+    if (isHls && typeof window.Hls === 'function' && window.Hls.isSupported()) {
+      const hls = new window.Hls({ enableWorker: false, enableSoftwareAES: true });
+      iframe.__kairosHls = hls;
+      hls.loadSource(streamUrl);
+      hls.attachMedia(video);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, function() {
+        try { video.play().catch(function() {}); } catch (_) {}
+      });
+    } else {
+      video.src = streamUrl;
+      try { video.play().catch(function() {}); } catch (_) {}
+    }
+  }
+
+  function inspectPlayerIframe(el) {
+    if (!el || el.tagName !== 'IFRAME') return;
+    const rawSrc = el.getAttribute('src') || '';
+    const stream = extractDirectStreamFromPlayerUrl(rawSrc);
+    if (stream) {
+      mountNativeVideoForIframe(el, stream);
+      el.setAttribute('src', 'about:blank');
+    }
+  }
+
+  const startIframeObserver = () => {
+    try {
+      document.querySelectorAll('iframe').forEach(inspectPlayerIframe);
+      const mo = new MutationObserver((records) => {
+        for (const rec of records) {
+          if (rec.type === 'attributes' && rec.target && rec.target.tagName === 'IFRAME') {
+            inspectPlayerIframe(rec.target);
+          } else if (rec.type === 'childList') {
+            rec.addedNodes.forEach((n) => {
+              if (n && n.nodeType === 1) {
+                if (n.tagName === 'IFRAME') inspectPlayerIframe(n);
+                else if (n.querySelectorAll) n.querySelectorAll('iframe').forEach(inspectPlayerIframe);
+              }
+            });
+          }
+        }
+      });
+      mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+    } catch (_) {}
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startIframeObserver, { once: true });
+  } else {
+    startIframeObserver();
+  }
+
   window.addEventListener('click', (ev) => {
     const a = ev.target instanceof Element ? ev.target.closest('a[href]') : null;
     if (!a || a.hasAttribute('download')) return;
@@ -587,7 +679,7 @@ export function RichHtmlSandboxFrame({ title, html, baseUrl, headerJson, rawPage
       }
 
       const extScriptUrls: string[] = []
-      let needsHls = /\bhls\b|\.m3u8/i.test(html)
+      let needsHls = /\bhls\b|\.m3u8|<iframe\b/i.test(html)
       for (const sc of Array.from(probe.querySelectorAll('script[src]'))) {
         const raw = sc.getAttribute('src')?.trim()
         if (!raw) continue

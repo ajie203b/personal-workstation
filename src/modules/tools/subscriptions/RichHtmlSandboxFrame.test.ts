@@ -26,4 +26,6 @@ it('生成可执行的导航、fetch/XHR 与存储垫片桥，并内联本地 HL
   expect(doc.querySelector('style[data-kairos-inlined]')?.textContent).toContain('color: red')
   expect(doc.querySelector('video')?.getAttribute('src')).toBe('https://demo.example/movie.mp4')
   expect(doc.querySelector('a[download]')?.getAttribute('href')).toBe('https://demo.example/posts/file.zip')
+  expect(script).toContain('extractDirectStreamFromPlayerUrl')
+  expect(script).toContain('mountNativeVideoForIframe')
 })
