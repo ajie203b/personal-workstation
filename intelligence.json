@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T01:54:17.744Z",
+  "generatedAt": "2026-12-09T17:59:04.625Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -672,6 +672,11 @@
       "name": "Qwen3.8 27B (Low)",
       "score": 16,
       "creator": "Alibaba"
+    },
+    {
+      "name": "Nanbeige4.3-3B",
+      "score": 15,
+      "creator": "Nanbeige"
     },
     {
       "name": "Apodex 1.1",
