@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T02:12:30.235Z",
+  "generatedAt": "2026-12-09T01:54:17.744Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -289,6 +289,11 @@
       "creator": "Meta"
     },
     {
+      "name": "Muse Ember 1.1 (Max)",
+      "score": 41,
+      "creator": "Meta"
+    },
+    {
       "name": "GPT-6.2 Sol (Low)",
       "score": 41,
       "creator": "OpenAI"
@@ -547,6 +552,11 @@
       "name": "Tencent Hy4 Flash",
       "score": 24,
       "creator": "Tencent"
+    },
+    {
+      "name": "Solar Mini 4.5",
+      "score": 24,
+      "creator": "Upstage"
     },
     {
       "name": "Agnes 2.5 Pro Theta",
