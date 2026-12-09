@@ -1,5 +1,13 @@
 # 更新记录
 
+## v4.2.3 · 2026年12月9日
+
+- feat(docs): enhance local markdown reader, rich editor, and CJK emphasis support
+- data: 更新官方模型图表
+- data: 每日更新模型智能排名
+
+安卓版本码为 150。
+
 ## v4.2.2 · 2026年12月8日
 
 - fix(subscriptions): intercept direct video streams in sandboxed player iframes
