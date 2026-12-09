@@ -1,6 +1,6 @@
 import { db, type Doc } from '@/db/db'
 import { mdContentHash, saveMarkdownDoc } from '@/db/docs'
-import { fileName, localLink, localMarkdown, parentPath } from '@/lib/localMarkdown'
+import { fileName, isPathInside, localLink, localMarkdown, normalizePathForCompare } from '@/lib/localMarkdown'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import type { Root, RootContent } from 'mdast'
@@ -10,8 +10,10 @@ const pending = new Map<string, Promise<Doc | null>>()
 type Link = string | { id: string; sourceHash: string }
 
 async function linkedDirectory(path: string) {
-  const parent = parentPath(path).replace(/[\\/]+$/, '')
-  return (await localMarkdown.linkedFolders()).find(dir => dir.replace(/[\\/]+$/, '') === parent)
+  const dirs = await localMarkdown.linkedFolders()
+  const matches = dirs.filter(dir => isPathInside(path, dir))
+  // Return outermost linked root so breadcrumbs & sibling links share the full project root.
+  return matches.sort((a, b) => normalizePathForCompare(a).length - normalizePathForCompare(b).length)[0]
 }
 
 async function remember(path: string, link: Link) {

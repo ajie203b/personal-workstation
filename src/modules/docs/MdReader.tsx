@@ -5,6 +5,8 @@ import { unified, type Plugin } from 'unified'
 import remarkParse from 'remark-parse'
 import type { Root, RootContent } from 'mdast'
 import remarkGfm from 'remark-gfm'
+import remarkCjkFriendly from 'remark-cjk-friendly'
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough'
 import remarkMath from 'remark-math'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
@@ -36,7 +38,7 @@ export interface MdSelectionInfo {
 interface Props {
   onLink?: (href: string) => void
   onWikiLink?: (target: string) => void
-  renderImage?: (src: string | undefined, alt: string | undefined) => ReactNode
+  renderImage?: (src: string | undefined, alt: string | undefined, openLightbox?: (src: string, alt: string) => void) => ReactNode
   hash: string
   md: string
   prepared?: PreparedMarkdown
@@ -60,7 +62,12 @@ interface Props {
   onSelectAnnotation?: (sel: { ann: Annotation; popover: { left: number; y: number; below: boolean } } | null) => void
 }
 
-const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath)
+const blockParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .use(remarkMath)
 
 function headingText(node: RootContent): string {
   if ('value' in node) return String(node.value)
@@ -703,7 +710,9 @@ export const MarkdownContent = memo(function MarkdownContent({ source, prepared,
               </a>
             )
           },
-          img: ({ src, alt, ...rest }) => renderImage ? renderImage(src, alt) : (
+          img: ({ src, alt, ...rest }) => renderImage ? renderImage(src, alt, (resolved, label) => {
+            if (resolved) setLightbox({ src: resolved, alt: label, scale: 1 })
+          }) : (
             <img
               src={src}
               alt={alt ?? ''}
@@ -719,53 +728,77 @@ export const MarkdownContent = memo(function MarkdownContent({ source, prepared,
       </ReactMarkdown>
 
       {lightbox && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="图片预览"
-          onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm p-4 print:hidden"
-        >
-          <div className="flex items-center gap-2 mb-3" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              aria-label="缩小图片"
-              onClick={() => setLightbox((prev) => prev ? { ...prev, scale: Math.max(0.5, Number((prev.scale - 0.25).toFixed(2))) } : null)}
-              className="grid place-items-center size-9 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-            >
-              <ZoomOut size={16} />
-            </button>
-            <span className="text-xs text-white/90 tabular-nums min-w-[44px] text-center">
-              {Math.round(lightbox.scale * 100)}%
-            </span>
-            <button
-              type="button"
-              aria-label="放大图片"
-              onClick={() => setLightbox((prev) => prev ? { ...prev, scale: Math.min(3, Number((prev.scale + 0.25).toFixed(2))) } : null)}
-              className="grid place-items-center size-9 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-            >
-              <ZoomIn size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="关闭图片预览"
-              onClick={() => setLightbox(null)}
-              className="grid place-items-center size-9 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="max-w-[92vw] max-h-[82vh] overflow-auto rounded-md" onClick={(e) => e.stopPropagation()}>
-            <img
-              src={lightbox.src}
-              alt={lightbox.alt}
-              style={{ transform: `scale(${lightbox.scale})`, transformOrigin: 'center center' }}
-              className="max-w-full max-h-[80vh] object-contain transition-transform duration-[var(--dur-1)]"
-            />
-          </div>
-          {lightbox.alt && <p className="mt-2 text-xs text-white/80 max-w-xl truncate">{lightbox.alt}</p>}
-        </div>
+        <ImageLightbox
+          src={lightbox.src}
+          alt={lightbox.alt}
+          scale={lightbox.scale}
+          onScaleChange={(next) => setLightbox((prev) => prev ? { ...prev, scale: next } : null)}
+          onClose={() => setLightbox(null)}
+        />
       )}
     </>
   )
 })
+
+export function ImageLightbox({
+  src,
+  alt,
+  scale,
+  onScaleChange,
+  onClose,
+}: {
+  src: string
+  alt: string
+  scale: number
+  onScaleChange: (scale: number) => void
+  onClose: () => void
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="图片预览"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm p-4 print:hidden"
+    >
+      <div className="flex items-center gap-2 mb-3" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          aria-label="缩小图片"
+          onClick={() => onScaleChange(Math.max(0.5, Number((scale - 0.25).toFixed(2))))}
+          className="grid place-items-center size-9 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+        >
+          <ZoomOut size={16} />
+        </button>
+        <span className="text-xs text-white/90 tabular-nums min-w-[44px] text-center">
+          {Math.round(scale * 100)}%
+        </span>
+        <button
+          type="button"
+          aria-label="放大图片"
+          onClick={() => onScaleChange(Math.min(3, Number((scale + 0.25).toFixed(2))))}
+          className="grid place-items-center size-9 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+        >
+          <ZoomIn size={16} />
+        </button>
+        <button
+          type="button"
+          aria-label="关闭图片预览"
+          onClick={onClose}
+          className="grid place-items-center size-9 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <div className="max-w-[92vw] max-h-[82vh] overflow-auto rounded-md" onClick={(e) => e.stopPropagation()}>
+        <img
+          src={src}
+          alt={alt}
+          style={{ transform: `scale(${scale})`, transformOrigin: 'center center' }}
+          className="max-w-full max-h-[80vh] object-contain transition-transform duration-[var(--dur-1)]"
+        />
+      </div>
+      {alt && <p className="mt-2 text-xs text-white/80 max-w-xl truncate">{alt}</p>}
+    </div>
+  )
+}

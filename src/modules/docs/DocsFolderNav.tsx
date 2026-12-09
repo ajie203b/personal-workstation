@@ -17,6 +17,7 @@ interface LinkedFolderNavigation {
   paths: string[]
   active: string | null
   onPick: (path: string) => void
+  onAdd?: () => void
 }
 
 export function FolderChip({
@@ -96,12 +97,13 @@ export function FolderStripMobile({
       <FolderChip active={cur === STARRED_VIEW} onClick={() => onPick(STARRED_VIEW)}>
         星标 {countLabel(starredCount)}
       </FolderChip>
-      {linked && (linked.paths.length > 0 || linked.active) && <DropdownMenu>
+      {linked && (linked.paths.length > 0 || linked.active || linked.onAdd) && <DropdownMenu>
         <DropdownMenuTrigger type="button" aria-current={linked.active ? 'page' : undefined} className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-outline bg-surface/85 px-3 text-xs text-on-surface-2 aria-[current=page]:border-primary/40 aria-[current=page]:bg-primary-soft aria-[current=page]:text-primary">
           <HardDrive size={16} /><span className="max-w-[min(12rem,50vw)] truncate">{linked.active ? fileName(linked.active) : '本地文件夹'}</span><ChevronDown size={12} />
         </DropdownMenuTrigger>
         <MenuContent className="max-w-[85vw]">
           {linked.paths.map(path => <MenuItem key={path} active={linked.active === path} onSelect={() => linked.onPick(path)}><FolderIcon size={16} className="shrink-0" /><span className="truncate" title={path}>{fileName(path)}</span></MenuItem>)}
+          {linked.onAdd && <MenuItem onSelect={linked.onAdd}><Plus size={16} className="shrink-0" />关联本地文件夹</MenuItem>}
         </MenuContent>
       </DropdownMenu>}
       {folders.map((f) => (
@@ -155,7 +157,7 @@ export function FolderTree({
       <TreeItem active={cur === ALL_DOCS_VIEW && !linked?.active} onClick={() => onPick(null)} icon={Layers} label="全部文档" count={allCount} />
       <TreeItem depth={1} active={cur === STARRED_VIEW} onClick={() => onPick(STARRED_VIEW)} icon={Star} label="星标收藏" count={starredCount} />
 
-      {linked && (linked.paths.length > 0 || linked.active) && <LocalFolderBranch {...linked} />}
+      {linked && (linked.paths.length > 0 || linked.active || linked.onAdd) && <LocalFolderBranch {...linked} />}
       {tree.map((node) => (
         <FolderBranch
           key={node.folder.id}
@@ -187,14 +189,27 @@ export function FolderTree({
   )
 }
 
-function LocalFolderBranch({ paths, active, onPick }: LinkedFolderNavigation) {
-  const [expanded, setExpanded] = useState(Boolean(active))
+function LocalFolderBranch({ paths, active, onPick, onAdd }: LinkedFolderNavigation) {
+  const [expanded, setExpanded] = useState(Boolean(active) || paths.length > 0)
   useEffect(() => { if (active) setExpanded(true) }, [active])
   return <div>
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex h-8 w-full items-center gap-2 rounded-lg pl-5 pr-2 text-left text-caption text-on-surface-2 hover:bg-surface-3 hover:text-on-surface">
-      <HardDrive size={16} className="shrink-0" /><span className="flex-1">本地文件夹</span>
-      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={16} />}
-    </button>
+    <div className="group flex h-8 w-full items-center gap-1 rounded-lg pl-5 pr-1 text-caption text-on-surface-2 hover:bg-surface-3 hover:text-on-surface">
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex flex-1 min-w-0 items-center gap-2 text-left h-full cursor-pointer">
+        <HardDrive size={16} className="shrink-0" /><span className="flex-1 truncate">本地文件夹</span>
+        {paths.length > 0 && (expanded ? <ChevronDown size={13} /> : <ChevronRight size={16} />)}
+      </button>
+      {onAdd && (
+        <button
+          type="button"
+          title="关联本地文件夹"
+          aria-label="关联本地文件夹"
+          onClick={onAdd}
+          className="grid size-6 shrink-0 place-items-center rounded text-on-surface-2 hover:bg-surface-2 hover:text-primary cursor-pointer"
+        >
+          <Plus size={14} />
+        </button>
+      )}
+    </div>
     {expanded && paths.map(path => <TreeItem key={path} depth={2} active={active === path} onClick={() => onPick(path)} icon={FolderIcon} label={fileName(path)} title={path} />)}
   </div>
 }

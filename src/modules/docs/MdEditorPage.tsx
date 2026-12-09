@@ -31,6 +31,7 @@ import { SlashCommandMenu, detectSlashTrigger, type SlashTriggerState } from './
 import { executeSlashCommand, scrollEditorToHeading } from './editor/typoraCommands'
 import { useEditorFindReplace } from './editor/useEditorFindReplace'
 import { HighlightMark } from './mdHighlight'
+import { CjkEmphasisExtension } from './cjkEmphasis'
 import { MarkdownWordCount } from './MarkdownWordCount'
 import { clearMdDraft, mdDraftKey, readMdDraft, writeMdDraft, type MdDraft } from './mdDraft'
 
@@ -221,6 +222,7 @@ export function MdEditorPage() {
       // 图片走 data URL 存进正文：本地优先、导出/同步都自带，不依赖图床
       Image.configure({ inline: false, allowBase64: true }),
       HighlightMark,
+      CjkEmphasisExtension,
       Markdown.configure({
         html: false,
         breaks: true,

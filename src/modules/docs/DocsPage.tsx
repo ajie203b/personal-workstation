@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { CheckSquare, FolderOpen, FolderPlus, Import, MoreHorizontal, PenLine, Plus, Search, Settings2, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
-import { localMarkdown } from '@/lib/localMarkdown'
+import { fileName, isLocalPreviewable, localMarkdown, type LocalEntry } from '@/lib/localMarkdown'
 import { isTauri } from '@/lib/native'
 import { IconDocs } from '@/shared/icons'
 import { type Annotation, type Doc, type DocKind, type DocReadStatus, type Folder } from '@/db/db'
@@ -62,6 +62,7 @@ export function DocsPage() {
   const folderParam = params.get('folder')
   const activeFolder = folderParam && !RETIRED_FOLDER_VIEWS.has(folderParam) ? folderParam : null
   const activeLocal = nativeDesktop && !activeFolder ? params.get('local') : null
+  const activeLocalSub = activeLocal ? (params.get('sub') ?? '') : ''
   const [linkedPaths, setLinkedPaths] = useState<string[]>([])
   const inTrash = activeFolder === TRASH_FOLDER
   const trashCount = useLiveQuery(() => db.docs.filter(d => !!d.deletedAt).count(), [], 0)
@@ -335,21 +336,87 @@ export function DocsPage() {
     setParams((prev) => {
       const next = new URLSearchParams(prev)
       next.delete('local')
+      next.delete('sub')
       if (id) next.set('folder', id)
       else next.delete('folder')
       return next
     }, { replace: true })
   }
 
-  function setLocalFolder(path: string | null) {
+  const setLocalFolder = useCallback((path: string | null) => {
     setParams((prev) => {
       const next = new URLSearchParams(prev)
       next.delete('folder')
+      next.delete('sub')
       if (path) next.set('local', path)
       else next.delete('local')
       return next
     }, { replace: true })
+  }, [setParams])
+
+  function setLocalSub(sub: string | null) {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (sub) next.set('sub', sub)
+      else next.delete('sub')
+      return next
+    }, { replace: true })
   }
+
+  const addLinkedFolder = async () => {
+    try {
+      const path = await localMarkdown.pick(true)
+      if (!path) return
+      await localMarkdown.setLinked(path, true)
+      const paths = await localMarkdown.linkedFolders()
+      setLinkedPaths(paths)
+      setLocalFolder(path)
+      toast(`已关联本地文件夹「${fileName(path)}」`)
+    } catch (e) {
+      toast(String(e))
+    }
+  }
+
+  // 支持从 Windows 文件资源管理器直接拖入文件或文件夹到文档工作站
+  useEffect(() => {
+    if (!nativeDesktop) return
+    let alive = true
+    const listener = import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
+      getCurrentWindow().listen<LocalEntry[]>('kairos-files-dropped', ({ payload }) => {
+        if (!alive || !Array.isArray(payload) || !payload.length) return
+        const first = payload[0]
+        if (first.directory) {
+          void (async () => {
+            try {
+              await localMarkdown.setLinked(first.path, true)
+              const paths = await localMarkdown.linkedFolders()
+              if (alive) {
+                setLinkedPaths(paths)
+                setLocalFolder(first.path)
+                toast(`已关联本地文件夹「${first.name}」`, {
+                  label: '解除关联',
+                  run: () => {
+                    void localMarkdown.setLinked(first.path, false).then(async () => {
+                      setLinkedPaths(await localMarkdown.linkedFolders())
+                      setLocalFolder(null)
+                    }).catch(() => undefined)
+                  },
+                })
+              }
+            } catch (e) {
+              toast(String(e))
+            }
+          })()
+        } else if (isLocalPreviewable(first)) {
+          navigate('/local-markdown?' + new URLSearchParams({ file: first.path }))
+        } else {
+          void localMarkdown.openDefault(first.path).then(action => {
+            if (action === 'revealed') toast('可执行文件已在文件资源管理器中定位')
+          }).catch(e => toast(String(e)))
+        }
+      })).catch(() => undefined)
+    return () => { alive = false; void listener.then(stop => stop?.()) }
+  }, [nativeDesktop, navigate, setLocalFolder, toast])
 
   async function doCreateFolder() {
     const name = folderName.trim()
@@ -410,6 +477,7 @@ export function DocsPage() {
     paths: activeLocal && !linkedPaths.includes(activeLocal) ? [...linkedPaths, activeLocal] : linkedPaths,
     active: activeLocal,
     onPick: setLocalFolder,
+    onAdd: () => { void addLinkedFolder() },
   } : undefined
   const hasOptions = kindFilter !== 'all' || statusFilter !== 'all' || !!tagFilter || sortBy !== 'recent'
   const requestFolderDelete = () => setFolderToDelete(folders.find((f) => f.id === activeFolder) ?? null)
@@ -585,7 +653,7 @@ export function DocsPage() {
             onPick={setFolderParam}
           />
 
-          {activeLocal ? <LinkedLocalFolder key={activeLocal} directory={activeLocal} query={query} onSelect={setLocalFolder} /> : inTrash ? <><Button size="sm" className="self-start" onClick={() => setFolderParam(null)}>返回全部</Button><DocTrash /></> : <>
+          {activeLocal ? <LinkedLocalFolder key={activeLocal} directory={activeLocal} sub={activeLocalSub} query={query} onSelect={setLocalFolder} onSubChange={setLocalSub} /> : inTrash ? <><Button size="sm" className="self-start" onClick={() => setFolderParam(null)}>返回全部</Button><DocTrash /></> : <>
           {desktop && docs.length > 0 && filters(false)}
 
           {selectMode && (

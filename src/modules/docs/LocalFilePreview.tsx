@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject, type MutableRefObject } from 'react'
+import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import type { DocKind } from '@/db/db'
 import { sanitizeHtml } from '@/lib/sanitizeHtml'
 import { HtmlPreview } from './HtmlPreview'
 import { prepareHtmlReader } from './htmlArticle'
-import { localFileKind, type LocalDocument } from '@/lib/localMarkdown'
+import { fileName, localFileKind, type LocalDocument } from '@/lib/localMarkdown'
 import { mdContentHash } from '@/db/docs'
 import { parseFlowDoc, parseTxtSource, type FlowDoc, type FlowTocItem } from './flowDoc'
 import { FlowReader } from './FlowReader'
@@ -15,6 +16,59 @@ import { restoreLocalPosition, type LocalScrollPosition } from './localScrollPos
 
 const noop = () => {}
 const PdfReader = lazy(() => import('./PdfReader').then(module => ({ default: module.PdfReader })))
+const CODE_STYLE_EXT = /\.(?:json|yaml|yml|toml|xml|ini|cfg|conf|log|tex|bib|py|js|jsx|ts|tsx|mjs|cjs|rs|c|h|cpp|hpp|cc|java|go|css|scss|sql|sh|m|r|vue|svelte|csv|tsv)$/i
+
+function LocalImageViewer({ blob, name }: { blob?: Blob; name: string }) {
+  const [url, setUrl] = useState('')
+  const [scale, setScale] = useState(1)
+  useEffect(() => {
+    if (!blob) { setUrl(''); return }
+    const next = URL.createObjectURL(blob)
+    setUrl(next)
+    setScale(1)
+    return () => { URL.revokeObjectURL(next) }
+  }, [blob])
+  if (!url) return <p role="status" className="p-6 text-on-surface-2">正在加载图片…</p>
+  return (
+    <div className="flex-1 min-h-0 flex flex-col">
+      <div className="shrink-0 flex items-center justify-center gap-2 border-b border-outline/60 px-3 py-1.5 text-xs text-on-surface-2">
+        <button
+          type="button"
+          aria-label="缩小图片"
+          onClick={() => setScale(s => Math.max(0.25, Number((s - 0.25).toFixed(2))))}
+          className="grid size-7 place-items-center rounded-md hover:bg-surface-3 text-on-surface cursor-pointer"
+        >
+          <ZoomOut size={15} />
+        </button>
+        <span className="min-w-12 text-center tabular-nums">{Math.round(scale * 100)}%</span>
+        <button
+          type="button"
+          aria-label="放大图片"
+          onClick={() => setScale(s => Math.min(4, Number((s + 0.25).toFixed(2))))}
+          className="grid size-7 place-items-center rounded-md hover:bg-surface-3 text-on-surface cursor-pointer"
+        >
+          <ZoomIn size={15} />
+        </button>
+        <button
+          type="button"
+          aria-label="重置缩放"
+          onClick={() => setScale(1)}
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-surface-3 text-on-surface cursor-pointer"
+        >
+          <RotateCcw size={13} />重置
+        </button>
+      </div>
+      <div className="flex-1 min-h-0 overflow-auto p-6 flex items-center justify-center bg-surface-2/40">
+        <img
+          src={url}
+          alt={name}
+          style={{ transform: `scale(${scale})`, transformOrigin: 'center center' }}
+          className="max-w-full max-h-full object-contain rounded-md shadow-sm transition-transform duration-150"
+        />
+      </div>
+    </div>
+  )
+}
 
 export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null, settingsOpen = false, onCloseSettings, onOutline, onActiveAnchor }: {
   doc: LocalDocument
@@ -29,8 +83,14 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
 }) {
   const kind = localFileKind(doc.path)
   const txt = /\.txt$/i.test(doc.path)
+  const codeLike = CODE_STYLE_EXT.test(doc.path)
   const settingsKind: DocKind = kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'epub' ? kind : 'txt'
-  const blob = useMemo(() => doc.base64 === undefined ? undefined : new Blob([Uint8Array.from(atob(doc.base64), c => c.charCodeAt(0))], { type: kind === 'pdf' ? 'application/pdf' : undefined }), [doc.base64, kind])
+  const blob = useMemo(() => {
+    const mime = doc.mime ?? (kind === 'pdf' ? 'application/pdf' : undefined)
+    if (doc.bytes) return new Blob([doc.bytes], { type: mime })
+    if (doc.base64 !== undefined) return new Blob([Uint8Array.from(atob(doc.base64), c => c.charCodeAt(0))], { type: mime })
+    return undefined
+  }, [doc.bytes, doc.base64, doc.mime, kind])
   const hash = mdContentHash('local-position', doc.path)
   const reading = useReadingPosition({ docHash: hash, paramP: null, paramHl: undefined })
   const [flow, setFlow] = useState<FlowDoc>()
@@ -86,6 +146,7 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
     onClick={() => { setShowOriginal(!interactive); setProgressPct(0) }}>{interactive ? '阅读视图' : '原始网页'}</button>
 
   if (error) return <p role="alert" className="p-6 text-danger">{error}</p>
+  if (kind === 'image') return <LocalImageViewer blob={blob} name={fileName(doc.path)} />
   if (kind === 'html' && interactive) return <>
     {htmlToggle}
     <HtmlPreview source={doc.markdown} title={doc.path.split(/[\\/]/).pop() || 'HTML'} />
@@ -105,7 +166,7 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
         onRestored={noop}
         onLoaded={noop}
         scrollRef={scrollRef}
-        initialTarget={!position && reading.initialTarget && 'page' in reading.initialTarget ? reading.initialTarget : null}
+        initialTarget={!position && !jump && reading.initialTarget && 'page' in reading.initialTarget ? reading.initialTarget : null}
         onZoom={(z) => reading.updateSettings({ zoom: z })}
       />
     </Suspense>
@@ -128,8 +189,8 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
           onLoaded={noop}
           onActiveAnchor={onActiveAnchor}
           scrollRef={scrollRef}
-          onLink={articleFlow ? onLink : undefined}
-          initialTarget={!position && reading.initialTarget && 'segIdx' in reading.initialTarget ? reading.initialTarget : null}
+          onLink={onLink}
+          initialTarget={!position && !jump && reading.initialTarget && 'segIdx' in reading.initialTarget ? reading.initialTarget : null}
           onFontSizeChange={(px) => reading.updateSettings({ fontSize: px })}
         />
       ) : (
@@ -156,7 +217,9 @@ export function LocalFilePreview({ doc, scrollRef, onLink, position, jump = null
         {kind === 'html' ? <div className="md-body" onClick={e => {
           const link = (e.target as HTMLElement).closest('a[href]')
           if (link) { e.preventDefault(); onLink(link.getAttribute('href') ?? '') }
-        }} dangerouslySetInnerHTML={{ __html: html }} /> : <pre className="whitespace-pre-wrap break-words font-sans" style={{ lineHeight: reading.settings.leading }}>{doc.markdown}</pre>}
+        }} dangerouslySetInnerHTML={{ __html: html }} /> : (
+          <pre className={`whitespace-pre-wrap break-words ${codeLike ? 'font-mono text-[0.9em]' : 'font-sans'}`} style={{ lineHeight: reading.settings.leading }}>{doc.markdown}</pre>
+        )}
       </div>
     </div>
     {settingsModal}

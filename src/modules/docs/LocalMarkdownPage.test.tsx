@@ -6,17 +6,24 @@ import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LocalFolder } from '@/lib/localMarkdown'
 
-const { read, list, pick, write, adjacent, setLinked, openLinked, openWith, isMainWindowMock, win, closeHandler } = vi.hoisted(() => ({
+const { read, list, pick, write, adjacent, setLinked, openLinked, openWith, openDefault, reveal, search, resolveLink, grantLink, focusMain, image, isMainWindowMock, win, closeHandler } = vi.hoisted(() => ({
   read: vi.fn(), list: vi.fn(), pick: vi.fn(), write: vi.fn(), adjacent: vi.fn(),
-  setLinked: vi.fn(), openLinked: vi.fn(), openWith: vi.fn(),
+  setLinked: vi.fn(), openLinked: vi.fn(), openWith: vi.fn(), openDefault: vi.fn(),
+  reveal: vi.fn(), search: vi.fn(), resolveLink: vi.fn(), grantLink: vi.fn(), focusMain: vi.fn(), image: vi.fn(),
   isMainWindowMock: vi.fn(() => true),
-  win: { setTitle: vi.fn(async () => {}), destroy: vi.fn(async () => {}), onCloseRequested: vi.fn() },
+  win: { setTitle: vi.fn(async () => {}), destroy: vi.fn(async () => {}), onCloseRequested: vi.fn(), listen: vi.fn(async () => () => {}) },
   closeHandler: { current: null as null | ((event: { preventDefault: () => void }) => void) },
 }))
 vi.mock('@/lib/native', () => ({ isTauri: () => true, isMainWindow: () => isMainWindowMock() }))
 vi.mock('@/shared/theme', () => ({ useThemeEffect: () => {} }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }))
-vi.mock('@/lib/localMarkdown', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/localMarkdown')>(), localMarkdown: { read, list, pick, write, openWith, navigate: adjacent, isLinked: async () => false, setLinked, openLinked } }))
+vi.mock('@/lib/localMarkdown', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/localMarkdown')>(),
+  localMarkdown: {
+    read, list, pick, write, openWith, openDefault, reveal, search, resolveLink, grantLink, focusMain, image,
+    navigate: adjacent, isLinked: async () => false, setLinked, openLinked,
+  },
+}))
 import { LinkedLocalFolder } from './LinkedLocalFolder'
 import { LocalMarkdownPage } from './LocalMarkdownPage'
 
@@ -38,6 +45,11 @@ it('本地阅读页展示同目录文件、切换文章并生成标题目录', a
     { name: '中文 b.md', path: 'D:/notes/中文 b.md', directory: false },
   ] }
   list.mockResolvedValue(folder)
+  resolveLink.mockImplementation(async (_base: string, target: string) => ({
+    status: 'allowed',
+    entry: { name: target.split('/').pop() ?? target, path: target, directory: false, kind: 'document', previewable: true, executable: false },
+    canGrantAncestor: false,
+  }))
   read.mockImplementation(async (path: string) => ({ path, version: '1', markdown: path.endsWith('a.md') ? '# 第一篇\n\n## 二级标题\n\n<script>bad()</script>\n\n[中文链接](中文%20b.md)' : '# 第二篇' }))
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
@@ -139,7 +151,7 @@ it('点击上一级直接进入父目录，保留正在编辑的草稿和切换�
   }
   await act(async () => up.click())
   expect(adjacent).toHaveBeenCalledWith('D:/notes', 'D:/')
-  expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('此目录没有支持的文档')
+  expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('此文件夹为空')
   expect(host.querySelector('textarea')?.value).toBe('编辑中的章节')
   expect(host.querySelector('[aria-label="切换文件夹"]')).not.toBeNull()
   expect(pick).not.toHaveBeenCalled()
@@ -165,7 +177,7 @@ it('一键转入侧栏当前文件夹，在文档工作站按自然顺序列出�
   expect(findButton('默认应用设置')).toBeUndefined()
   await act(async () => transfer.click())
   expect(setLinked).toHaveBeenCalledWith(directory, true)
-  expect([...host.querySelectorAll('li button')].map(button => button.textContent)).toEqual(['第2章.txt', '第10章.md', '论文.pdf'])
+  expect([...host.querySelectorAll('li button[data-local-entry]')].map(button => button.textContent)).toEqual(['第2章.txt', '第10章.md', '论文.pdf'])
   const icons = ['第2章.txt', '第10章.md', '论文.pdf'].map(name => findButton(name).querySelector('img')?.getAttribute('src'))
   expect(icons.every(Boolean)).toBe(true)
   expect(new Set(icons).size).toBe(3)
@@ -291,4 +303,103 @@ it('独立文档窗口支持直接在本页实时编辑 Markdown，并可用其�
   await act(async () => openWithBtn!.click())
   expect(write).toHaveBeenCalledWith('D:/notes/a.md', '# 独立窗口实时修改', '1')
   expect(openWith).toHaveBeenCalledWith('D:/notes/a.md')
+})
+
+it('关联文件夹展示全部文件与子文件夹，支持进入子目录、面包屑返回与外部文件默认打开', async () => {
+  const rootDir = 'D:/毕业设计'
+  const subDir = 'D:/毕业设计/开题准备'
+  openLinked.mockImplementation(async (_dir: string, sub?: string) => sub === '开题准备' ? {
+    directory: subDir, parent: rootDir, linked: false, linkedRoot: rootDir,
+    entries: [
+      { name: '手册.md', path: `${subDir}/手册.md`, directory: false, kind: 'document', previewable: true },
+      { name: '配图.png', path: `${subDir}/配图.png`, directory: false, kind: 'image', previewable: true },
+    ],
+  } : {
+    directory: rootDir, parent: 'D:/', linked: true, linkedRoot: rootDir,
+    entries: [
+      { name: '数据表.xlsx', path: `${rootDir}/数据表.xlsx`, directory: false, kind: 'other', previewable: false, executable: false },
+      { name: '开题准备', path: subDir, directory: true, kind: 'directory', previewable: false },
+      { name: '任务书.md', path: `${rootDir}/任务书.md`, directory: false, kind: 'document', previewable: true },
+    ],
+  })
+  openDefault.mockResolvedValue('opened')
+  reveal.mockResolvedValue(undefined)
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  cleanup = () => { act(() => root.unmount()); host.remove() }
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/docs?local=D%3A%2F%E6%AF%95%E4%B8%9A%E8%AE%BE%E8%AE%A1']}>
+      <Routes>
+        <Route path="/docs" element={<LinkedFolderRoute />} />
+        <Route path="/local-markdown" element={<LocalReaderRoute />} />
+      </Routes>
+    </MemoryRouter>,
+  ))
+  const entryButtons = () => [...host.querySelectorAll<HTMLButtonElement>('li button[data-local-entry]')]
+  // 文件夹置顶，其余文件自然顺序全部展示（含 .xlsx）
+  expect(entryButtons().map(b => b.querySelector('[title]')?.getAttribute('title'))).toEqual(['开题准备', '任务书.md', '数据表.xlsx'])
+  // 点击 .xlsx 用系统默认应用打开
+  await act(async () => entryButtons()[2].click())
+  expect(openDefault).toHaveBeenCalledWith(`${rootDir}/数据表.xlsx`)
+  // 点击子文件夹进入子目录
+  await act(async () => entryButtons()[0].click())
+  expect(openLinked).toHaveBeenLastCalledWith(rootDir, '开题准备', undefined)
+  expect(entryButtons().map(b => b.querySelector('[title]')?.getAttribute('title'))).toEqual(['配图.png', '手册.md'])
+  // 点击面包屑回到根目录
+  const rootCrumb = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '毕业设计')!
+  await act(async () => rootCrumb.click())
+  expect(openLinked).toHaveBeenLastCalledWith(rootDir, undefined, undefined)
+})
+
+it('跨子目录超链接越界时不清空当前阅读页，弹窗确认授权公共大文件夹后无缝跳转', async () => {
+  HTMLElement.prototype.scrollTo = () => {}
+  const baseFile = 'D:/毕业设计/开题准备/手册.md'
+  const targetFile = 'D:/毕业设计/参考文献/论文2.md'
+  list.mockImplementation(async (dir: string) => ({
+    directory: dir.replace(/\/$/, ''), parent: 'D:/毕业设计',
+    entries: [{ name: dir.includes('参考') ? '论文2.md' : '手册.md', path: dir.includes('参考') ? targetFile : baseFile, directory: false }],
+  }))
+  read.mockImplementation(async (path: string) => ({
+    path, version: '1',
+    markdown: path === baseFile ? '# 开题手册\n\n[论文2](../参考文献/论文2.md)' : '# 论文2正文',
+  }))
+  resolveLink.mockResolvedValueOnce({
+    status: 'needs_grant',
+    entry: { name: '论文2.md', path: targetFile, directory: false, kind: 'document', previewable: true },
+    commonAncestor: 'D:/毕业设计',
+    canGrantAncestor: true,
+  })
+  grantLink.mockResolvedValueOnce(targetFile)
+
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  cleanup = () => { act(() => root.unmount()); host.remove() }
+  await act(async () => root.render(<MemoryRouter initialEntries={[`/local-markdown?file=${encodeURIComponent(baseFile)}`]}><LocalMarkdownPage /></MemoryRouter>))
+  expect(host.querySelector('.md-body h1')?.textContent).toBe('开题手册')
+
+  await act(async () => host.querySelector<HTMLAnchorElement>('.md-body a')!.click())
+  // 弹窗出现时原文档保持完整，绝不回退到空白欢迎页
+  expect(host.querySelector('.md-body h1')?.textContent).toBe('开题手册')
+  const grantBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('授权「毕业设计」并打开'))!
+  expect(grantBtn).toBeTruthy()
+  await act(async () => grantBtn.click())
+  expect(grantLink).toHaveBeenCalledWith(baseFile, targetFile, 'ancestor', false)
+  expect(host.querySelector('.md-body h1')?.textContent).toBe('论文2正文')
+})
+
+it('独立文档窗口点击返回文档工作站时聚焦主窗口，且本地配图支持点击放大灯箱', async () => {
+  HTMLElement.prototype.scrollTo = () => {}
+  isMainWindowMock.mockReturnValue(false)
+  list.mockResolvedValue(notesFolder)
+  image.mockResolvedValue('data:image/png;base64,iVBORw0KGgo=')
+  read.mockResolvedValue({ path: 'D:/notes/a.md', version: '1', markdown: '# 配图\n\n![示例图](imgs/fig1.png)' })
+  focusMain.mockResolvedValue(undefined)
+  const host = await renderPage()
+  const img = host.querySelector<HTMLImageElement>('.md-body img')!
+  expect(img?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
+  await act(async () => img.click())
+  expect(host.querySelector('[role="dialog"][aria-label="图片预览"]')).not.toBeNull()
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="关闭图片预览"]')!.click())
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="返回文档工作站"]')!.click())
+  expect(focusMain).toHaveBeenCalledWith('/docs')
 })

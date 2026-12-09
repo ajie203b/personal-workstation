@@ -136,4 +136,30 @@ describe('Markdown reading highlights', () => {
     expect(table.style.width).toBe('')
     expect(table.querySelector('td')?.style.width).toBe('')
   })
+
+  it('renders CJK bold, italic and strikethrough adjacent to fullwidth and ASCII punctuation without leaking raw markers', () => {
+    const md = [
+      '**采样（sampling）**决定在图像的哪些位置记录光，**量化（quantization）**决定记录值能取哪些等级。',
+      '**信噪比（signal-to-noise ratio, SNR）**描述有效信号相对噪声有多强。专门考虑字与底能否区分时，还会看到**对比噪声比（contrast-to-noise ratio, CNR）**。',
+      '普通**“引号”**后面，**《管理规定》**条款，**注意：**必须，**C++**语言，**采样(sampling)**决定，*斜体（italic）*说明，~~旧版（v1）~~已弃用，以及 foo_bar_baz。',
+    ].join('\n\n')
+    renderAnnotation('', md)
+    const strongs = Array.from(container.querySelectorAll('.md-body strong')).map((el) => el.textContent)
+    expect(strongs).toEqual([
+      '采样（sampling）',
+      '量化（quantization）',
+      '信噪比（signal-to-noise ratio, SNR）',
+      '对比噪声比（contrast-to-noise ratio, CNR）',
+      '“引号”',
+      '《管理规定》',
+      '注意：',
+      'C++',
+      '采样(sampling)',
+    ])
+    expect(container.querySelector('.md-body strong strong')).toBeNull()
+    expect(container.querySelector('.md-body em')?.textContent).toBe('斜体（italic）')
+    expect(container.querySelector('.md-body del')?.textContent).toBe('旧版（v1）')
+    expect(container.querySelector('.md-body')?.textContent).not.toContain('**')
+    expect(container.querySelector('.md-body')?.textContent).toContain('foo_bar_baz')
+  })
 })

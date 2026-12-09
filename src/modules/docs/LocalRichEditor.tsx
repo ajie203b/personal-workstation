@@ -12,6 +12,7 @@ import { Dialog } from '@/shared/ui/Sheet'
 import { MarkdownContent, splitMdBlocks } from './MdReader'
 import { MarkdownWordCount } from './MarkdownWordCount'
 import { HighlightMark } from './mdHighlight'
+import { CjkEmphasisExtension } from './cjkEmphasis'
 import { captureLocalPosition, restoreLocalPosition, type LocalScrollPosition } from './localScrollPosition'
 import { EditorFindExtension } from './editor/editorFind'
 import { useEditorFindReplace } from './editor/useEditorFindReplace'
@@ -119,6 +120,7 @@ export function LocalRichEditor({ markdown, onChange, renderImage, scrollRef, in
       StarterKit.configure({ link: { openOnClick: false } }),
       Image.configure({ inline: true, allowBase64: true }),
       HighlightMark,
+      CjkEmphasisExtension,
       InlineMath,
       EditorFindExtension,
       EditorFocusExtension.configure({ scrollRef: richContainerRef }),

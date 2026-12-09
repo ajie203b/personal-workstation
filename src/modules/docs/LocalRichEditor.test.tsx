@@ -96,3 +96,19 @@ it('preserves local file links and Markdown alerts when saving a rich-text edit'
   await act(async () => { content.editor.commands.insertContentAt(1, '新') })
   expect(onChange.mock.lastCall?.[0]).toBe(`# 新标题\n\n${body}`)
 })
+
+it('parses CJK bold adjacent to punctuation in rich edit mode and round-trips without escaping asterisks', async () => {
+  const body = '**采样（sampling）**决定位置，**量化（quantization）**决定等级。普通**“引号”**后面。'
+  const onChange = vi.fn()
+  await act(async () => root.render(createElement(LocalRichEditor, {
+    markdown: `# 标题\n\n${body}`, onChange, scrollRef: { current: null },
+  })))
+  const strongs = Array.from(container.querySelectorAll('.tiptap strong')).map(el => el.textContent)
+  expect(strongs).toEqual(['采样（sampling）', '量化（quantization）', '“引号”'])
+  const content = container.querySelector('.tiptap') as HTMLElement & { editor: Editor }
+  await act(async () => { content.editor.commands.insertContentAt(1, '新') })
+  const saved = onChange.mock.lastCall?.[0] ?? ''
+  expect(saved).toContain('# 新标题')
+  expect(saved).toContain(body)
+  expect(saved).not.toContain('\\*\\*')
+})

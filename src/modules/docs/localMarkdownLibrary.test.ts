@@ -50,20 +50,23 @@ it('关联文档快照包含本地图片，再次浏览不重复改动版本', a
   expect((await linkLocalMarkdown('D:/a.md', '# 图文\n\n![说明](images/a.png)'))?.updatedAt).toBe(doc.updatedAt)
 })
 
-it('整夹关联后，阅读、批注与任务回链共用原文件及稳定标识，不写入正文副本', async () => {
+it('整夹关联后，根目录与子目录文档的阅读、批注与任务回链共用原文件及稳定标识，不写入正文副本', async () => {
   const path = 'D:/小说/第1章.md'
+  const nestedPath = 'D:/小说/子目录/另一篇.md'
   linkedFolders.mockResolvedValue(['D:/小说'])
-  isLinked.mockImplementation(async file => file === path)
+  isLinked.mockImplementation(async file => file.startsWith('D:/小说/'))
   try {
     const first = (await linkLocalMarkdown(path, '# 第一版', true))!
     expect(await linkedReadingTarget(first.id)).toEqual({ file: path, linked: 'D:/小说' })
     const updated = (await linkLocalMarkdown(path, '# 外部新版本'))!
     expect(updated.hash).toBe(first.hash)
+    const nested = (await linkLocalMarkdown(nestedPath, '正文', true))!
+    expect(await linkedReadingTarget(nested.id)).toEqual({ file: nestedPath, linked: 'D:/小说' })
     expect(await db.docs.count()).toBe(0)
     expect(await db.blobs.count()).toBe(0)
     expect((await exportSnapshotParts()).json).not.toContain(path)
-    expect(await linkLocalMarkdown('D:/小说/子目录/另一篇.md', '正文')).toBeNull()
     linkedFolders.mockResolvedValue([])
     expect(await linkedReadingTarget(first.id)).toBeNull()
+    expect(await linkedReadingTarget(nested.id)).toBeNull()
   } finally { linkedFolders.mockResolvedValue([]) }
 })

@@ -187,9 +187,16 @@ fn main() {
         local_markdown::local_markdown_set_linked,
         local_markdown::local_markdown_open_linked,
         local_markdown::local_markdown_read,
+        local_markdown::local_markdown_read_binary,
         local_markdown::local_markdown_write,
         local_markdown::local_markdown_image,
         local_markdown::local_document_open_with,
+        local_markdown::local_markdown_search,
+        local_markdown::local_markdown_resolve_link,
+        local_markdown::local_markdown_grant_link,
+        local_markdown::local_markdown_reveal,
+        local_markdown::local_markdown_open_default,
+        local_markdown::local_markdown_focus_main,
         web_container::web_container_control,
         web_container::web_container_open_window,
         web_container::web_container_clear_data,
@@ -222,9 +229,16 @@ fn main() {
         local_markdown::local_markdown_set_linked,
         local_markdown::local_markdown_open_linked,
         local_markdown::local_markdown_read,
+        local_markdown::local_markdown_read_binary,
         local_markdown::local_markdown_write,
         local_markdown::local_markdown_image,
         local_markdown::local_document_open_with,
+        local_markdown::local_markdown_search,
+        local_markdown::local_markdown_resolve_link,
+        local_markdown::local_markdown_grant_link,
+        local_markdown::local_markdown_reveal,
+        local_markdown::local_markdown_open_default,
+        local_markdown::local_markdown_focus_main,
         web_container::web_container_control,
         web_container::web_container_open_window,
         web_container::web_container_clear_data,
@@ -240,8 +254,14 @@ fn main() {
         // 应用内更新装完后重启（前端 relaunch）
         .plugin(tauri_plugin_process::init())
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                local_markdown::revoke_window(&window.state::<local_markdown::LocalMarkdownState>(), window.label());
+            match event {
+                tauri::WindowEvent::Destroyed => {
+                    local_markdown::revoke_window(&window.state::<local_markdown::LocalMarkdownState>(), window.label());
+                }
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    local_markdown::handle_dropped_paths(window, paths.clone());
+                }
+                _ => {}
             }
         })
         // 冷启动带文件时在主窗口与文档窗口各自加载完成后再次确保文档窗口保持在前台

@@ -1,6 +1,8 @@
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
+import remarkCjkFriendly from 'remark-cjk-friendly'
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough'
 import remarkMath from 'remark-math'
 import type { Root, RootContent, PhrasingContent } from 'mdast'
 import type { Block, Inline, ListItem, ParsedSource, SourceStats } from './types'
@@ -11,7 +13,12 @@ import { markWordEquations, restoreEquationInlines } from './wordEquations'
  * .docx 用 mammoth 转 HTML 后再走同一套 DOM 解析；旧版二进制 .doc 浏览器无法读，直接报错。
  */
 
-const mdParser = (unified() as any).use(remarkParse).use(remarkGfm).use(remarkMath) as unknown as {
+const mdParser = (unified() as any)
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .use(remarkMath) as unknown as {
   parse: (markdown: string) => Root
 }
 

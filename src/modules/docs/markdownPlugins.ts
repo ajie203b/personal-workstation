@@ -13,7 +13,7 @@ export const markdownSchema = {
   },
   protocols: {
     ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.href ?? []), 'hl'],
+    href: [...(defaultSchema.protocols?.href ?? []), 'hl', 'wiki', 'file'],
     src: [...(defaultSchema.protocols?.src ?? []), 'data', 'blob'],
   },
 }

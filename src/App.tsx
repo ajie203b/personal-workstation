@@ -192,15 +192,33 @@ export default function App() {
     }
   }, [location.pathname])
   useEffect(() => {
-    if (!isTauri() || isMainWindow()) return
+    if (!isTauri()) return
     let alive = true
-    const listener = import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
-      getCurrentWindow().listen<string>('kairos-open-original', ({ payload }) => {
+    if (isMainWindow()) {
+      const listener = import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
+        getCurrentWindow().listen<string>('kairos-navigate', ({ payload }) => {
+          if (!alive || typeof payload !== 'string' || !payload.startsWith('/')) return
+          const { navigate } = currentRoute.current
+          guardNavigation(() => navigate(payload))
+        })).catch(() => undefined)
+      return () => { alive = false; void listener.then(stop => stop?.()) }
+    }
+    const listener = import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+      const win = getCurrentWindow()
+      const unlistenFile = await win.listen<string>('kairos-open-original', ({ payload }) => {
         if (!alive || typeof payload !== 'string') return
         const { location, navigate } = currentRoute.current
         if (location.pathname === '/local-markdown' && new URLSearchParams(location.search).get('file') === payload) return
         guardNavigation(() => navigate('/local-markdown?' + new URLSearchParams({ file: payload }), { replace: true }))
-      })).catch(() => undefined)
+      })
+      const unlistenFolder = await win.listen<string>('kairos-open-folder', ({ payload }) => {
+        if (!alive || typeof payload !== 'string') return
+        const { location, navigate } = currentRoute.current
+        if (location.pathname === '/local-markdown' && new URLSearchParams(location.search).get('folder') === payload) return
+        guardNavigation(() => navigate('/local-markdown?' + new URLSearchParams({ folder: payload }), { replace: true }))
+      })
+      return () => { unlistenFile(); unlistenFolder() }
+    }).catch(() => undefined)
     return () => { alive = false; void listener.then(stop => stop?.()) }
   }, [])
   // 桌面快捷方式 / 通知点击 / 小组件勾选 / 冷启动深链（原生壳内才有）
