@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T17:59:04.625Z",
+  "generatedAt": "2026-12-10T08:53:22.054Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -274,6 +274,11 @@
       "creator": "Alibaba"
     },
     {
+      "name": "MiniMax-M4 (Xhigh)",
+      "score": 42,
+      "creator": "MiniMax"
+    },
+    {
       "name": "GLM-5.4 (Max)",
       "score": 42,
       "creator": "Z AI"
@@ -287,6 +292,11 @@
       "name": "Muse Wonder (High)",
       "score": 41,
       "creator": "Meta"
+    },
+    {
+      "name": "MiniMax-M4 (Medium)",
+      "score": 41,
+      "creator": "MiniMax"
     },
     {
       "name": "Muse Ember 1.1 (Max)",
@@ -307,6 +317,16 @@
       "name": "Step 5",
       "score": 40,
       "creator": "StepFun"
+    },
+    {
+      "name": "MiniMax-M4 (High)",
+      "score": 40,
+      "creator": "MiniMax"
+    },
+    {
+      "name": "MiniMax-M4 (Low)",
+      "score": 40,
+      "creator": "MiniMax"
     },
     {
       "name": "Claude Fable 5.1 (Low)",
