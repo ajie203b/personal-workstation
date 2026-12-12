@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T08:53:22.054Z",
+  "generatedAt": "2026-12-12T01:36:12.418Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -7,6 +7,21 @@
       "name": "Claude Fable 5.2 (Max)",
       "score": 65,
       "creator": "Anthropic"
+    },
+    {
+      "name": "GPT-6.3 Astra (Max)",
+      "score": 64,
+      "creator": "OpenAI"
+    },
+    {
+      "name": "GPT-6.3 Astra (Persistent)",
+      "score": 63,
+      "creator": "OpenAI"
+    },
+    {
+      "name": "GPT-6.3 Astra (Xhigh)",
+      "score": 62,
+      "creator": "OpenAI"
     },
     {
       "name": "GPT-6.2 Astra (Xhigh)",
@@ -32,6 +47,11 @@
       "name": "Claude Fable 5.2 (High)",
       "score": 62,
       "creator": "Anthropic"
+    },
+    {
+      "name": "GPT-6.3 Astra (High)",
+      "score": 61,
+      "creator": "OpenAI"
     },
     {
       "name": "Gemini 4 Carbon (High)",
@@ -65,6 +85,11 @@
     },
     {
       "name": "GPT-6 Astra (Max)",
+      "score": 57,
+      "creator": "OpenAI"
+    },
+    {
+      "name": "GPT-6.3 Astra (Medium)",
       "score": 57,
       "creator": "OpenAI"
     },
@@ -252,6 +277,11 @@
       "name": "Muse Wonder (Max)",
       "score": 44,
       "creator": "Meta"
+    },
+    {
+      "name": "GPT-6.3 Astra (Low)",
+      "score": 43,
+      "creator": "OpenAI"
     },
     {
       "name": "Claude Fable 5.1 (Medium)",
@@ -459,6 +489,11 @@
       "creator": "Thinking Machines"
     },
     {
+      "name": "Beam 2.0 (Pre-RL Checkpoint)",
+      "score": 31,
+      "creator": "Reflection"
+    },
+    {
       "name": "GPT-6.1 Terra (Non-reasoning)",
       "score": 30,
       "creator": "OpenAI"
@@ -487,6 +522,11 @@
       "name": "Step 5 Preview",
       "score": 29,
       "creator": "StepFun"
+    },
+    {
+      "name": "Nex N3-Flash-Preview (max)",
+      "score": 29,
+      "creator": "Nex AGI"
     },
     {
       "name": "DeepSeek V4.1 Flash 1017 (High)",
@@ -594,9 +634,19 @@
       "creator": "OpenAI"
     },
     {
+      "name": "Qwen4 35B A3B (High)",
+      "score": 23,
+      "creator": "Alibaba"
+    },
+    {
       "name": "Mistral Large 4 (Medium)",
       "score": 23,
       "creator": "Mistral"
+    },
+    {
+      "name": "Qwen4 35B A3B (Low)",
+      "score": 23,
+      "creator": "Alibaba"
     },
     {
       "name": "DeepSeek V4 Pro 0813 (Max)",
@@ -717,6 +767,11 @@
       "name": "K2 Horizon 32B",
       "score": 14,
       "creator": "Institute of Foundation Models"
+    },
+    {
+      "name": "Qwen4 35B A3B (Non-reasoning)",
+      "score": 14,
+      "creator": "Alibaba"
     },
     {
       "name": "Nemotron 3.5 Super VL",
