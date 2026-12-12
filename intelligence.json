@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-12T01:36:12.418Z",
+  "generatedAt": "2026-12-12T19:45:10.972Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -509,6 +509,11 @@
       "creator": "Xiaomi"
     },
     {
+      "name": "Nex N3-Flash-Preview (max)",
+      "score": 30,
+      "creator": "MOSS AI"
+    },
+    {
       "name": "Ling 3.1 Flash 1019",
       "score": 30,
       "creator": "InclusionAI"
@@ -522,11 +527,6 @@
       "name": "Step 5 Preview",
       "score": 29,
       "creator": "StepFun"
-    },
-    {
-      "name": "Nex N3-Flash-Preview (max)",
-      "score": 29,
-      "creator": "Nex AGI"
     },
     {
       "name": "DeepSeek V4.1 Flash 1017 (High)",
