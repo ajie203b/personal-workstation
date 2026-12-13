@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-12T19:45:10.972Z",
+  "generatedAt": "2026-12-13T08:41:14.229Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -511,7 +511,7 @@
     {
       "name": "Nex N3-Flash-Preview (max)",
       "score": 30,
-      "creator": "MOSS AI"
+      "creator": "Shanghai Innovation Institute"
     },
     {
       "name": "Ling 3.1 Flash 1019",
