@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-13T08:41:14.229Z",
+  "generatedAt": "2026-12-15T19:37:34.122Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -332,6 +332,11 @@
       "name": "Muse Ember 1.1 (Max)",
       "score": 41,
       "creator": "Meta"
+    },
+    {
+      "name": "DeepSeek V4.1 Flash 1214 (Max)",
+      "score": 41,
+      "creator": "DeepSeek"
     },
     {
       "name": "GPT-6.2 Sol (Low)",
@@ -927,6 +932,11 @@
       "name": "K2 Horizon 0.9B",
       "score": 3,
       "creator": "Institute of Foundation Models"
+    },
+    {
+      "name": "Gemma 4 12B (Reasoning)",
+      "score": 3,
+      "creator": "Google"
     },
     {
       "name": "LFM3-VL-2B",
