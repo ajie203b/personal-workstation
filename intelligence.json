@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T19:37:34.122Z",
+  "generatedAt": "2026-12-16T21:10:30.256Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -311,7 +311,7 @@
     {
       "name": "GLM-5.4 (Max)",
       "score": 42,
-      "creator": "Z AI"
+      "creator": "Z.ai"
     },
     {
       "name": "Claude Sonnet 5.5 (High)",
@@ -396,7 +396,7 @@
     {
       "name": "GLM-5.4 (High)",
       "score": 36,
-      "creator": "Z AI"
+      "creator": "Z.ai"
     },
     {
       "name": "Grok 4.7 (High)",
@@ -451,7 +451,7 @@
     {
       "name": "GLM-5.3 (Max)",
       "score": 32,
-      "creator": "Z AI"
+      "creator": "Z.ai"
     },
     {
       "name": "DeepSeek V4.1 Flash 1017 (Max)",
@@ -476,7 +476,7 @@
     {
       "name": "GLM-5.4 (Low)",
       "score": 31,
-      "creator": "Z AI"
+      "creator": "Z.ai"
     },
     {
       "name": "Gemini 3.8 Flash (High)",
@@ -551,7 +551,7 @@
     {
       "name": "GLM-5.3-Flash (Max)",
       "score": 28,
-      "creator": "Z AI"
+      "creator": "Z.ai"
     },
     {
       "name": "JoyAI-VL-Preview",
@@ -661,7 +661,7 @@
     {
       "name": "GLM-5.3 (Low)",
       "score": 23,
-      "creator": "Z AI"
+      "creator": "Z.ai"
     },
     {
       "name": "Ling-3.2-air",
