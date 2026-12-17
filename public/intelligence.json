@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T21:10:30.256Z",
+  "generatedAt": "2026-12-17T20:37:20.506Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.0",
   "models": [
@@ -354,6 +354,11 @@
       "creator": "StepFun"
     },
     {
+      "name": "Mistral 5 Flash (Max)",
+      "score": 40,
+      "creator": "Mistral"
+    },
+    {
       "name": "MiniMax-M4 (High)",
       "score": 40,
       "creator": "MiniMax"
@@ -387,6 +392,11 @@
       "name": "Muse Spark 1.3 (Max)",
       "score": 37,
       "creator": "Meta"
+    },
+    {
+      "name": "Mistral 5 Nano (Max)",
+      "score": 36,
+      "creator": "Mistral"
     },
     {
       "name": "Muse Ember (Max)",
