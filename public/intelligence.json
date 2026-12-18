@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T15:04:37.110Z",
+  "generatedAt": "2026-12-18T20:35:33.571Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -54,6 +54,11 @@
       "creator": "Google"
     },
     {
+      "name": "Gemini Helium (Xhigh)",
+      "score": 55,
+      "creator": "Google"
+    },
+    {
       "name": "Claude Fable 5.2 (Medium)",
       "score": 54,
       "creator": "Anthropic"
@@ -102,6 +107,11 @@
       "name": "Claude Fable 5.2 (Low)",
       "score": 51,
       "creator": "Anthropic"
+    },
+    {
+      "name": "Gemini Helium (High)",
+      "score": 50,
+      "creator": "Google"
     },
     {
       "name": "Gemini 4 Carbon (Low)",
@@ -162,6 +172,11 @@
       "name": "GPT-6.1 Terra (Xhigh)",
       "score": 41,
       "creator": "OpenAI"
+    },
+    {
+      "name": "Gemini Helium (Medium)",
+      "score": 40,
+      "creator": "Google"
     },
     {
       "name": "Muse Wonder (Max)",
@@ -339,6 +354,11 @@
       "creator": "Anthropic"
     },
     {
+      "name": "Gemini Helium (Low)",
+      "score": 25,
+      "creator": "Google"
+    },
+    {
       "name": "GPT-6.1 Terra (Low)",
       "score": 25,
       "creator": "OpenAI"
@@ -387,6 +407,11 @@
       "name": "GPT-6 Luna (Xhigh)",
       "score": 21,
       "creator": "OpenAI"
+    },
+    {
+      "name": "Gemini Helium (Minimal)",
+      "score": 21,
+      "creator": "Google"
     },
     {
       "name": "GPT-6 Luna (High)",
