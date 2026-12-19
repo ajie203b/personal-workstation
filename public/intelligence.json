@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T20:35:33.571Z",
+  "generatedAt": "2026-12-19T05:23:19.664Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -304,6 +304,11 @@
       "creator": "Anthropic"
     },
     {
+      "name": "Muse Glimmer 1.5 (Xhigh)",
+      "score": 31,
+      "creator": "Meta"
+    },
+    {
       "name": "DeepSeek V4.1 Flash 1017 (Max)",
       "score": 31,
       "creator": "DeepSeek"
@@ -312,6 +317,11 @@
       "name": "ERNIE 5.5 Flash Preview",
       "score": 29,
       "creator": "Baidu"
+    },
+    {
+      "name": "Ling 3.2 Flash",
+      "score": 29,
+      "creator": "InclusionAI"
     },
     {
       "name": "Claude Sonnet 5.5 (Medium)",
@@ -462,6 +472,11 @@
       "name": "Command A+",
       "score": 6,
       "creator": "Cohere"
+    },
+    {
+      "name": "Muse Glimmer (High)",
+      "score": 6,
+      "creator": "Meta"
     },
     {
       "name": "North Mini Code",
