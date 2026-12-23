@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-22T11:43:32.719Z",
+  "generatedAt": "2026-12-23T00:32:41.656Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -219,7 +219,7 @@
       "creator": "Kimi"
     },
     {
-      "name": "Kimi K3.2 Flash",
+      "name": "Kimi K3.2 Flash (Max)",
       "score": 43,
       "creator": "Kimi"
     },
