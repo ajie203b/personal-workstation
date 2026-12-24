@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T00:32:41.656Z",
+  "generatedAt": "2026-12-24T11:37:50.614Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -20,6 +20,11 @@
     },
     {
       "name": "GPT-6.3 Astra (Max)",
+      "score": 61,
+      "creator": "OpenAI"
+    },
+    {
+      "name": "GPT-6.3 Astra (Persistent)",
       "score": 61,
       "creator": "OpenAI"
     },
@@ -149,17 +154,17 @@
       "creator": "Anthropic"
     },
     {
+      "name": "Gemini 4 Hydrogen (Xhigh)",
+      "score": 51,
+      "creator": "Google"
+    },
+    {
       "name": "Gemini Helium (High)",
       "score": 50,
       "creator": "Google"
     },
     {
       "name": "Gemini 4 Carbon (Low)",
-      "score": 50,
-      "creator": "Google"
-    },
-    {
-      "name": "Gemini 4 Hydrogen (Xhigh)",
       "score": 50,
       "creator": "Google"
     },
@@ -209,6 +214,11 @@
       "creator": "Anthropic"
     },
     {
+      "name": "Kimi K3.2 Flash (Max)",
+      "score": 44,
+      "creator": "Kimi"
+    },
+    {
       "name": "MiniMax-M4 (Max)",
       "score": 43,
       "creator": "MiniMax"
@@ -219,14 +229,14 @@
       "creator": "Kimi"
     },
     {
-      "name": "Kimi K3.2 Flash (Max)",
-      "score": 43,
-      "creator": "Kimi"
-    },
-    {
       "name": "GPT-6.1 Terra (Xhigh)",
       "score": 41,
       "creator": "OpenAI"
+    },
+    {
+      "name": "DeepSeek V4.1 Flash 1214 (Max)",
+      "score": 40,
+      "creator": "DeepSeek"
     },
     {
       "name": "Gemini Helium (Medium)",
@@ -259,9 +269,9 @@
       "creator": "Anthropic"
     },
     {
-      "name": "DeepSeek V4.1 Flash 1214 (Max)",
+      "name": "SubQ Savant 1.5",
       "score": 38,
-      "creator": "DeepSeek"
+      "creator": "Subquadratic"
     },
     {
       "name": "GPT-6.1 Terra (High)",
@@ -269,14 +279,24 @@
       "creator": "OpenAI"
     },
     {
+      "name": "MiniMax-M4 (Low)",
+      "score": 38,
+      "creator": "MiniMax"
+    },
+    {
+      "name": "Step 5",
+      "score": 37,
+      "creator": "StepFun"
+    },
+    {
+      "name": "Muse Wonder (High)",
+      "score": 37,
+      "creator": "Meta"
+    },
+    {
       "name": "Mistral 5 Flash (Max)",
       "score": 37,
       "creator": "Mistral"
-    },
-    {
-      "name": "SubQ Savant 1.5",
-      "score": 37,
-      "creator": "Subquadratic"
     },
     {
       "name": "Muse Ember 1.1 (Max)",
@@ -284,9 +304,9 @@
       "creator": "Meta"
     },
     {
-      "name": "MiniMax-M4 (Low)",
+      "name": "DeepSeek V4.1 Flash 1214 (High)",
       "score": 37,
-      "creator": "MiniMax"
+      "creator": "DeepSeek"
     },
     {
       "name": "GLM-5.4 (Max)",
@@ -294,24 +314,14 @@
       "creator": "Z.ai"
     },
     {
-      "name": "Step 5",
-      "score": 36,
-      "creator": "StepFun"
-    },
-    {
-      "name": "Muse Wonder (High)",
-      "score": 36,
-      "creator": "Meta"
-    },
-    {
       "name": "GPT-6.2 Sol (Low)",
       "score": 36,
       "creator": "OpenAI"
     },
     {
-      "name": "DeepSeek V4.1 Flash 1214 (High)",
+      "name": "Muse Ember 1.1 (Xhigh)",
       "score": 36,
-      "creator": "DeepSeek"
+      "creator": "Meta"
     },
     {
       "name": "Gemini 4 Hydrogen (Medium)",
@@ -324,14 +334,19 @@
       "creator": "Amazon"
     },
     {
-      "name": "Muse Ember 1.1 (Xhigh)",
-      "score": 35,
-      "creator": "Meta"
-    },
-    {
       "name": "Muse Ember 1.1 (High)",
       "score": 34,
       "creator": "Meta"
+    },
+    {
+      "name": "Grok 4.7 (High)",
+      "score": 34,
+      "creator": "SpaceXAI"
+    },
+    {
+      "name": "Mistral 5 Nano (Max)",
+      "score": 34,
+      "creator": "Mistral"
     },
     {
       "name": "Grok 4.7 (Xhigh)",
@@ -347,16 +362,6 @@
       "name": "GPT-6.1 Terra (Medium)",
       "score": 34,
       "creator": "OpenAI"
-    },
-    {
-      "name": "Grok 4.7 (High)",
-      "score": 33,
-      "creator": "SpaceXAI"
-    },
-    {
-      "name": "Mistral 5 Nano (Max)",
-      "score": 33,
-      "creator": "Mistral"
     },
     {
       "name": "Claude Opus 5.5 (Low)",
@@ -384,14 +389,14 @@
       "creator": "DeepSeek"
     },
     {
+      "name": "Ling 3.2 Flash",
+      "score": 30,
+      "creator": "InclusionAI"
+    },
+    {
       "name": "ERNIE 5.5 Flash Preview",
       "score": 29,
       "creator": "Baidu"
-    },
-    {
-      "name": "Ling 3.2 Flash",
-      "score": 29,
-      "creator": "InclusionAI"
     },
     {
       "name": "Claude Sonnet 5.5 (Medium)",
