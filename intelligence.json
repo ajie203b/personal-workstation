@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-24T11:37:50.614Z",
+  "generatedAt": "2026-12-25T18:46:44.416Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -227,6 +227,11 @@
       "name": "Kimi K3.1 Pro (Max)",
       "score": 43,
       "creator": "Kimi"
+    },
+    {
+      "name": "Ling 3.3 Flash",
+      "score": 41,
+      "creator": "InclusionAI"
     },
     {
       "name": "GPT-6.1 Terra (Xhigh)",
