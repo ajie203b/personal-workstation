@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-25T18:46:44.416Z",
+  "generatedAt": "2026-12-29T03:01:25.227Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -234,6 +234,11 @@
       "creator": "InclusionAI"
     },
     {
+      "name": "Kimi K3.2 Flash (Xhigh)",
+      "score": 41,
+      "creator": "Kimi"
+    },
+    {
       "name": "GPT-6.1 Terra (Xhigh)",
       "score": 41,
       "creator": "OpenAI"
@@ -262,6 +267,11 @@
       "name": "GPT-6.3 Astra (Low)",
       "score": 39,
       "creator": "OpenAI"
+    },
+    {
+      "name": "Kimi K3.2 Flash (High)",
+      "score": 39,
+      "creator": "Kimi"
     },
     {
       "name": "Qwen4 Max",
@@ -334,6 +344,11 @@
       "creator": "Google"
     },
     {
+      "name": "DeepSeek V4.1 Flash 1214 (Low)",
+      "score": 35,
+      "creator": "DeepSeek"
+    },
+    {
       "name": "Amazon Ergo",
       "score": 35,
       "creator": "Amazon"
@@ -369,6 +384,11 @@
       "creator": "OpenAI"
     },
     {
+      "name": "Kimi K3.2 Flash (Medium)",
+      "score": 33,
+      "creator": "Kimi"
+    },
+    {
       "name": "Claude Opus 5.5 (Low)",
       "score": 32,
       "creator": "Anthropic"
@@ -402,6 +422,11 @@
       "name": "ERNIE 5.5 Flash Preview",
       "score": 29,
       "creator": "Baidu"
+    },
+    {
+      "name": "Kimi K3.2 Flash (Low)",
+      "score": 28,
+      "creator": "Kimi"
     },
     {
       "name": "Claude Sonnet 5.5 (Medium)",
@@ -442,6 +467,11 @@
       "name": "Claude Haiku 5.5 (High)",
       "score": 26,
       "creator": "Anthropic"
+    },
+    {
+      "name": "DeepSeek V4.1 Flash 1214 (Non-reasoning)",
+      "score": 25,
+      "creator": "DeepSeek"
     },
     {
       "name": "Gemini Helium (Low)",
