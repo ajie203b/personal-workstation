@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T03:01:25.227Z",
+  "generatedAt": "2026-12-30T22:13:42.056Z",
   "source": "https://artificialanalysis.ai/",
   "indexVersion": "v5.1",
   "models": [
@@ -387,6 +387,11 @@
       "name": "Kimi K3.2 Flash (Medium)",
       "score": 33,
       "creator": "Kimi"
+    },
+    {
+      "name": "Xing4.1-flash",
+      "score": 33,
+      "creator": "China Telecom AI"
     },
     {
       "name": "Claude Opus 5.5 (Low)",
